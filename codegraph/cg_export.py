@@ -676,6 +676,17 @@ class Exporter:
                                 and owner_fqn not in jf.wild:
                             st['dropped_call_other_static_import'] += 1; self.debug_drop('dropped_call_other_static_import', s, t, p)
                             continue
+                    elif strategy == 'lsp_constructor_synth':
+                        # constructor matched by the class's simple name: the class must be
+                        # the one this file's imports / package resolve that name to (on
+                        # neo4j all of these were another class with the same simple name)
+                        jf = jvm_file(s)
+                        owner = self.parent.get(t)
+                        if jf is not None and owner is not None:
+                            got, _ = self.resolve_type_name(jf, N[owner][1], self.parent.get(s))
+                            if got != owner:
+                                st['dropped_ctor_other_class'] += 1; self.debug_drop('dropped_ctor_other_class', s, t, p)
+                                continue
                     elif not strategy.startswith('lsp_'):
                         # not type-resolved: believe it only if the source's imports and
                         # the enclosing hierarchy make the target a plausible referent

@@ -911,9 +911,11 @@ must be declared by the class the static import names (explicit or `.*`):
 2,978 edges dropped, the 2 left are right, Java calls 96% -> 97% confirmed.
 This matters most without bytecode, where those edges stayed.
 
-`lsp_constructor_synth` shows 0% on 121 edges, but the samples are right
-(`new Environment(` to the constructor `Environment.Environment`); the merge
-does not confirm them for a reason not looked into.
+`lsp_constructor_synth` showed 0% on 121 edges. They looked right at first
+(`new TransactionId(...)` to a constructor `TransactionId.TransactionId`), but
+neo4j has two `TransactionId` types and the edge went to the other one: a
+constructor matched by the class's simple name. The class must now be the
+one the caller's imports and package resolve the name to; all 121 dropped.
 
 ## Staleness and refresh
 
