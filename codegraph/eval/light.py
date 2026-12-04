@@ -10,8 +10,9 @@ indication, not a measurement.
 usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet;
        SETUPS env, default baseline,graph; `hook` = graph plus `install --hook`;
        TESTS_OK=1: the agent may and should update tests;
-       COMPILE_WT=path: a worktree at SHA^ already built with `mvn test-compile` for the
-       touched modules; the agent's diff is compiled there and errors counted)
+       COMPILE_WT=path: a worktree at SHA^ whose modules were installed into ~/.m2
+       (`mvn install -DskipTests -pl <touched> -am`); the agent's diff is applied there and
+       the touched modules are test-compiled on their own, errors counted)
 """
 import json
 import os
@@ -59,7 +60,7 @@ def compile_errors(repo, sha, diff, out):
     if ok.returncode != 0:
         return f'diff did not apply: {ok.stderr[:200]}'
     try:
-        r = subprocess.run(MVN + ['-pl', ','.join(mods), '-am', 'test-compile'], cwd=cw,
+        r = subprocess.run(MVN + ['-pl', ','.join(mods), 'test-compile'], cwd=cw,
                            capture_output=True, text=True, timeout=3600)
         with open(os.path.join(out, 'compile.log'), 'w') as f:
             f.write(r.stdout[-200000:])
