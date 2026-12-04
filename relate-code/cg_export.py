@@ -422,7 +422,17 @@ class Exporter:
                 # the indexer links supertypes by simple name; check against the imports
                 fi = self.files.get(N[s][3])
                 if fi is not None and fi.lang and fi.lang != 'Scala' and self.kind.get(t) == 'type':
-                    got, status = self.resolve_type_name(fi, N[t][1], self.parent.get(s))
+                    # resolve the name as written (Outer.Inner keeps its qualifier)
+                    written = N[t][1]
+                    for base in N[s][6].get('base_classes') or ():
+                        base = re.sub(r'<.*', '', base).strip()
+                        if base.rsplit('.', 1)[-1] == written:
+                            written = base
+                            break
+                    got, status = self.resolve_type_name(fi, written, self.parent.get(s))
+                    if got == s or (got is None and t == s):
+                        self.stats['dropped_supertype_self'] += 1
+                        continue        # resolve_missing_supertypes retries from the text
                     if got is None and status == 'external':
                         self.stats['dropped_supertype_external'] += 1
                         continue
@@ -494,6 +504,59 @@ class Exporter:
             st['dropped_not_visible'] += 1
             return None
 
+        fields_of = defaultdict(dict)        # type id -> field name -> field id
+        for nid, k in self.kind.items():
+            if k == 'field' and self.parent.get(nid) is not None:
+                fields_of[self.parent[nid]].setdefault(N[nid][1], nid)
+        re_cache = {}
+
+        def field_in_scope(s, name):
+            """The field a bare identifier `name` in s refers to: declared by the enclosing
+            type, one of its supertypes, or an outer type (or its supertypes)."""
+            enc = self.enclosing_type(s)
+            while enc is not None:
+                f = fields_of.get(enc, {}).get(name)
+                if f is not None:
+                    return f
+                for sup in self.super_closure(enc):
+                    f = fields_of.get(sup, {}).get(name)
+                    if f is not None:
+                        return f
+                enc = self.parent.get(enc)
+            return None
+
+        def shadowed_by_param(s, name):
+            sig = N[s][6].get('signature') or ''
+            if name not in sig:
+                return False
+            rx = re_cache.get(name)
+            if rx is None:
+                rx = re_cache[name] = re.compile(r'\b' + re.escape(name) + r'\s*(?:,|\)|$)')
+            return bool(rx.search(sig))
+
+        def resolve_field(s, t, callee, write=False):
+            """Field usage edges from the indexer are matched by name only. For a bare or
+            this-qualified identifier in Java/Kotlin, bind to the field actually in scope."""
+            fi = jvm_file(s)
+            if fi is None or fi.lang == 'Scala':
+                return t if member_visible(s, t) else None
+            name = N[t][1]
+            qual = callee.rpartition('.')[0].strip() if callee else ''
+            if qual and qual != 'this':
+                return t if member_visible(s, t) else None      # receiver type unknown
+            if not qual and not write and shadowed_by_param(s, name):
+                st['dropped_field_shadowed_by_parameter'] += 1
+                return None
+            f = field_in_scope(s, name)
+            if f is not None:
+                if f != t:
+                    st['rebound_field_in_scope'] += 1
+                return f
+            if fi.static_imports.get(name) in (self.fqn.get(self.parent.get(t)),):
+                return t
+            st['dropped_field_not_in_scope'] += 1
+            return None
+
         def member_visible(s, t):
             """Is member t (field/method) plausibly what code in s refers to by name?"""
             fi = jvm_file(s)
@@ -554,10 +617,11 @@ class Exporter:
                 conf = round(float(p.get('confidence') or 0), 2)
                 extra = dict(line=p.get('line'), confidence=conf, strategy=p.get('strategy'))
                 if tk == 'method':
-                    if li and li != N[t][1] and not (N[t][1] == 'apply' or li in ('this', 'super')):
+                    if li and li != N[t][1] and not (N[t][1] == 'apply' or li in ('this', 'super')) \
+                            and not (p.get('strategy') or '').startswith('lsp_'):
                         owner = self.parent.get(t)
                         if owner is None or N[owner][1] != li:
-                            st['dropped_call_name_mismatch'] += 1
+                            st['dropped_call_name_mismatch'] += 1; self.debug_drop('dropped_call_name_mismatch', s, t, p)
                             continue
                     strategy = p.get('strategy') or ''
                     if not strategy.startswith('lsp_'):
@@ -568,15 +632,15 @@ class Exporter:
                                 and li in jf.static_imports:
                             owner = self.parent.get(t)
                             if owner is None or jf.static_imports[li] != self.fqn.get(owner):
-                                st['dropped_call_other_static_import'] += 1
+                                st['dropped_call_other_static_import'] += 1; self.debug_drop('dropped_call_other_static_import', s, t, p)
                                 continue
                         elif not member_visible(s, t):
-                            st['dropped_call_not_visible'] += 1
+                            st['dropped_call_not_visible'] += 1; self.debug_drop('dropped_call_not_visible', s, t, p)
                             continue
                     out = ('INVOKES', s, t, extra)
                 elif tk == 'type':
                     if li and li != N[t][1]:
-                        st['dropped_call_name_mismatch'] += 1
+                        st['dropped_call_name_mismatch'] += 1; self.debug_drop('dropped_call_name_mismatch', s, t, p)
                         continue
                     t2 = check_type_ref(s, t, li) if conf < 0.9 or p.get('strategy') in (
                         'import_map', 'unique_name', 'suffix_match') else t
@@ -599,10 +663,11 @@ class Exporter:
                         continue
                     out = ('USES', s, t2, {})
                 elif tk == 'field':
-                    if not member_visible(s, t):
-                        st['dropped_field_not_visible'] += 1
+                    t2 = resolve_field(s, t, callee)
+                    if t2 is None:
+                        st['dropped_field_not_visible'] += 1; self.debug_drop('dropped_field_not_visible', s, t, p)
                         continue
-                    out = ('READS', s, t, {})
+                    out = ('READS', s, t2, {})
                 elif tk == 'method':
                     if not member_visible(s, t):
                         st['dropped_methodref_not_visible'] += 1
@@ -615,10 +680,11 @@ class Exporter:
                     out = ('REFERENCES', s, t, {})
             elif typ == 'WRITES':
                 if tk == 'field':
-                    if not member_visible(s, t):
-                        st['dropped_field_not_visible'] += 1
+                    t2 = resolve_field(s, t, callee, write=True)
+                    if t2 is None:
+                        st['dropped_field_not_visible'] += 1; self.debug_drop('dropped_field_not_visible', s, t, p)
                         continue
-                    out = ('WRITES', s, t, {})
+                    out = ('WRITES', s, t2, {})
                 else:
                     continue
             elif typ == 'DECORATES':
@@ -1040,6 +1106,12 @@ class Exporter:
             self.stats['rel_' + typ] = n
             if n:
                 self.rel_files.append((typ, path))
+
+    debug = None
+
+    def debug_drop(self, reason, s, t, p):
+        if self.debug is not None:
+            self.debug.append((reason, s, t, p.get('strategy'), p.get('callee')))
 
     def run(self):
         self.raw_rel_types = set()
