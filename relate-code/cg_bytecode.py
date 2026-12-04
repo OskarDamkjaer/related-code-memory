@@ -519,16 +519,22 @@ def merge(ex, classes):
         t = node_of.get(cls)
         if t is None:
             return None, None
-        for cand in source_names(name):
-            m = methods_of[t].get(cand)
-            if m is not None:
-                return m, 'INVOKES'
-        for nm in source_names(name):
-            props, op = accessor_of(nm)
-            for cand in props:
-                f = fields_of[t].get(cand)
-                if f is not None:
-                    return f, op
+        # Scala: a class and its companion object share members as far as the JVM is
+        # concerned (value class methods and static forwarders sit in the other one)
+        c = canon(cls)
+        for tt in (t, cls_by.get(c), obj_by.get(c)):
+            if tt is None or (tt == t and tt is not t):
+                continue
+            for cand in source_names(name):
+                m = methods_of[tt].get(cand)
+                if m is not None:
+                    return m, 'INVOKES'
+            for nm in source_names(name):
+                props, op = accessor_of(nm)
+                for cand in props:
+                    f = fields_of[tt].get(cand)
+                    if f is not None:
+                        return f, op
         return None, None
 
     def member_node(cls, name):
@@ -670,6 +676,9 @@ def merge(ex, classes):
                     rc, rn, rd = split_ref(ref, n)
                     if rn.startswith(('lambda$', 'access$', '$anonfun$')) or '$lambda$' in rn:
                         continue
+                    if rn == name + '$' or (rn == name and rc != n and rc.endswith(
+                            ('$', '$DefaultImpls')) and rc.rstrip('$').startswith(n)):
+                        continue        # forwarders the compiler wrote: trait mixin, static
                     if rc not in classes:                         # library / JDK
                         if rc.startswith(NOISE):
                             continue
