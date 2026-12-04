@@ -63,12 +63,34 @@ it.
 
 ```bash
 cd ~/src/neo4j
+mvn -q -DskipTests package   # recommended: with class files the graph is complete
 codegraph index        # ~2 min for neo4j/neo4j (13k files, 71k commits)
 codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
                        # and a "Code graph" section in CLAUDE.md
 ```
 
+Build before you index if you can. `codegraph index` picks up `target/classes`
+and `build/classes` by itself, and with them every call in the graph is one the
+compiler emitted, and JDK and library types become nodes. Without class files
+Java is about 94% complete, Kotlin and Scala about half. See
+[Bytecode](#bytecode-recommended).
+
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
+
+### Try it
+
+Start Claude Code in the repository and ask questions like these (neo4j names;
+use your own):
+
+- "Which classes implement `StorageEngine`, directly or through a superclass,
+  and in which modules?" (a hierarchy)
+- "Can `forceCheckPoint` reach `FileChannel.force`? Show the call chain."
+  (a call chain into the JDK; needs bytecode)
+- "Which files change together with the file I am working on, without a code
+  dependency between them?" (git history joined with the code)
+
+The agent should answer each with one or two graph calls. Ask it which tools
+it used, or run `codegraph stats` afterwards.
 
 `install` writes two files into the repository you run it in, `.mcp.json`
 and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
@@ -127,7 +149,7 @@ process holds the graph in memory (about 1.2 GB for neo4j/neo4j).
 git part has the same shape Relate's own `git-to-graph` importer writes
 (`Person.email`, `Commit.sha`, `File.path`, `CO_CHANGED.count`).
 
-## Bytecode (optional)
+## Bytecode (recommended)
 
 ```bash
 mvn -q -DskipTests package          # or gradle assemble: anything that leaves class files
@@ -201,11 +223,12 @@ codegraph check        # exit code 1 if any rule returns rows
   (99% right), `suffix_match` is a name guess (30 to 60% right).
 - Overloaded methods are one `:Method` node; calls to any overload point at it
   (with bytecode, `overloads` tells them apart).
-- Scala calls are matched by name (the indexer has no Scala type resolver).
+- Kotlin and Scala need bytecode. From source alone the graph has about half
+  of the calls (Kotlin, measured on ktor: 52% found, 71% right; Scala calls
+  are matched by name only). With class files, 94 to 99% of the compiler's
+  calls land on a source node.
 - Commit counts from the graph can be slightly higher than `git log -- <path>`:
   the graph has every non-merge commit, git simplifies history per path.
 - No reflection or dependency injection. Without bytecode also no generated
   code, and library/JDK types are not nodes.
 - `INVOKES.line` is the first call site per caller/callee pair.
-- Kotlin goes through the same path as Java but has not been tested on a
-  large Kotlin codebase.
