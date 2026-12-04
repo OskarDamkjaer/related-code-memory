@@ -1,63 +1,45 @@
 # Findings: a code graph in Relate
 
-What was built and measured against [VISION.md](VISION.md). The tool is in
-[`codegraph/`](../codegraph/README.md), the evaluation harness and all
-raw results in [`codegraph/eval/`](../codegraph/eval/).
+What was built and measured against [VISION.md](VISION.md), ordered by topic.
+The tool is in [`codegraph/`](../codegraph/), the evaluation harness and all
+raw results in [`codegraph/eval/`](../codegraph/eval/README.md). Where a
+number changed over the rounds, the earlier value is kept and marked as such.
 
-## Verdict
+## Summary
 
-- **Relate holds the graph without trouble.** neo4j/neo4j (13k source files,
-  71k commits) becomes about 380k nodes and 2.7M relationships, indexed in
-  about 2 minutes, queried in milliseconds.
-- **The graph is accurate where the indexer resolves types, and weak where it
-  matches names.** Checked against bytecode for 7,074 Java types: inheritance
-  99.7% recall at 100% precision, calls 93% recall at 96% precision, field
-  reads 83% at 90%.
-- **The vision's success criterion is not met.** On 19 tasks the Relate setup
-  did not clearly beat grep and did not beat upstream codebase-memory-mcp.
-  All three setups got almost everything right, at similar cost. On the 8
-  code-change tasks neither graph setup called a graph tool even once.
-- **Why:** the agent with only a shell is much stronger than the vision
-  assumed. It writes multi-step grep/awk/git scripts and gets transitive
-  hierarchies, co-change counts and an 8-hop call chain right in under a
-  minute. The tasks that fit "small enough to build and test" are also small
-  enough for that.
-- **Round two went where grep cannot follow** (see "Round two" below):
-  bytecode is merged into the graph when class files exist, answers say when
-  the graph is stale, and Kotlin and Scala were measured. With bytecode the
-  call graph is the compiler's: receiver types, overloads, calls into the
-  JDK, Scala and Kotlin calls. Without it the graph has 52% of Kotlin calls
-  and 28 to 48% of Scala calls, and many of those are wrong. For an
-  agent with a shell this bought speed, not correctness: on five questions
-  picked for it, the bytecode graph gave the same answers at about half the
-  cost and time (batch 3).
-- **Three models, with and without a shell** (see "Model matrix"): with a
-  shell the graph makes no measurable difference on opus, sonnet or haiku.
-  Without a shell codegraph is ahead on all three, by the two questions
-  about history, which only its graph holds.
-- **What the graph did buy:** fewer tokens and tool calls on hierarchy and
-  usage questions (Q3: 1 graph call and $0.05 against 5 calls and $0.13),
-  and the best score on the one open-ended walkthrough question. That is a
-  cost and convenience result, not a correctness result.
-
-My recommendation: hand it to the colleague as it is and treat his use as the
-real test. Do not expect it to make an agent more correct on tasks of this
-size; expect it to be a faster way to ask structural questions, and a store a
-person can query and write rules against, which grep is not.
+- Relate holds neo4j/neo4j (13k files, 71k commits) as 380k nodes and 2.7M
+  relationships, built in about 2 minutes and queried in milliseconds.
+- Java from source: inheritance 99.7% found at 100% right, calls 94% at 96%,
+  field reads 83%, writes 78%. With class files merged in, calls are the compiler's.
+- Kotlin and Scala from source: half of the calls or fewer, many of them
+  wrong for Scala. With class files, 94 to 99% of compiled calls map to source.
+- With a shell, agents answered as well without the graph as with it, on
+  three models. The graph bought speed and cost on some questions, not
+  correctness. On code changes agents did not call it at all.
+- Without a shell, codegraph led on every model, by the two questions about
+  git history, which only its graph holds.
+- Agents do not reach for the graph unprompted; `codegraph install` now
+  writes instructions into CLAUDE.md. That was only smoke-tested.
 
 ## What was built
 
 `codegraph` (Python, standard library only) drives three steps:
 
-1. Run the existing codebase-memory-mcp indexer (unchanged, its own cache).
+1. Run the codebase-memory-mcp indexer with its own cache. It carries a
+   few patches for JVM code, see [INDEXER_PATCHES.md](INDEXER_PATCHES.md).
 2. Export its SQLite store to CSV with a jQAssistant-like schema, repairing
-   what the indexer gets wrong for JVM code (below), and add git history.
+   what the indexer gets wrong for JVM code (see "Indexer"), and add git history.
 3. `relate import` into a new store, create indexes, swap it in.
 
-The agent gets an MCP server with five tools: `schema`, `cypher` (any
-read-only statement), and three shortcuts `find`, `usages`, `hierarchy`.
-A person gets `codegraph query`, `shell`, `serve` (Bolt and HTTP, for Neo4j
-Browser), `check` (Cypher rule files that return violations) and `status`.
+When class files are there, step 2 also merges what the compiler resolved
+(see "Bytecode in the graph").
+
+The agent gets an MCP server with eight tools: `schema`, `cypher` (any
+read-only statement), the shortcuts `find`, `usages`, `hierarchy` (round
+one), `impact`, `refresh` (round two) and `path` (round three). A person gets
+`codegraph query`, `shell`, `serve` (Bolt and HTTP, for Neo4j Browser),
+`check` (Cypher rule files that return violations), `status`, `refresh` and
+`stats`.
 
 Decisions the vision left open:
 
@@ -65,10 +47,10 @@ Decisions the vision left open:
 |---|---|
 | Indexer writes to Relate, or export? | Export. Worked soonest, and the export step is where the JVM fixes live. |
 | How do person and agent share the store? | Everyone opens read-only (Relate takes no lease for that), so any number of readers coexist. Re-indexing builds a new store and swaps directories; a running MCP server notices and reopens. |
-| How does indexing stay fresh? | It does not. `codegraph status` says when the indexed commit differs from HEAD; a full rebuild takes 2 minutes. |
+| How does indexing stay fresh? | A full rebuild, about 2 minutes on neo4j. Every answer says when the graph is stale, and the MCP server rebuilds by itself when the checkout moves to another commit. See "Staleness and refresh". |
 | Schema | `Type` (+`Class`/`Interface`/`Enum`), `Method`, `Field`, `File`, `Package`, `Artifact`; `EXTENDS`, `IMPLEMENTS`, `DECLARES`, `INVOKES`, `CREATES`, `READS`, `WRITES`, `USES`, `IMPORTS`, `DEPENDS_ON`, `OVERRIDES`; git as `Person-AUTHORED->Commit-TOUCHED->File`, `CO_CHANGED`. Real JVM fully qualified names. |
 
-## Thin path numbers (neo4j/neo4j)
+### Speed and size (neo4j/neo4j)
 
 | | |
 |---|---|
@@ -80,76 +62,53 @@ Decisions the vision left open:
 | Cold open from the CLI | 4 to 9 s |
 | Warm query through the MCP server | under 100 ms for typical lookups |
 
-## How accurate is the graph: comparison with bytecode
+A rebuild with bytecode is measured under "Staleness and refresh".
 
-`eval/bytecode.py` compares the graph with what the compiler resolved,
-extracted with `javap` from 94 neo4j jars built at the indexed commit
-(`c91c0f6b`). Scope: the 7,074 named Java classes that have a source file in
-the repository (3,903 shaded or generated classes and 1,132 anonymous or
-local classes are left out). Names are compared without parameter types.
-Full output: `eval/results/bytecode.json`.
+### Install in a fresh environment
 
-| What | Recall | Precision | Notes |
-|---|---|---|---|
-| Types | 100% | no extras | every named class incl. nested ones |
-| Methods | 99.9% | | misses are annotation members |
-| Fields | 78% | | missing: record components (2,404), interface constants (646), 2,128 others |
-| `EXTENDS`/`IMPLEMENTS` | 99.7% | 100% | 13 misses: nested types inherited from an outer type's superclass |
-| `INVOKES` | 93.8% | 96.2% strict, 98.4% lenient | 58,589 caller/callee pairs in bytecode; was 87.8% / 95.8% before round three |
-| `CREATES` or constructor `INVOKES` | 97.9% | 94.6% | |
-| `READS` | 83% | 90% | was 63% / 83% before round three |
-| `WRITES` | 78% | 99.6% | was 70% / 89% before round three |
+A new cloud session on this repository's environment followed the README's
+"Install" and "Use" sections on spring-petclinic. Everything worked: Relate
+was already there from the environment's setup script (v1.5.0), the indexer
+built, `codegraph index` took 2 s (128 types, 245 calls, 969 commits), and
+`install`, `status` and two queries ran. So the setup script works, which
+had not been seen before.
 
-"Lenient" counts a graph edge as right if the caller's class references that
-method anywhere (lambda, anonymous class, method reference, other overload),
-which bytecode cannot attribute to a single source method.
+It did not test the Relate install command itself, since Relate was already
+installed. It found gaps in the README, now fixed there: the build takes
+about 8 minutes on one core and not "a few", it needs a C/C++ toolchain, and
+the checkout has to stay in place because `.mcp.json` points into it.
 
-Calls by how the indexer resolved them:
+## What helps: the agent evaluation
 
-| Strategy | Edges | Precision strict / lenient |
-|---|---|---|
-| `lsp_type_dispatch` | 35,916 | 99.0% / 99.9% |
-| `lsp_inherited_dispatch` | 7,444 | 99.2% / 99.4% |
-| `lsp_static_call` | 4,504 | 100% |
-| `lsp_static_import` | 1,763 | 100% |
-| `suffix_match` | 2,077 | 30% / 60% |
-| `unique_name` | 542 | 66% / 98% |
-| `field_type_hint` | 370 | 88% / 99.5% |
+In short:
 
-So: trust `INVOKES` edges whose `strategy` starts with `lsp_` (93% of them);
-treat `suffix_match` as a guess.
+- **The vision's success criterion is not met.** On 19 tasks the Relate setup
+  did not clearly beat grep and did not beat upstream codebase-memory-mcp.
+  All three setups got almost everything right, at similar cost. On the 8
+  code-change tasks neither graph setup called a graph tool even once.
+- **Why:** the agent with only a shell is much stronger than the vision
+  assumed. It writes multi-step grep/awk/git scripts and gets transitive
+  hierarchies, co-change counts and an 8-hop call chain right in under a
+  minute. The tasks that fit "small enough to build and test" are also small
+  enough for that.
+- **Three models, with and without a shell** (see "Model matrix"): with a
+  shell the graph makes no measurable difference on opus, sonnet or haiku.
+  Without a shell codegraph is ahead on all three, by the two questions
+  about history, which only its graph holds.
+- **With bytecode in the graph** an agent with a shell got the same answers
+  at about half the cost and time, on five questions picked for it
+  (batch 3). Speed, not correctness.
+- **What the graph did buy:** fewer tokens and tool calls on hierarchy and
+  usage questions (Q3: 1 graph call and $0.05 against 5 calls and $0.13),
+  and the best score on the one open-ended walkthrough question. That is a
+  cost and convenience result, not a correctness result.
 
-What is missing from `INVOKES` (7,175 pairs):
+Recommendation: hand it to the colleague as it is and treat their use as the
+real test. Do not expect it to make an agent more correct on tasks of this
+size; expect it to be a faster way to ask structural questions, and a store a
+person can query and write rules against, which grep is not.
 
-- 5,897 have no edge for that method name at all. These are the indexer's
-  misses, not the export's. Samples: calls on the result of another call
-  (builder chains), compiler-generated `close()` from try-with-resources,
-  and some plain static calls into very large files.
-- 817 point at a different declaration in the same hierarchy (still useful).
-- 461 point at an unrelated type with the same method name (wrong).
-- Not counted: 946 self-calls (recursion, delegation to another overload).
-  The graph has none, because overloads are one node.
-
-The export's own filters are sound. Of the roughly 60k call and field edges
-it drops as implausible, between 0% and 15% per category were true according
-to bytecode. One category was all true (35 type-resolved chained calls
-dropped by a text check) and is now kept.
-
-Fixes made because of this comparison:
-
-1. Field reads and writes are bound to the field actually in scope (own type,
-   supertypes, outer types). The indexer links them to an arbitrary field
-   with the same name. This is what moved `READS` and `WRITES`.
-2. A nested type could end up extending itself when its supertype had the
-   same simple name (`CharReadable.Adapter extends SourceTraceability.Adapter`).
-3. Type-resolved calls are no longer checked against the call text.
-
-How far from a jQAssistant-grade graph: structure and inheritance are there.
-Calls are about 94% complete and 96 to 98% right for Java (88% before round
-three). Field access is the weaker part, at about 80%. Scala was not checked (the indexer has no Scala resolver and
-bytecode names are mangled); expect it to be clearly worse.
-
-## Evaluation: same agent, same tasks, three setups
+### Setup
 
 - Agent: Claude Code headless (`claude -p`, model alias `sonnet`), one run per
   task and setup, same prompt in all setups. The two graph setups get one
@@ -158,8 +117,8 @@ bytecode names are mangled); expect it to be clearly worse.
   codebase-memory-mcp), `codegraph` (plus the Relate graph).
 - Each task has its own worktree per setup at the parent commit, with the
   graphs built at that commit, so no future history is visible.
-- Tasks were fixed in `eval/tasks.json` before running. All runs are kept in
-  `eval/results/runs/` (result, patch, compressed transcript).
+- Tasks were fixed in `codegraph/eval/tasks.json` before running. All runs are kept in
+  `codegraph/eval/results/runs/` (result, patch, compressed transcript).
 - One rerun: Q1/codegraph, after fixing the subquery problem described under
   Relate issues. The first run is kept next to it; same score.
 
@@ -175,7 +134,7 @@ bytecode names are mangled); expect it to be clearly worse.
 | Q6 forbidden imports (8 files) | 1.0 / $0.05 / 18 s | 1.0 / $0.05 / 18 s | 1.0 / $0.05 / 15 s | |
 
 Cells are score / cost / wall time. Ground truth comes from source text and
-git only (`eval/truth.py`), not from either graph.
+git only (`codegraph/eval/truth.py`), not from either graph.
 
 Q4: the graph answered in one Cypher query with the right three people but
 counts of 64/63/26 against 62/58/24. Two real semantic differences, not
@@ -222,9 +181,9 @@ run with Maven afterwards.
 ### Batch 2: harder questions
 
 Chosen after batch 1 had been scored, to test whether batch 1 tied only
-because it was easy. Ground truth from bytecode and git (`eval/truth2.py`),
+because it was easy. Ground truth from bytecode and git (`codegraph/eval/truth2.py`),
 fixed before running. The graph for this batch includes the three export
-fixes listed above.
+fixes listed under "Graph accuracy".
 
 | Task | baseline | cbm | codegraph |
 |---|---|---|---|
@@ -355,7 +314,7 @@ What it shows:
   it holds only in that setting. Structure alone (callers, hierarchy,
   dependencies) did not separate the setups with or without a shell.
 - Haiku wrote the one statement that ran the graph process out of memory
-  (see "Relate: what was found"). The cell still scored, because the agent
+  (see "Relate"). The cell still scored, because the agent
   recovered with a bounded query.
 - Sonnet's change-task row is lower than the other two models' (5 to 6 of 8
   against 7 of 8). C7 and C8 failed on sonnet in every or most setups and
@@ -369,137 +328,15 @@ and were rerun. Three opus answers to Q5 were graded later than the rest.
 
 Raw scores: `codegraph/eval/results/matrix/`.
 
-## What agents did with the tools
-
-Over all 19 tasks (`eval/results/tool-usage.txt`, queries in
-`graph-queries.txt`):
-
-| codegraph tool | Calls | |
-|---|---|---|
-| `cypher` | 28 | 3 errors, all Cypher syntax (UNION column names, nested quantification) |
-| `schema` | 8 | once per task that used the graph |
-| `find` | 7 | |
-| `usages` | 3 | |
-| `hierarchy` | 1 | |
-
-Upstream cbm in the same tasks: `trace_path` 6, `list_projects` 4,
-`search_graph` 3, `query_graph` 1.
-
-- Agents reach for `cypher` first and write correct queries after one look
-  at the schema. The shortcuts were used little. `hierarchy` and `usages`
-  could be dropped without loss; `find` earns its place as the way to get
-  from a name to a fully qualified name.
-- A shortcut that would have helped: a call-path search that follows
-  `INVOKES` and continues into overriding methods (H4). That is the one
-  thing agents wanted and Cypher made awkward.
-- Graph setups paid 11 extra `ToolSearch` calls because the harness loads
-  MCP tool definitions on demand.
-
-## Round two: bytecode, staleness, Kotlin and Scala
-
-The "Next round" in the vision. Everything here is in `codegraph/`
-(`cg_bytecode.py`, `cg_stale.py`); the questions were not re-run through the
-agent harness, so this section says what the graph now contains and how
-right it is, not whether an agent does better with it.
-
-### Bytecode in the graph
-
-`codegraph index` reads class files when it finds them (`target/classes`,
-`build/classes`, or jars given with `--bytecode`) with `javap`, and merges
-what the compiler resolved into the same `Type` and `Method` nodes. Edges get
-an `origin`: `both`, `bytecode` (compiler only) or `source` (indexer only, in
-code that was compiled). Without class files the graph is what it was.
-
-On neo4j/neo4j, 94 main jars, 23,310 classes:
-
-| | source graph | with bytecode |
-| --- | ---: | ---: |
-| nodes | 372,039 | 392,609 |
-| relationships | 2,681,656 | 2,938,544 |
-| JDK/library types and methods as nodes | 0 | 1,462 / 5,310 |
-| calls into JDK/libraries | 0 | 74,836 |
-| calls between repo methods, compiled code | 84,051 | 105,131 confirmed or added |
-| override edges | 18,814 | 29,160 |
-| properties the indexer had no node for | 0 | 13,721 |
-
-`javap` over 23,310 classes takes 4 to 5 minutes on one core and is cached
-per jar; the merge itself adds about 40 seconds to a rebuild.
-
-Checked again with the independent comparison from the first round (Java,
-7,074 types): calls 100% recall at 95.3% precision (was 87.8% / 95.8%),
-inheritance 100% / 100%, reads 90% / 83%, writes 87% / 87%. The remaining
-imprecision is source-only edges, which now carry `origin: 'source'`.
-
-Questions this answers that grep and the source graph cannot:
-
-- **Runtime reachability into the JDK.** "Can a forced checkpoint reach
-  `fsync`?" is one path query over `INVOKES|OVERRIDDEN_BY` and comes back in
-  2 ms with the 14-step chain `CheckPointerImpl.forceCheckPoint` ... 
-  `MuninnPagedFile.flush` ... `SingleFilePageSwapper.force` ...
-  `StoreFileChannel.force` -> `java.nio.channels.FileChannel.force`, crossing
-  four interface dispatches.
-- **Which overload, on which receiver.** `PageCache.map` has 7 overloads;
-  each call edge says which one the call site binds to and the static type
-  it is called on. `id()` on a `VirtualNodeValue` and on a relationship end
-  up at the same declaration; the receiver tells them apart.
-- **What uses a library API.** `usages java.util.concurrent.locks.ReentrantLock`,
-  `hierarchy java.lang.AutoCloseable`, callers of `System.exit`.
-- **Where the source graph was wrong.** 2,860 Java and 14,247 Scala call
-  edges out of compiled code that the compiler does not have. In a sample
-  of 16 read against the source, 14 were wrong name guesses.
-- **Scala and Kotlin calls at all**, see below.
-
-Two deviations from what the vision sketched:
-
-- Overloads stay one `Method` node per name, with the signatures listed on
-  the node and the bound overload on each call edge. One node per overload
-  would have split the graph into two models, because code without class
-  files (tests, uncompiled edits) only has names.
-- Class files are trusted to belong to the indexed commit. codegraph does
-  not check that.
-
-### Leaving out the wrong guesses
-
-With class files, an indexer call edge the compiler does not have used to be
-kept and labelled `origin: 'source'`. Now the ones matched by method name
-alone (`suffix_match`, `unique_name`) are left out of the graph.
-
-Looking at samples first changed the rule in two ways:
-
-- Some of these edges were right. The Scala compiler puts a closure's calls
-  on the class, so the compiler's edge starts at the type while the indexer's
-  starts at the method. An edge is now counted as confirmed when the compiler
-  has the same callee anywhere in the caller's type.
-- Edges resolved through an import (`import_map`) were mostly right in a
-  sample of 10: calls to Scala macros and calls inside nested closures. They
-  stay, labelled `source`, together with the type-resolved ones.
-
-| | neo4j | ktor | gatling |
-|---|---|---|---|
-| Confirmed through the caller's type (new) | 4,082 | 189 | 44 |
-| Left out: name match the compiler does not have | 11,598 | 1,712 | 622 |
-| Kept, labelled `source` | 1,427 | 222 | 102 |
-
-Of 20 sampled edges that are now left out in neo4j, 10 of 10 `unique_name`
-were wrong (`a && b` linked to an unrelated `&&` method) and 8 or 9 of 10
-`suffix_match` were wrong. So a small number of true edges go too. I judged
-the samples by reading the source line, not against a reference.
-
-`CODEGRAPH_KEEP_UNCONFIRMED=1` at index time keeps them. Without class files
-nothing changes: there is no compiler output to contradict a guess.
-
-Found on the way: `refresh` lost the bytecode when it was started from
-another directory than `index` was, because the class file paths were stored
-as given. They are stored absolute now, and a path with no class files under
-it gives a warning.
-
 ### Batch 3: does the agent do better with bytecode in the graph
+
+(Round two. How bytecode gets into the graph is under "Graph accuracy".)
 
 Five questions on neo4j, written after bytecode went in, to test what it is
 for: callers of a method on a given static receiver type (B1 Java, B2 and B3
 Scala), callers of one overload out of seven (B4), and a call chain from
 `CheckPointerImpl.forceCheckPoint` into the JDK (B5). Truth comes from
-`javap` (`eval/truth3.py`), not from any graph. Four setups: the three from
+`javap` (`codegraph/eval/truth3.py`), not from any graph. Four setups: the three from
 before plus `codegraph-bc`, the same tool with class files indexed. Model:
 sonnet. Scores are F1 per source file (a Scala file holds several types, so
 type-level scoring punished correct answers), B5 is 1 if every hop of the
@@ -536,6 +373,352 @@ What this says, and what it does not:
   and those do not show up in question answering.
 
 Raw runs: `codegraph/eval/results/batch3/`.
+
+## Agent behaviour
+
+### What agents did with the tools (round one)
+
+Over all 19 tasks (`codegraph/eval/results/tool-usage.txt`, queries in
+`graph-queries.txt`):
+
+| codegraph tool | Calls | |
+|---|---|---|
+| `cypher` | 28 | 3 errors, all Cypher syntax (UNION column names, nested quantification) |
+| `schema` | 8 | once per task that used the graph |
+| `find` | 7 | |
+| `usages` | 3 | |
+| `hierarchy` | 1 | |
+
+Upstream cbm in the same tasks: `trace_path` 6, `list_projects` 4,
+`search_graph` 3, `query_graph` 1.
+
+- Agents reach for `cypher` first and write correct queries after one look
+  at the schema. The shortcuts were used little. `hierarchy` and `usages`
+  could be dropped without loss; `find` earns its place as the way to get
+  from a name to a fully qualified name.
+- A shortcut that would have helped: a call-path search that follows
+  `INVOKES` and continues into overriding methods (H4). That is the one
+  thing agents wanted and Cypher made awkward. Added in round three as
+  `path`, see below.
+- Graph setups paid 11 extra `ToolSearch` calls because the harness loads
+  MCP tool definitions on demand.
+
+### Telling the agent to use the graph (round three)
+
+Since round three, `codegraph install` also writes a "Code graph" section into CLAUDE.md: a
+short working method (which tool for which question, `usages` before changing
+a signature, `impact` after editing). Before that, the graph setups only got
+one sentence at the end of the task.
+
+Smoke test, not evidence: sonnet, one run, the codegraph setup with that
+section as project instructions, against the earlier run without it.
+
+| Task | Graph calls without | Graph calls with | Note |
+|---|---|---|---|
+| C1 (code change) | 0 | 0 | done in 2 tool calls, 21 s |
+| C3 (code change) | 0 | 0 | done in 8 tool calls, 67 s |
+| Q2 (who calls) | 1 | 1 | one `usages` call both times |
+| H4 (call chain) | 16 | 35 | more `cypher` calls, 86 s against 58 s |
+
+The instructions did not make the agent use the graph on the two code
+changes. Both are small enough that the agent knows where to edit after one
+grep, so there was nothing for the graph to do. That is a statement about
+these tasks, not about steering: whether it changes behaviour on work where
+the agent has to explore first is still untested here. On H4 the steered run
+used the graph more and was slower.
+
+### `impact` used by an agent (round three)
+
+One run, sonnet, the bytecode graph of neo4j, the CLAUDE.md section as
+project instructions. I added one line inside
+`Neo4jLayout.databasesDirectory()` without committing and asked what the
+change affects, who calls the changed code and which tests to run.
+
+The agent called `impact` as its first graph call, plus `git status` and
+`git diff`, and answered in 5 turns, 15 s, $0.05: the changed method, its 27
+direct callers, 8 modules within three calls, and the closest tests ahead of
+the 587 test methods that reach it. It also noticed that the edit was only a
+comment. I checked the callers it listed against the tool output, not
+against an independent source.
+
+Without the instructions I did not run it, so this shows that the tool works
+when the agent is pointed at it, not that an agent finds it unprompted.
+
+### `path`: a call chain in one call (round three)
+
+The call-chain questions (H4, B5) were where agents spent the most graph calls:
+they wrote variable-length Cypher, got it wrong or too slow, and fell back to
+walking hop by hop. `path` does that walk for them: breadth-first over
+`INVOKES|OVERRIDDEN_BY` from a method or type to another, answer is the chain
+with the file and line of each call. When there is no chain it lists the
+callers of the target, so the agent sees where the graph stops.
+
+Called directly on neo4j with bytecode: the H4 chain (7 calls, 3 of them
+through an override) in 13 s, and `forceCheckPoint` to
+`java.nio.channels.FileChannel.force` (10 calls, 4 overrides).
+
+One steered agent run each (sonnet, graph without bytecode):
+
+| Task | `path` calls | Other graph calls | Shell | Time | Earlier, unsteered |
+| --- | --- | --- | --- | --- | --- |
+| H4 | 6 | 15 | 6 | 88 s | 58 s |
+| B5 | 10 | 3 | 5 | 62 s | not run in this setup |
+
+The agent picked the tool up without being told more than the one line in
+CLAUDE.md, and both answers are right. It was not faster. On H4 the graph
+without bytecode has no complete chain: the call from `NeoStores.checkpoint`
+to `IdGenerator.checkpoint` is inside a lambda passed to `visitStores` and the
+source index does not have it, so the agent confirmed that hop by reading the
+file. On B5 the last hop is a JDK method, which is only a node with bytecode.
+On the graph with bytecode the same two questions took 4 and 5 turns, and
+the agent did not call `path` at all: `schema` already shows a path query and
+one `cypher` call answered each question, exactly as in the unsteered runs.
+(Wall time was 51 s and 83 s against 20 s before, but the machine was running
+the indexer's test suite at the same time, so the times say nothing.)
+
+So `path` is not what makes these questions cheap; a complete graph is. What
+`path` adds is on the incomplete graph: it says where the chain stops instead
+of returning nothing.
+
+## Graph accuracy
+
+### Java from source, against bytecode
+
+`codegraph/eval/bytecode.py` compares the graph with what the compiler resolved,
+extracted with `javap` from 94 neo4j jars built at the indexed commit
+(`c91c0f6b`). Scope: the 7,074 named Java classes that have a source file in
+the repository (3,903 shaded or generated classes and 1,132 anonymous or
+local classes are left out). Names are compared without parameter types.
+Full output: `codegraph/eval/results/bytecode.json`.
+
+| What | Recall | Precision | Notes |
+|---|---|---|---|
+| Types | 100% | no extras | every named class incl. nested ones |
+| Methods | 99.9% | | misses are annotation members |
+| Fields | 78% | | missing: record components (2,404), interface constants (646), 2,128 others |
+| `EXTENDS`/`IMPLEMENTS` | 99.7% | 100% | 13 misses: nested types inherited from an outer type's superclass |
+| `INVOKES` | 93.8% | 96.2% strict, 98.4% lenient | 58,589 caller/callee pairs in bytecode; was 87.8% / 95.8% before round three |
+| `CREATES` or constructor `INVOKES` | 97.9% | 94.6% | |
+| `READS` | 83% | 90% | was 63% / 83% before round three |
+| `WRITES` | 78% | 99.6% | was 70% / 89% before round three |
+
+"Lenient" counts a graph edge as right if the caller's class references that
+method anywhere (lambda, anonymous class, method reference, other overload),
+which bytecode cannot attribute to a single source method.
+
+Calls by how the indexer resolved them:
+
+| Strategy | Edges | Precision strict / lenient |
+|---|---|---|
+| `lsp_type_dispatch` | 35,916 | 99.0% / 99.9% |
+| `lsp_inherited_dispatch` | 7,444 | 99.2% / 99.4% |
+| `lsp_static_call` | 4,504 | 100% |
+| `lsp_static_import` | 1,763 | 100% |
+| `suffix_match` | 2,077 | 30% / 60% |
+| `unique_name` | 542 | 66% / 98% |
+| `field_type_hint` | 370 | 88% / 99.5% |
+
+So: trust `INVOKES` edges whose `strategy` starts with `lsp_` (93% of them);
+treat `suffix_match` as a guess.
+
+What was missing from `INVOKES` before round three (7,175 pairs; what
+is still missing is further down):
+
+- 5,897 have no edge for that method name at all. These are the indexer's
+  misses, not the export's. Samples: calls on the result of another call
+  (builder chains), compiler-generated `close()` from try-with-resources,
+  and some plain static calls into very large files.
+- 817 point at a different declaration in the same hierarchy (still useful).
+- 461 point at an unrelated type with the same method name (wrong).
+- Not counted: 946 self-calls (recursion, delegation to another overload).
+  The graph has none, because overloads are one node.
+
+The export's own filters are sound. Of the roughly 60k call and field edges
+it drops as implausible, between 0% and 15% per category were true according
+to bytecode. One category was all true (35 type-resolved chained calls
+dropped by a text check) and is now kept.
+
+Fixes made in the export because of this comparison (round one):
+
+1. Field reads and writes are bound to the field actually in scope (own type,
+   supertypes, outer types). The indexer links them to an arbitrary field
+   with the same name. This is what moved `READS` and `WRITES`.
+2. A nested type could end up extending itself when its supertype had the
+   same simple name (`CharReadable.Adapter extends SourceTraceability.Adapter`).
+3. Type-resolved calls are no longer checked against the call text.
+
+How far from a jQAssistant-grade graph: structure and inheritance are there.
+Calls are about 94% complete and 96 to 98% right for Java (88% before round
+three). Field access is the weaker part, at about 80%. Kotlin and Scala are
+under "Kotlin and Scala".
+
+### Two indexer bugs behind most of the missing Java calls (round three)
+
+Grouping the 5,897 calls the source graph had no edge for showed that they
+were concentrated, not spread out.
+
+1. **Calls into a package with "gql" or "config" in its name lost their
+   edge.** The indexer classifies calls as service calls (GraphQL, config,
+   gRPC, HTTP) by name, and a classified call got a `GRAPHQL_CALLS` or
+   `CONFIGURES` edge instead of a call edge. In neo4j, every call into
+   `org.neo4j.gqlstatus` was affected. JVM calls now keep their call edge
+   next to the service edge. Details in
+   [INDEXER_PATCHES.md](INDEXER_PATCHES.md).
+2. **A nested type stopped resolving across files as soon as another class
+   had a nested type of the same name.** Two things combined: nested types
+   were named `<package>.<Name>` without their owner, and the step that maps
+   a resolved name to a graph node matched on `Class.method` alone, which is
+   ambiguous for every `Builder.build` in a project. Java nested types now
+   keep their owner chain, and when the short match is ambiguous the node
+   whose full name matches wins. Kotlin is left as it was: its resolver lost
+   about 1% of calls with the new names.
+
+| neo4j, Java, against bytecode | Call recall | Precision |
+|---|---|---|
+| Before | 87.8% | 95.8% |
+| After fix 1 | 91.0% | 95.8% |
+| After fix 2 | 93.3% | 96.2% |
+| With `close()` from try-with-resources | 93.8% | 96.2% |
+
+The last row is the export, not the indexer: it scans Java source for
+`try (Type x = ...)` and adds the `close()` call the compiler generates
+(6,703 edges, most of them in tests; 99.7% of those in the comparison are
+right). `try (var x = ...)` is not covered. ktor (Kotlin) and gatling (Scala)
+are unchanged within 1%.
+
+### Field reads and writes (round three)
+
+Two causes in the export, both found by grouping the misses:
+
+1. **A field that shares its name with a method had a mangled name.** The
+   indexer calls it `x#field`, and the export passed that on as the fully
+   qualified name. 1,994 fields in neo4j (5%), every record component among
+   them. The edges existed but pointed at a name nobody would look up.
+2. **Reads through a type name were dropped** (`Values.NO_VALUE`,
+   `EntityType.NODE`). The indexer records only the bare field name and binds
+   it by name, and the export threw most of those away as not in scope. The
+   export now scans Java source for `Type.member`, resolves the type through
+   the file's imports and adds the read. 18,425 edges on neo4j.
+
+| neo4j, Java, against bytecode | Recall | Precision |
+|---|---|---|
+| `READS` before | 63.3% | 82.6% |
+| `READS` after | 82.7% | 90.0% |
+| `WRITES` before | 69.7% | 89.4% |
+| `WRITES` after | 77.6% | 99.6% |
+
+The scan is a regular expression over the source with comments and strings
+blanked out, Java only. Reads through a variable (`node.id`) still depend on
+the indexer's name match.
+
+### What is still missing from Java calls
+
+A sample of 400 of the 3,623 compiled calls the source graph still lacks,
+classified by the text at the call site (rough, pattern-based):
+
+| At the call site | Share |
+| --- | --- |
+| Plain `x.m()` on a field, parameter or local with a declared type | 36% |
+| Inside a lambda (parameter type comes from the functional interface) | 25% |
+| Receiver declared with `var`, or a call chained on another call | 30% |
+| No call in the text (generated, inherited default, `super` constructor) | 9% |
+
+No single cause is left. Lambda parameter typing would be worth about 1.5
+points of recall; the plain cases are a mix (delegates, generic type
+parameters, types from Scala or Kotlin files) that each need their own fix in
+the indexer's Java resolver. Left as is.
+
+### Bytecode in the graph (round two)
+
+`codegraph index` reads class files when it finds them (`target/classes`,
+`build/classes`, or jars given with `--bytecode`) with `javap`, and merges
+what the compiler resolved into the same `Type` and `Method` nodes. Edges get
+an `origin`: `both`, `bytecode` (compiler only) or `source` (indexer only, in
+code that was compiled). Without class files the graph is what it was.
+
+On neo4j/neo4j, 94 main jars, 23,310 classes:
+
+| | source graph | with bytecode |
+| --- | ---: | ---: |
+| nodes | 372,039 | 392,609 |
+| relationships | 2,681,656 | 2,938,544 |
+| JDK/library types and methods as nodes | 0 | 1,462 / 5,310 |
+| calls into JDK/libraries | 0 | 74,836 |
+| calls between repo methods, compiled code | 84,051 | 105,131 confirmed or added |
+| override edges | 18,814 | 29,160 |
+| properties the indexer had no node for | 0 | 13,721 |
+
+`javap` over 23,310 classes takes 4 to 5 minutes on one core and is cached
+per jar; the merge itself adds about 40 seconds to a rebuild.
+
+Checked with the independent comparison from the first round (Java, 7,074
+types), at the end of round two: with bytecode, calls 100% recall at 95.3%
+precision (the source graph then had 87.8% / 95.8%), inheritance 100% /
+100%, reads 90% / 83%, writes 87% / 87%. Not repeated after round three. The remaining
+imprecision is source-only edges, which now carry `origin: 'source'`.
+
+Questions this answers that grep and the source graph cannot:
+
+- **Runtime reachability into the JDK.** "Can a forced checkpoint reach
+  `fsync`?" is one path query over `INVOKES|OVERRIDDEN_BY` and comes back in
+  2 ms with the 14-step chain `CheckPointerImpl.forceCheckPoint` ... 
+  `MuninnPagedFile.flush` ... `SingleFilePageSwapper.force` ...
+  `StoreFileChannel.force` -> `java.nio.channels.FileChannel.force`, crossing
+  four interface dispatches.
+- **Which overload, on which receiver.** `PageCache.map` has 7 overloads;
+  each call edge says which one the call site binds to and the static type
+  it is called on. `id()` on a `VirtualNodeValue` and on a relationship end
+  up at the same declaration; the receiver tells them apart.
+- **What uses a library API.** `usages java.util.concurrent.locks.ReentrantLock`,
+  `hierarchy java.lang.AutoCloseable`, callers of `System.exit`.
+- **Where the source graph was wrong.** 2,860 Java and 14,247 Scala call
+  edges out of compiled code that the compiler does not have. In a sample
+  of 16 read against the source, 14 were wrong name guesses.
+- **Scala and Kotlin calls at all**, see "Kotlin and Scala".
+
+Two deviations from what the vision sketched:
+
+- Overloads stay one `Method` node per name, with the signatures listed on
+  the node and the bound overload on each call edge. One node per overload
+  would have split the graph into two models, because code without class
+  files (tests, uncompiled edits) only has names.
+- Class files are trusted to belong to the indexed commit. codegraph does
+  not check that.
+
+### Leaving out the wrong guesses (round two)
+
+With class files, an indexer call edge the compiler does not have used to be
+kept and labelled `origin: 'source'`. Now the ones matched by method name
+alone (`suffix_match`, `unique_name`) are left out of the graph.
+
+Looking at samples first changed the rule in two ways:
+
+- Some of these edges were right. The Scala compiler puts a closure's calls
+  on the class, so the compiler's edge starts at the type while the indexer's
+  starts at the method. An edge is now counted as confirmed when the compiler
+  has the same callee anywhere in the caller's type.
+- Edges resolved through an import (`import_map`) were mostly right in a
+  sample of 10: calls to Scala macros and calls inside nested closures. They
+  stay, labelled `source`, together with the type-resolved ones.
+
+| | neo4j | ktor | gatling |
+|---|---|---|---|
+| Confirmed through the caller's type (new) | 4,082 | 189 | 44 |
+| Left out: name match the compiler does not have | 11,598 | 1,712 | 622 |
+| Kept, labelled `source` | 1,427 | 222 | 102 |
+
+Of 20 sampled edges that are now left out in neo4j, 10 of 10 `unique_name`
+were wrong (`a && b` linked to an unrelated `&&` method) and 8 or 9 of 10
+`suffix_match` were wrong. So a small number of true edges go too. I judged
+the samples by reading the source line, not against a reference.
+
+`CODEGRAPH_KEEP_UNCONFIRMED=1` at index time keeps them. Without class files
+nothing changes: there is no compiler output to contradict a guess.
+
+Found on the way: `refresh` lost the bytecode when it was started from
+another directory than `index` was, because the class file paths were stored
+as given. They are stored absolute now, and a path with no class files under
+it gives a warning.
 
 ### Kotlin and Scala
 
@@ -594,7 +777,8 @@ What the indexer does not extract from source, found on the way:
 - Kotlin: members of companion objects and of enum classes were dropped or
   left without their owner, classes nested two levels deep lost a name
   segment, and some properties were named after their initializer. Fixed in
-  the indexer (`internal/cbm`, with tests): on ktor 292 more types and 1,047
+  the indexer (`internal/cbm`, with tests, see
+  [INDEXER_PATCHES.md](INDEXER_PATCHES.md)): on ktor 292 more types and 1,047
   more fields, and the mapped share went from 98.1% to 98.7%. The numbers
   above are from after the fix. It did not move call recall (53% before,
   52% after: more declarations also means more compiler calls to find). What
@@ -604,7 +788,17 @@ What the indexer does not extract from source, found on the way:
 - Both: with class files the missing properties are added from the bytecode
   (`compiled: true`), so "who reads `ApplicationCall.response`" works.
 
-### Staleness
+### Kotlin: looked at, not changed (round three)
+
+In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls
+the compiler has. Of the 4,283 it misses, 2,564 are member calls, which need
+the receiver's type, and 1,502 are top-level or extension functions reached
+through the same package or a wildcard import (ktor has no explicit imports
+of functions). Neither has a cheap fix: both are type inference the Kotlin
+resolver would have to do. With class files the graph has all of them, so
+the advice stays: for Kotlin and Scala, give it the class files.
+
+## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
 "indexed commit differs from HEAD" is not enough. At index time codegraph
@@ -646,198 +840,7 @@ in the background after a pull is cheap. It is not cheap enough to run
 after every edit, which is why uncommitted edits are reported per answer
 instead of triggering a rebuild.
 
-## Round three: steering, and two indexer bugs
-
-### Telling the agent to use the graph
-
-`codegraph install` now also writes a "Code graph" section into CLAUDE.md: a
-short working method (which tool for which question, `usages` before changing
-a signature, `impact` after editing). Until now the graph setups only got one
-sentence at the end of the task.
-
-Smoke test, not evidence: sonnet, one run, the codegraph setup with that
-section as project instructions, against the earlier run without it.
-
-| Task | Graph calls without | Graph calls with | Note |
-|---|---|---|---|
-| C1 (code change) | 0 | 0 | done in 2 tool calls, 21 s |
-| C3 (code change) | 0 | 0 | done in 8 tool calls, 67 s |
-| Q2 (who calls) | 1 | 1 | one `usages` call both times |
-| H4 (call chain) | 16 | 35 | more `cypher` calls, 86 s against 58 s |
-
-The instructions did not make the agent use the graph on the two code
-changes. Both are small enough that the agent knows where to edit after one
-grep, so there was nothing for the graph to do. That is a statement about
-these tasks, not about steering: whether it changes behaviour on work where
-the agent has to explore first is still untested here. On H4 the steered run
-used the graph more and was slower.
-
-### `impact` used by an agent
-
-One run, sonnet, the bytecode graph of neo4j, the CLAUDE.md section as
-project instructions. I added one line inside
-`Neo4jLayout.databasesDirectory()` without committing and asked what the
-change affects, who calls the changed code and which tests to run.
-
-The agent called `impact` as its first graph call, plus `git status` and
-`git diff`, and answered in 5 turns, 15 s, $0.05: the changed method, its 27
-direct callers, 8 modules within three calls, and the closest tests ahead of
-the 587 test methods that reach it. It also noticed that the edit was only a
-comment. I checked the callers it listed against the tool output, not
-against an independent source.
-
-Without the instructions I did not run it, so this shows that the tool works
-when the agent is pointed at it, not that an agent finds it unprompted.
-
-### Install in a fresh environment
-
-A new cloud session on this repository's environment followed the README's
-"Install" and "Use" sections on spring-petclinic. Everything worked: Relate
-was already there from the environment's setup script (v1.5.0), the indexer
-built, `codegraph index` took 2 s (128 types, 245 calls, 969 commits), and
-`install`, `status` and two queries ran. So the setup script works, which
-had not been seen before.
-
-It did not test the Relate install command itself, since Relate was already
-installed. It found gaps in the README, now fixed there: the build takes
-about 8 minutes on one core and not "a few", it needs a C/C++ toolchain, and
-the checkout has to stay in place because `.mcp.json` points into it.
-
-### Two indexer bugs behind most of the missing Java calls
-
-Grouping the 5,897 calls the source graph had no edge for showed that they
-were concentrated, not spread out.
-
-1. **Calls into a package with "gql" or "config" in its name lost their
-   edge.** The indexer classifies calls as service calls (GraphQL, config,
-   gRPC, HTTP) by name, and a classified call got a `GRAPHQL_CALLS` or
-   `CONFIGURES` edge instead of a call edge. In neo4j, every call into
-   `org.neo4j.gqlstatus` was affected. JVM calls now keep their call edge
-   next to the service edge.
-2. **A nested type stopped resolving across files as soon as another class
-   had a nested type of the same name.** Two things combined: nested types
-   were named `<package>.<Name>` without their owner, and the step that maps
-   a resolved name to a graph node matched on `Class.method` alone, which is
-   ambiguous for every `Builder.build` in a project. Java nested types now
-   keep their owner chain, and when the short match is ambiguous the node
-   whose full name matches wins. Kotlin is left as it was: its resolver lost
-   about 1% of calls with the new names.
-
-| neo4j, Java, against bytecode | Call recall | Precision |
-|---|---|---|
-| Before | 87.8% | 95.8% |
-| After fix 1 | 91.0% | 95.8% |
-| After fix 2 | 93.3% | 96.2% |
-| With `close()` from try-with-resources | 93.8% | 96.2% |
-
-The last row is the export, not the indexer: it scans Java source for
-`try (Type x = ...)` and adds the `close()` call the compiler generates
-(6,703 edges, most of them in tests; 99.7% of those in the comparison are
-right). `try (var x = ...)` is not covered. ktor (Kotlin) and gatling (Scala)
-are unchanged within 1%.
-
-### `path`: a call chain in one call
-
-The call-chain questions (H4, B5) were where agents spent the most graph calls:
-they wrote variable-length Cypher, got it wrong or too slow, and fell back to
-walking hop by hop. `path` does that walk for them: breadth-first over
-`INVOKES|OVERRIDDEN_BY` from a method or type to another, answer is the chain
-with the file and line of each call. When there is no chain it lists the
-callers of the target, so the agent sees where the graph stops.
-
-Called directly on neo4j with bytecode: the H4 chain (7 calls, 3 of them
-through an override) in 13 s, and `forceCheckPoint` to
-`java.nio.channels.FileChannel.force` (10 calls, 4 overrides).
-
-One steered agent run each (sonnet, graph without bytecode):
-
-| Task | `path` calls | Other graph calls | Shell | Time | Earlier, unsteered |
-| --- | --- | --- | --- | --- | --- |
-| H4 | 6 | 15 | 6 | 88 s | 58 s |
-| B5 | 10 | 3 | 5 | 62 s | not run in this setup |
-
-The agent picked the tool up without being told more than the one line in
-CLAUDE.md, and both answers are right. It was not faster. On H4 the graph
-without bytecode has no complete chain: the call from `NeoStores.checkpoint`
-to `IdGenerator.checkpoint` is inside a lambda passed to `visitStores` and the
-source index does not have it, so the agent confirmed that hop by reading the
-file. On B5 the last hop is a JDK method, which is only a node with bytecode.
-On the graph with bytecode the same two questions took 4 and 5 turns, and
-the agent did not call `path` at all: `schema` already shows a path query and
-one `cypher` call answered each question, exactly as in the unsteered runs.
-(Wall time was 51 s and 83 s against 20 s before, but the machine was running
-the indexer's test suite at the same time, so the times say nothing.)
-
-So `path` is not what makes these questions cheap; a complete graph is. What
-`path` adds is on the incomplete graph: it says where the chain stops instead
-of returning nothing.
-
-### What is still missing from Java calls
-
-A sample of 400 of the 3,623 compiled calls the source graph still lacks,
-classified by the text at the call site (rough, pattern-based):
-
-| At the call site | Share |
-| --- | --- |
-| Plain `x.m()` on a field, parameter or local with a declared type | 36% |
-| Inside a lambda (parameter type comes from the functional interface) | 25% |
-| Receiver declared with `var`, or a call chained on another call | 30% |
-| No call in the text (generated, inherited default, `super` constructor) | 9% |
-
-No single cause is left. Lambda parameter typing would be worth about 1.5
-points of recall; the plain cases are a mix (delegates, generic type
-parameters, types from Scala or Kotlin files) that each need their own fix in
-the indexer's Java resolver. Left as is.
-
-### Field reads and writes
-
-Two causes in the export, both found by grouping the misses:
-
-1. **A field that shares its name with a method had a mangled name.** The
-   indexer calls it `x#field`, and the export passed that on as the fully
-   qualified name. 1,994 fields in neo4j (5%), every record component among
-   them. The edges existed but pointed at a name nobody would look up.
-2. **Reads through a type name were dropped** (`Values.NO_VALUE`,
-   `EntityType.NODE`). The indexer records only the bare field name and binds
-   it by name, and the export threw most of those away as not in scope. The
-   export now scans Java source for `Type.member`, resolves the type through
-   the file's imports and adds the read. 18,425 edges on neo4j.
-
-| neo4j, Java, against bytecode | Recall | Precision |
-|---|---|---|
-| `READS` before | 63.3% | 82.6% |
-| `READS` after | 82.7% | 90.0% |
-| `WRITES` before | 69.7% | 89.4% |
-| `WRITES` after | 77.6% | 99.6% |
-
-The scan is a regular expression over the source with comments and strings
-blanked out, Java only. Reads through a variable (`node.id`) still depend on
-the indexer's name match.
-
-### Kotlin: looked at, not changed
-
-In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls
-the compiler has. Of the 4,283 it misses, 2,564 are member calls, which need
-the receiver's type, and 1,502 are top-level or extension functions reached
-through the same package or a wildcard import (ktor has no explicit imports
-of functions). Neither has a cheap fix: both are type inference the Kotlin
-resolver would have to do. With class files the graph has all of them, so
-the advice stays: for Kotlin and Scala, give it the class files.
-
-### A rebuilt indexer needs an empty cache
-
-The indexer only re-reads files that changed, so after the fixes above a
-`refresh` kept the old answers. `codegraph index` now notices that the
-indexer binary changed and starts from scratch.
-
-The indexer's own test suite after these two changes: 10,987 pass, 55 fail.
-3 were a test that expected the old nested-type names (updated; the Java
-type-scope suite passes 87 of 87). 11 are process-tree and deadline tests that
-failed before the changes too. The other 41 are not attributed: part of the
-run happened on a full disk, and the comparison run on unmodified upstream was
-not completed.
-
-## Relate: what was found
+## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens
 without a lease, quantified path patterns, full-text index, Bolt and HTTP
@@ -864,7 +867,12 @@ Issues, in order of how much they cost:
 5. The `relate` binary does not trust the system CA bundle behind a TLS
    proxy, so extension download fails there.
 
-## Indexer: what the export has to repair
+## Indexer
+
+The patches made to the indexer itself, and the state of its test suite,
+are in [INDEXER_PATCHES.md](INDEXER_PATCHES.md).
+
+### What the export has to repair
 
 For JVM code, codebase-memory-mcp as it is today:
 
@@ -878,6 +886,12 @@ For JVM code, codebase-memory-mcp as it is today:
 
 The export fixes the first, third and fourth with package and import
 information parsed from source. The second and fifth remain.
+
+### A rebuilt indexer needs an empty cache
+
+The indexer only re-reads files that changed, so after the round-three fixes a
+`refresh` kept the old answers. `codegraph index` now notices that the
+indexer binary changed and starts from scratch.
 
 ## Known gaps
 
@@ -900,18 +914,10 @@ information parsed from source. The second and fifth remain.
 
 ## Reproducing
 
-```bash
-make -f Makefile.cbm cbm
-```
+How to rerun a batch, which script produces which number, and which paths
+the scripts assume: [codegraph/eval/README.md](../codegraph/eval/README.md).
+The graph accuracy check alone:
 
 ```bash
-cd codegraph/eval && python3 run.py all && python3 validate.py && python3 score.py --tests --judge
+python3 codegraph/eval/bytecode.py JARS_DIR REPO/.codegraph/graph --repo REPO --out report.json
 ```
-
-```bash
-python3 bytecode.py JARS_DIR STORE_DIR/graph --repo REPO --out report.json
-```
-
-`run.py` expects a neo4j clone with full history (`NEO4J`), a scratch
-directory (`WORK`), Java 21 and Maven. `truth.py` and `truth2.py` regenerate
-the ground truth.

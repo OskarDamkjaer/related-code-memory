@@ -3,7 +3,8 @@
 Short status, written 2026-12-04, at the point where quality work and the
 rebuild question are parked and the tool goes to a first outside user.
 Details and numbers: [FINDINGS.md](FINDINGS.md). Goals: [VISION.md](VISION.md).
-How to install and use: [codegraph/README.md](../codegraph/README.md).
+How to install and use: the [README](../README.md). What differs from the
+upstream indexer: [INDEXER_PATCHES.md](INDEXER_PATCHES.md).
 
 ## What it is
 
@@ -45,8 +46,8 @@ picked up without redoing the analysis.
 | Kotlin from source | About half of the calls. | Needs real type resolution in the indexer's Kotlin resolver. Bytecode closes the gap. |
 | Overloads | Overloaded methods are one node. With bytecode, `overloads` on the node and on each call tells them apart. | Splitting the node changes method identity throughout the indexer. |
 | Evaluation | Steering and `path` were each measured with one run on one model. | Indications, not measurements. More benchmark runs will not answer the open question. |
-| Patched indexer | This repository carries about 400 changed lines in the upstream indexer (Kotlin declarations, Java nested types, calls into packages named like `gql` or `config`). | Decided: hard fork at upstream commit 809b60f7, no further merges planned. The patches are ours to maintain. |
-| Indexer test suite | On the changed code 10,987 tests pass and 55 fail. 3 were a test that expected the old nested-type names (fixed). 11 are process-tree and deadline tests that also failed before the changes. The other 41 are not attributed; part of the run happened on a full disk. | Not needed for a first user. The Java suite that covers the nested-type change passes 87 of 87. |
+| Patched indexer | This repository carries about 400 changed lines in the upstream indexer (Kotlin declarations, Java nested types, calls into packages named like `gql` or `config`), listed in INDEXER_PATCHES.md. Upstream files codegraph does not use were removed. | Decided: hard fork at upstream commit 809b60f7, no further merges planned. The patches are ours to maintain. |
+| Indexer test suite | Last full run: 55 of about 11,000 tests failed, 41 of them not attributed. A few more upstream tests now fail by design: they read packaging files that were removed. Details in INDEXER_PATCHES.md. | Not needed for a first user. The suites that cover the patches pass. |
 
 ## The open question
 

@@ -1,19 +1,20 @@
 # A code graph in Relate: something like this
 
-*A sketch of where this could go. Everything below is "something like this",
-not a specification. The details are for whoever builds it to discover.*
+*The goals this prototype was built against, written before it existed.
+"Something like this", not a specification. What happened to them is at the
+end.*
 
 ## What this is for
 
 A prototype to hand to one person: a colleague who uses codebase-memory-mcp
 together with the IntelliJ MCP today and asked whether the same thing could
 exist on Relate. The realistic outcomes are "tried it, kept using it" or
-"tried it, didn't like it", and both are fine. If he keeps using it, it gets
+"tried it, didn't like it", and both are fine. If they keep using it, it gets
 rewritten into something maintainable afterwards.
 
 That means: working beats clean. Shortcuts, rough edges and drifting away
-from upstream are all acceptable, as long as he can install it, point it at
-a codebase and use it with his agent in a few minutes. Don't spend effort on
+from upstream are all acceptable, as long as they can install it, point it at
+a codebase and use it with their agent in a few minutes. Don't spend effort on
 maintainability, upstream mergeability or polish beyond that.
 
 ## The picture
@@ -73,47 +74,11 @@ an agent can query is the core, the rest builds on it.
   indexer already takes it. The other languages the indexer supports stay in
   and may keep working, but don't spend real work on them and don't let them
   hold anything up.
-- **Nothing has to be removed.** The web UI and other extras can stay if they
-  don't get in the way. Cut only what blocks progress.
 - **The graph must be usable by a person as well as by the agent.** Only one
   process can have a Relate store open at a time, so "the agent has it open"
   and "I want to run a query myself" collide. That needs an answer, not just
-  a note.
-
-## Find out early
-
-Before building much, get the thinnest possible path working end to end on
-neo4j/neo4j: index it, get the graph into Relate, answer one real question
-with Cypher. Relate is young and nobody knows yet how it behaves at this
-size. If it can't hold the graph, or indexing and queries are too slow to be
-usable, stop and write down what was found. That is a valid result, and more
-useful than a polished tool on a toy codebase.
-
-## Schema ideas
-
-Illustration only, to make the picture concrete:
-
-```
-(:Package)-[:CONTAINS]->(:Type:Class)-[:DECLARES]->(:Method)
-(:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)
-(:Type)-[:DEPENDS_ON]->(:Type)
-(:Method)-[:INVOKES]->(:Method)
-(:File {path})-[:DECLARES]->(:Type)
-
-// from Relate's git importer, joined on File.path
-(:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)
-(:File)-[:CO_CHANGED]->(:File)
-```
-
-The kind of question that becomes cheap:
-
-```cypher
-// Files that change together with this class but have no static dependency on it
-MATCH (a:File)-[cc:CO_CHANGED]->(b:File)-[:DECLARES]->(t:Type),
-      (a)-[:DECLARES]->(target:Type {name: $name})
-WHERE NOT (t)-[:DEPENDS_ON]-(target)
-RETURN t.fqn, cc.count ORDER BY cc.count DESC
-```
+  a note. (The answer: everyone opens the store read-only, which Relate
+  allows any number of processes to do.)
 
 ## We know the vision is fulfilled when
 
@@ -165,190 +130,33 @@ Report the numbers per task and per setup, not just a verdict. If the Relate
 setup doesn't clearly win on a codebase this size, that's worth knowing too.
 
 Beyond what can be measured here, the real test is whether our colleague
-reaches for it without being told to. That one is his to answer.
+reaches for it without being told to. That one is theirs to answer.
 
-## Extended validation
+## What happened
 
-*Added after the first evaluation round. The first batch of questions mostly
-tied across the three setups because grep handles them, so the comparison
-above needs two more legs before the verdict means much.*
+Each round's plans were carried out and are in the git history of this file.
+The results are in [FINDINGS.md](FINDINGS.md), the current state in
+[OVERVIEW.md](OVERVIEW.md).
 
-**Check the graph against bytecode.** Compiled classes are exact ground
-truth for a JVM codebase: the compiler has already resolved every call,
-supertype and field access, and this is what jQAssistant reads. Build some
-neo4j modules, extract those facts with `javap`, and compare them with the
-graph built at the same commit:
-
-- Precision and recall for type coverage, `EXTENDS`/`IMPLEMENTS`, `INVOKES`
-  and `CREATES`, for Java at least. Break `INVOKES` down by how the indexer
-  resolved the call, so it is visible which kinds of edges can be trusted.
-- Say what the comparison cannot see (lambdas, anonymous classes, overloads
-  collapsed into one node, Scala name mangling) instead of counting those
-  as errors or silently dropping them.
-- Use the result: fix what is cheap to fix in the export, and list the rest
-  as known gaps with their size. The numbers answer "how far is this from a
-  jQAssistant-grade graph", which is what bets 1 and 3 rest on.
-
-This needs no agent runs, so it should be a script that can be repeated
-after every change to the indexer or the export.
-
-**A second batch of harder questions.** Upstream's evaluation plan sorts
-developer questions by the Sillito et al. taxonomy: finding a starting
-point, building on it (callers, implementors), understanding a subgraph,
-and questions across subgraphs. The first batch sits mostly in the second
-group. Add four to six neo4j questions from the last two groups, the kind
-where one grep is not enough: multi-hop reachability ("which public entry
-points can reach X"), architecture ("which modules depend on the internals
-of Y"), code joined with history. Same rules as before: answers checkable
-against ground truth that does not come from the graph (bytecode, source
-text, git), questions fixed before any run, all results kept. Mark this
-batch as chosen after seeing the first one.
-
-**Know which change tasks can discriminate.** For each change task, run the
-real commit's tests both on the untouched parent and on the real commit. A
-task whose tests pass on the parent cannot tell a correct change from no
-change; report it, and judge those tasks on files changed and compilation
-only.
-
-**Report quality, speed and cost separately,** per task and setup. A cheaper
-run with the same answer is a cost result, not a correctness result.
-
-Upstream's own benchmarks (`docs/BENCHMARK.md`, `docs/EVALUATION_PLAN.md`)
-are not reused as they are: they exercise tools on small repositories
-without independent ground truth, and give the graph agent per-question
-tool hints. Here all setups get the same prompt.
-
-## Next round
-
-*Added after the first evaluation. The first round showed that an agent with
-a shell answers most structural questions about source code as well as the
-graph does. So the next round goes where grep cannot follow, and fixes what
-would make the tool annoying in daily use.*
-
-**Bytecode in the graph.** The accuracy check against bytecode showed how
-much the compiler knows that a source-level indexer does not: every call
-resolved, overloads kept apart, calls made by generated code, what
-frameworks and libraries are actually invoked. A text search cannot see any
-of that. Bring it into the graph, something like this:
-
-- When compiled classes or jars are available for the indexed commit, read
-  them and add what they say: exact call, field-access and inheritance
-  edges, one node per overload with its real signature, and the library and
-  JDK types the code touches.
-- Join it with the source graph instead of replacing it: the same `Type`
-  and `Method` nodes, edges marked with where they come from, so a query can
-  ask for "calls the compiler confirmed" or "calls only the indexer saw".
-  Source keeps what bytecode has lost (line ranges, comments, unresolved
-  code that does not compile yet).
-- It must stay optional. A repository that has not been built gets the
-  graph it gets today.
-- Then show questions it answers that neither grep nor the source graph
-  can: which overload is called, what reaches a library API, what a lambda
-  or generated accessor calls, where the source graph was wrong.
-
-**Staleness.** A graph that silently describes last week's code is worse
-than no graph. The tool should know how old its picture is and deal with
-it, something like this:
-
-- Every answer can say when it may be out of date: indexed commit against
-  HEAD, and which files have changed since, including uncommitted edits by
-  the agent itself.
-- Catching up should not need to be remembered. After a pull, a checkout or
-  a batch of edits the graph refreshes on its own or with one obvious
-  command, without blocking whoever is querying the old one.
-- If a full rebuild stays the mechanism, it has to be cheap enough to run
-  often. If not, update only what changed. Which of the two is for the
-  builder to find out; say what a refresh costs on neo4j.
-
-**Kotlin and Scala for real.** So far only Java has been checked. Pick one
-well-known open-source codebase that is mostly Kotlin and one that is
-mostly Scala, index them, and measure the graph the same way Java was
-measured: against bytecode where the names can be matched, against source
-text where they cannot. Report what works, what does not, and fix what is
-cheap. The Scala parts of neo4j itself count, and matter most to the
-colleague.
-
-Not in this round: drawing the graph. Serving it to Neo4j Browser is enough.
-
-**Candidates for the round after** *(from comparing with FalkorDB's Auryn,
-a similar tool; not decided)*:
-
-- Update only what changed. Auryn caches parses by git blob and applies a
-  graph-level diff, and claims a resync about 150 times faster than a full
-  ingest. Our refresh is a full rebuild of about two minutes on neo4j, which
-  is the reason uncommitted edits are only reported and not indexed.
-- No edge rather than a wrong one. *Done:* when class files exist, call
-  edges matched by name alone that the compiler does not have are left out
-  of the graph. See FINDINGS, "Leaving out the wrong guesses".
-- Already taken from it in round two: `impact` (what the current diff
-  reaches) and a local usage log (`codegraph stats`).
-- Not taken: embeddings and semantic search (agents find things by grep
-  without trouble), a viewer, GitHub metadata.
-
-## Round three
-
-*Added after the model matrix. Agents with a shell answered as well without
-the graph as with it, and on the code-change tasks never called a graph tool.
-That says as much about habit as about the graph: an agent uses its built-in
-tools unless it is told otherwise. In real use someone will tell it.*
-
-**Point the agent at the graph.** So far the graph setups got one sentence
-at the end of the task ("prefer it over grep and file reads"). That was not
-enough to change what the agent does, and it is not how the colleague would
-use it. From now on the Relate setup gets what a user would put in their
-project instructions: a short working method, explore through the graph
-first, fall back to grep and file reads. Something like this:
-
-- `codegraph install` writes that instruction next to the MCP registration,
-  so it is the default and not something to remember.
-- The wording is short and says when the graph is the better tool (callers,
-  hierarchy, what a change reaches, history) and when it is not (reading one
-  file, searching for a string).
-- Report it as a steered setup. It no longer answers "does the agent find the
-  graph by itself", and the results must not be mixed with the earlier ones.
-
-**Keep testing lightweight.** No more full matrices. A change to the tool is
-checked on a handful of questions, one model, one run, enough to see that the
-agent uses the tool and that the answer is right. Numbers from such runs are
-smoke tests, not evidence, and are reported as that.
-
-**Quality of the graph.** The accuracy check against bytecode is the measure.
-It needs no agent and can be repeated after every change. Work the known gaps
-in order of how often they give a wrong or missing answer:
-
-- Java calls on intermediate results (builder chains), most of the 12% of
-  calls the source graph misses.
-- Field reads and writes, 63 to 70% complete. Record components and constants
-  are not fields yet.
-- One node per overload when class files exist. Today overloads share a node
-  and calls between them are invisible.
-- Kotlin type resolution, the reason only half the Kotlin calls are found
-  from source.
-
-**Validate what was built but not checked.** `impact` and leaving out wrong
-name matches have not been used by an agent. The install path has not run in
-a fresh environment. Eleven indexer tests fail and have not been compared
-with an unmodified build.
-
-Not in this round: updating only what changed on refresh. It waits for the
-colleague to say whether a two-minute rebuild is a problem.
-
-## Things we already know to watch
-
-- Scala calls are matched by name only. codebase-memory-mcp has no Scala type
-  resolver, so Scala parts of the graph will be less precise.
-- Source-level analysis misses calls made through reflection, dependency
-  injection or generated code. jQAssistant reads bytecode and doesn't have that
-  gap. Importing bytecode as well is one possible answer.
-- The agent being evaluated may know neo4j from its training. That affects
-  all three setups equally, but it makes old, famous commits poor tasks.
-- Building and testing neo4j is heavy. If the environment can't do it,
-  say so rather than quietly dropping the build-and-test part of the
-  evaluation.
-
-## Left open on purpose
-
-The name, the commands, the tools, the exact schema, where the store lives,
-how indexing stays fresh, how rules are written, how the graph gets into
-Relate, and how people and agents share the store. All of that is for
-whoever builds it, ideally guided by what the evaluation shows.
+- **Thin path.** neo4j/neo4j indexed into Relate in about 2 minutes, queried
+  in milliseconds. Relate holds a graph this size without trouble.
+- **Round one: the three-setup evaluation.** 19 tasks from neo4j history and
+  hand-written questions. The Relate setup did not clearly beat grep or
+  upstream; the agents never used a graph on code changes. The success
+  criterion above is not met.
+- **Extended validation.** The graph checked against bytecode (Java: calls
+  88% found, 96% right at the time), a second batch of harder questions (still ties), and
+  a check of which change tasks' tests can discriminate.
+- **Round two: where grep cannot follow.** Bytecode merged into the graph,
+  staleness notes and refresh, Kotlin and Scala measured (from source about
+  half of the calls; with bytecode nearly all), `impact` and `codegraph stats`.
+  Bytecode halved an agent's cost on questions picked for it, without
+  changing correctness.
+- **Model matrix.** Three models, with and without a shell. With a shell the
+  graph made no measurable difference; without one, codegraph led on the two
+  history questions.
+- **Round three: steering and graph quality.** `codegraph install` writes
+  instructions into CLAUDE.md; two indexer bugs fixed (Java calls 88% → 94%),
+  field reads and writes improved, `path` added. One-run smoke tests only.
+- **Parked:** delta refresh, Kotlin type resolution, one node per overload.
+  They wait for the first outside user.
