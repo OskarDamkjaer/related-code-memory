@@ -216,3 +216,11 @@ Read this first after a context compaction.
   counts are a floor; read as pass/fail). Running graph vs hook x2.
   Result: 4 of 4 runs 8/8 files, 0 compile errors; hook adds nothing when
   the method name is unique. Next: a common-name method (FINDINGS).
+- Grep-hard task found by scanning 4,000 commits for signature changes of
+  common-name interface methods whose changed callers never name the
+  declaring type: 0507e6778c8 (MemoryTracker added to
+  CommandReader.read; 12 of 14 changed caller files never name the type,
+  calls look like `factory.get(v).read(channel)`). Vague commit message,
+  so light.py got TASK_MSG. Compile worktree /home/user/work/compile-0507;
+  graph gives the same 4 modules as the real commit; real 0 errors,
+  interface alone 3. Running graph vs hook x2 (comp0507.sh).
