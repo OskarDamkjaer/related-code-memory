@@ -2951,6 +2951,16 @@ static bool emit_service_edge(cbm_gbuf_t *gbuf, const cbm_gbuf_node_t *source,
         calls_emitted = emit_normal_calls_edge(gbuf, source, target, call, res);
     }
 
+    /* JVM: a service classification must not swallow the call itself. The
+     * classifier matches on names ("gql", "config", "ServiceClient"), so on a
+     * codebase with a package like org.neo4j.gqlstatus every call into it
+     * became a GRAPHQL_CALLS edge and the call graph lost it. Keep the
+     * service edge and emit the CALLS edge to the resolved method as well. */
+    if (!calls_emitted && !suppress_plain_calls && target && target->id != source->id &&
+        (lang == CBM_LANG_JAVA || lang == CBM_LANG_KOTLIN || lang == CBM_LANG_SCALA)) {
+        calls_emitted = emit_normal_calls_edge(gbuf, source, target, call, res);
+    }
+
     /* The arg-URL heuristic is for calls no service pattern knows (a local
      * fetch wrapper). On a classified HTTP call it only minted a method-less
      * __route__ANY__ twin of the typed edge, which cross-repo matching then

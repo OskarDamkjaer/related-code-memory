@@ -875,7 +875,11 @@ static bool emit_classified_edge(cbm_pipeline_ctx_t *ctx, const CBMCall *call,
                  esc_c, esc_k, res->confidence);
         calls_emit_edge(ctx->gbuf, source->id, target->id, "CONFIGURES", props, sizeof(props),
                         call);
-        return false;
+        /* JVM: keep the call itself too (see emit_service_edge in pass_parallel.c) */
+        if (!(lang == CBM_LANG_JAVA || lang == CBM_LANG_KOTLIN || lang == CBM_LANG_SCALA) ||
+            target->id == source->id) {
+            return false;
+        }
     }
     if (suppress_plain_calls) {
         return false; /* weak TS/JS member-call match with an unresolved receiver (#606) */

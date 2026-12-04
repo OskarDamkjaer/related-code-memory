@@ -475,6 +475,10 @@ def main():
         e for e in missing if not got_by_caller_name.get((e[0], e[1].rsplit('.', 1)[1]))),
         min(a.samples, len(missing)))
     calls['wrong_sample'] = random.sample(sorted(wrong_strict), min(a.samples, len(wrong_strict)))
+    if os.environ.get('MISSING_DUMP'):       # every missed call, to group by cause
+        with open(os.environ['MISSING_DUMP'], 'w') as f:
+            for x, y in sorted(missing):
+                f.write(f'{x}\t{y}\t{int(bool(got_by_caller_name.get((x, y.rsplit(".", 1)[1]))))}\n')
     calls['excluded'] = dict(dropped)
     calls['self_calls (recursion/overload delegation, not in the numbers above)'] = pr(
         self_calls & all_methods, got_self)
