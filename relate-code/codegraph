@@ -215,7 +215,10 @@ def cmd_index(argv):
     if a.bytecode is None:
         bc = cg_bytecode.discover(repo)
     else:
-        bc = cg_bytecode.expand([os.path.abspath(x) for x in a.bytecode])
+        a.bytecode = [os.path.abspath(x) for x in a.bytecode]   # refresh may run elsewhere
+        bc = cg_bytecode.expand(a.bytecode)
+        if a.bytecode and not bc:
+            log('warning: no jars or class directories under ' + ', '.join(a.bytecode))
     if bc:
         log(f'bytecode: {len(bc)} jars / class directories')
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,

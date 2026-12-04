@@ -458,6 +458,41 @@ Two deviations from what the vision sketched:
 - Class files are trusted to belong to the indexed commit. codegraph does
   not check that.
 
+### Leaving out the wrong guesses
+
+With class files, an indexer call edge the compiler does not have used to be
+kept and labelled `origin: 'source'`. Now the ones matched by method name
+alone (`suffix_match`, `unique_name`) are left out of the graph.
+
+Looking at samples first changed the rule in two ways:
+
+- Some of these edges were right. The Scala compiler puts a closure's calls
+  on the class, so the compiler's edge starts at the type while the indexer's
+  starts at the method. An edge is now counted as confirmed when the compiler
+  has the same callee anywhere in the caller's type.
+- Edges resolved through an import (`import_map`) were mostly right in a
+  sample of 10: calls to Scala macros and calls inside nested closures. They
+  stay, labelled `source`, together with the type-resolved ones.
+
+| | neo4j | ktor | gatling |
+|---|---|---|---|
+| Confirmed through the caller's type (new) | 4,082 | 189 | 44 |
+| Left out: name match the compiler does not have | 11,598 | 1,712 | 622 |
+| Kept, labelled `source` | 1,427 | 222 | 102 |
+
+Of 20 sampled edges that are now left out in neo4j, 10 of 10 `unique_name`
+were wrong (`a && b` linked to an unrelated `&&` method) and 8 or 9 of 10
+`suffix_match` were wrong. So a small number of true edges go too. I judged
+the samples by reading the source line, not against a reference.
+
+`CODEGRAPH_KEEP_UNCONFIRMED=1` at index time keeps them. Without class files
+nothing changes: there is no compiler output to contradict a guess.
+
+Found on the way: `refresh` lost the bytecode when it was started from
+another directory than `index` was, because the class file paths were stored
+as given. They are stored absolute now, and a path with no class files under
+it gives a warning.
+
 ### Batch 3: does the agent do better with bytecode in the graph
 
 Five questions on neo4j, written after bytecode went in, to test what it is

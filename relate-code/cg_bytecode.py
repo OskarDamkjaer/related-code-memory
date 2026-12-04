@@ -821,19 +821,44 @@ def merge(ex, classes):
                         put('READS' if op == 'get' else 'WRITES', src, f)
 
     # indexer edges out of compiled code that the compiler did not confirm
+    def enc_of(s):
+        return ex.enclosing_type(s) if isinstance(s, int) else None
+
+    # the compiler puts a Scala closure's calls on the class, not on the method the
+    # closure is written in: (type, callee) pairs it has seen anywhere in that type
+    in_type = {(enc_of(s), t) for (s, t), p in idx['INVOKES'].items() if p.get('origin')}
+    keep_guesses = bool(os.environ.get('CODEGRAPH_KEEP_UNCONFIRMED'))
+    dropped = set()
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         for (s, t), p in idx[typ].items():
             if p.get('origin') is None:
-                enc = ex.enclosing_type(s) if isinstance(s, int) else None
+                enc = enc_of(s)
                 if enc in compiled_nodes:
-                    p['origin'] = 'source'
-                    st[f'bytecode_unconfirmed_{typ}'] += 1
+                    if typ == 'INVOKES' and (enc, t) in in_type:
+                        p['origin'] = 'both'
+                        st['bytecode_confirmed_INVOKES_in_type'] += 1
+                    elif typ == 'INVOKES' and not keep_guesses \
+                            and p.get('strategy') in ('suffix_match', 'unique_name'):
+                        # matched by method name alone and the compiler has no such call:
+                        # no edge beats a wrong one. Import- and type-resolved edges stay,
+                        # labelled 'source' (macros and inlined calls are real but not compiled)
+                        dropped.add((s, t))
+                        st['bytecode_dropped_INVOKES'] += 1
+                        continue
+                    else:
+                        p['origin'] = 'source'
+                        st[f'bytecode_unconfirmed_{typ}'] += 1
             ds = p.pop('_descs', None)
             if ds and typ == 'INVOKES':
                 p['overloads'] = ' | '.join(sorted(ds))[:500]
             rv = p.pop('_recv', None)
             if rv and typ == 'INVOKES':
                 p['receiver'] = ' | '.join(sorted(rv))[:500]
+
+    if dropped:
+        ex.rel_rows['INVOKES'] = [r for r in ex.rel_rows['INVOKES'] if (r[0], r[1]) not in dropped]
+        for k in dropped:
+            del idx['INVOKES'][k]
 
     # supertypes of the JDK types the code touches (libraries: only if their jars were given)
     jdk = jdk_supers([n for n in ext_types.values()], getattr(ex, 'bytecode_cache', None))

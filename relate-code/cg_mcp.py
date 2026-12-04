@@ -66,7 +66,9 @@ With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says wheth
   origin on INVOKES, CREATES, READS, WRITES, EXTENDS, IMPLEMENTS:
         'both'     in source and confirmed by the compiler's output: certain
         'bytecode' only in the compiled code: certain (source parsing missed it, or the target is external)
-        'source'   the caller was compiled but the compiler has no such edge: usually a wrong name guess
+        'source'   the caller was compiled but the compiler has no such edge. Rare. Calls matched by
+                   name alone are already removed in this case; what is left was resolved through an
+                   import or a type and is often a macro or an inlined call
         null       no class file for the source side (e.g. tests when only main classes were given)
   INVOKES.overloads   which overload(s) the call site binds to, e.g. "map(Path, String)"
   INVOKES.receiver    static type(s) the method is called on, " | " separated. The edge points at the
@@ -767,7 +769,7 @@ class Tools:
                 ORDER BY how = 'unconfirmed', how = 'name-match', caller LIMIT $limit''',
                         '  [how: compiled = in the bytecode, certain; resolved = type-resolved '
                         'from source; name-match = guess; unconfirmed = compiled caller without '
-                        'this call, likely wrong]')
+                        'this call: a macro, an inlined call, or wrong]')
             section('Callers through an overridden supertype method (dynamic dispatch may land here)',
                     f'''MATCH (m:Method {{fqn:$f}})-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
                 WHERE r.confidence >= 0.8 {tf}
