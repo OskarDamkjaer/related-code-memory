@@ -23,7 +23,7 @@ not merge from upstream. What differs is listed in
 | `codegraph/` | the tool: CLI, graph export, bytecode reader, MCP server, unit tests |
 | `codegraph/eval/` | the evaluation harness and its results (see its README) |
 | `docs/` | overview, findings, goals, indexer patches |
-| `Makefile.cbm`, `src/`, `internal/`, `vendored/`, `tests/` | the indexer (C), built into `build/c/` |
+| `Makefile.cbm`, `src/`, `internal/`, `vendored/`, `tests/` | the indexer (C), built into `build/c/`; `.clang-format`, `.clang-tidy` and `.cppcheck` are its lint configs from upstream |
 | `LICENSE`, `THIRD_PARTY.md` | upstream's licence and the vendored components' licences |
 
 Four names, one tool: this repository is `related-code-memory`, the tool is
@@ -31,6 +31,10 @@ Four names, one tool: this repository is `related-code-memory`, the tool is
 `codebase-memory-mcp` (upstream's name).
 
 ## Install (about ten minutes, most of it the indexer build)
+
+The time does not include indexing your repository and building it for
+bytecode (see [Use](#use)); on a codebase the size of neo4j those take longer
+than the install.
 
 Needs `python3` (3.9+, standard library only), `git`, a C and C++ compiler
 with `make` for the build, and two binaries (below). For bytecode, which is
@@ -40,8 +44,9 @@ directory path must be shorter than about 36 characters (see
 [Known limits](#known-limits)).
 
 ```bash
-# 1. Relate
+# 1. Relate, a single binary downloaded into ~/.local/bin
 curl -sSfL https://relatedb.ai/install.sh | bash
+~/.local/bin/relate --version   # it worked if this prints a version
 ```
 
 ```bash
@@ -59,9 +64,11 @@ cache directory, so the indexes of an installed codebase-memory-mcp are not
 touched. To use another binary, set `CODEGRAPH_INDEXER` to its path.
 
 ```bash
-# 3. Put codegraph on your PATH (or call it by its full path)
+# 3. Put codegraph on your PATH (or call it by its full path). Run it in the
+#    repository root.
 mkdir -p ~/.local/bin
 ln -s "$PWD/codegraph/codegraph" ~/.local/bin/codegraph
+codegraph --help   # it worked if this prints the commands
 ```
 
 `~/.local/bin` must be on your `PATH`. Keep the checkout where it is: the
@@ -71,7 +78,7 @@ it.
 ## Use
 
 ```bash
-cd ~/src/neo4j
+cd /path/to/your/repo   # e.g. a clone of neo4j/neo4j
 mvn -q -DskipTests package   # recommended: with class files the graph is complete
 codegraph index        # ~2 min for neo4j/neo4j (13k files, 71k commits)
 codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
@@ -179,8 +186,8 @@ gets what source parsing cannot give and grep cannot find:
   carries `origin`: `both` (source and compiler agree), `bytecode` (only the
   compiler saw it), `source` (the compiler does not have it; rare, often a
   macro or an inlined call). Calls that were matched by method name alone and
-  that the compiler does not have are left out of the graph. On neo4j, calls from compiled Java go from 94% to 100% of what
-  the compiler emitted.
+  that the compiler does not have are left out of the graph. On neo4j, calls
+  from compiled Java go from 94% to 100% of what the compiler emitted.
 - **The JDK and libraries.** `(:Type:External)` and `(:Method:External)` nodes
   for what your code extends, implements, calls or instantiates. "Which of our
   methods can reach `FileChannel.force`", "who implements
