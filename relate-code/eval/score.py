@@ -99,6 +99,30 @@ def score_question(task, res, truth, judge):
     return out
 
 
+def hidden_tests(task, setup, changed, log_path):
+    """Put the real commit's test files on top of the tree and run them with Maven."""
+    d = R.dirs(task, setup)
+    wt = d['wt']
+    real = task['commit_files']
+    tests = task['commit_test_files']
+    if tests:
+        R.sh(['git', '-C', wt, 'checkout', task['commit'], '--'] + tests, check=False)
+    classes = ','.join(os.path.basename(t)[:-5] for t in tests)
+    mods = sorted({x.split('/src/')[0] for x in real + changed if '/src/' in x})
+    cmd = ['mvn', '-B', 'verify', '-pl', ','.join(mods), f'-Dtest={classes}',
+           '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'] + R.MVN_SKIP
+    r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True, timeout=5400,
+                       env=R.mvn_env(task, setup))
+    log = r.stdout + r.stderr
+    open(log_path, 'w').write(log[-60000:])
+    # per-module summary lines only (per-class lines continue with ", Time elapsed")
+    m = re.findall(r'Tests run: (\d+), Failures: \d+, Errors: \d+, Skipped: \d+\s*$', log, re.M)
+    ran = sum(int(x) for x in m)
+    return {'compiles': 'COMPILATION ERROR' not in log,
+            'tests_pass': r.returncode == 0 and ran > 0, 'mvn_rc': r.returncode,
+            'tests_run': ran, 'test_classes': classes}
+
+
 def score_change(task, res, run_tests):
     d = R.dirs(task, res['setup'])
     changed = [f for f in res.get('files_changed', []) if '/target/' not in f]
@@ -112,28 +136,13 @@ def score_change(task, res, run_tests):
     if os.path.exists(cache):
         out.update(json.load(open(cache)))
     elif run_tests:
-        wt = d['wt']
-        # hidden tests: the real commit's versions of the test files
-        tests = task['commit_test_files']
-        if tests:
-            R.sh(['git', '-C', wt, 'checkout', task['commit'], '--'] + tests, check=False)
-        classes = ','.join(os.path.basename(t)[:-5] for t in tests)
-        mods = sorted({x.split('/src/')[0] for x in real + changed if '/src/' in x})
-        cmd = ['mvn', '-o', '-B', 'install', '-pl', ','.join(mods), f'-Dtest={classes}',
-               '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'] + R.MVN_SKIP
-        r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True, timeout=5400)
-        log = r.stdout + r.stderr
-        open(os.path.join(d['out'], 'tests.log'), 'w').write(log[-60000:])
-        m = re.findall(r'Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)', log)
-        ran = sum(int(x[0]) for x in m[-len(mods):]) if m else 0
-        compiled = 'COMPILATION ERROR' not in log
-        t = {'compiles': compiled, 'tests_pass': r.returncode == 0,
-             'tests_run': ran, 'test_classes': classes}
+        t = hidden_tests(task, res['setup'], changed, os.path.join(d['out'], 'tests.log'))
         json.dump(t, open(cache, 'w'))
         out.update(t)
+        tests = task['commit_test_files']
         if tests:   # restore the agent's own versions for later inspection
-            R.sh(['git', '-C', wt, 'checkout', '--'] + tests, check=False)
-            R.sh(['git', '-C', wt, 'apply', '--allow-empty',
+            R.sh(['git', '-C', d['wt'], 'checkout', '--'] + tests, check=False)
+            R.sh(['git', '-C', d['wt'], 'apply', '--allow-empty',
                   os.path.join(d['out'], 'patch.diff')], check=False)
     ok = out.get('tests_pass')
     out['score'] = None if ok is None else (1.0 if ok else 0.0)

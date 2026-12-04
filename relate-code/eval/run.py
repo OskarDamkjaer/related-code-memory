@@ -28,6 +28,13 @@ CBM = os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
 SETUPS = ['baseline', 'cbm', 'codegraph']
 MVN_SKIP = ['-Dspotless.check.skip=true', '-Dlicense.skip=true', '-Dlicensing.skip=true',
             '-Dmaven.javadoc.skip=true', '-Dmaven.source.skip=true', '-Dcheckstyle.skip=true']
+M2 = os.path.expanduser('~/.m2/repository')
+
+
+def mvn_env(task, setup, base=None):
+    return dict(base or os.environ, MAVEN_ARGS='-Dmaven.repo.local=' + dirs(task, setup)['m2'])
+
+
 GRAPH_HINT = ('\n\nA code-graph MCP server for this repository is connected (its tools are '
               'prefixed `mcp__{name}__`). Prefer it over grep and file reads for locating code '
               'and for working out what a change affects.')
@@ -54,7 +61,7 @@ def dirs(task, setup):
     return {'group': g, 'wt': os.path.join(g, setup, 'neo4j'),
             'cg_home': os.path.join(g, 'codegraph-home'), 'cbm_cache': os.path.join(g, 'cbm-cache'),
             'cbm_rt': os.path.join(os.path.dirname(WORK), 'rt', group(task)),
-            'mcp': os.path.join(g, f'mcp-{setup}.json'),
+            'mcp': os.path.join(g, f'mcp-{setup}.json'), 'm2': os.path.join(g, setup, 'm2'),
             'out': os.path.join(RESULTS, task['id'], setup)}
 
 
@@ -96,11 +103,24 @@ def prepare(task, setups):
         marker = os.path.join(d['group'], '.built')
         if not os.path.exists(marker):
             t0 = time.time()
+            # neo4j jars of other base commits must not leak into this task's repository
+            shutil.rmtree(os.path.join(M2, 'org', 'neo4j'), ignore_errors=True)
             r = sh(['mvn', '-B', '-q', 'install', '-DskipTests', '-pl', ','.join(task['modules']),
                     '-am'] + MVN_SKIP, cwd=d['wt'], check=False, timeout=7200)
             with open(os.path.join(d['group'], 'prebuild.log'), 'w') as f:
                 f.write(r.stdout[-20000:] + r.stderr[-5000:])
             if r.returncode == 0:
+                # every setup gets its own local repository (third-party jars hard-linked,
+                # neo4j's own copied) and starts without target/ dirs, so parallel agents
+                # cannot see each other's builds and none has a warm-build advantage
+                for s in SETUPS:
+                    m2 = dirs(task, s)['m2']
+                    shutil.rmtree(m2, ignore_errors=True)
+                    sh(['cp', '-al', M2, m2])
+                    shutil.rmtree(os.path.join(m2, 'org', 'neo4j'))
+                    sh(['cp', '-a', os.path.join(M2, 'org', 'neo4j'),
+                        os.path.join(m2, 'org', 'neo4j')])
+                sh(['git', '-C', d['wt'], 'clean', '-fdxq'])
                 open(marker, 'w').close()
             log(f'{task["id"]}: maven prebuild rc={r.returncode} {time.time()-t0:.0f}s')
 
@@ -113,7 +133,7 @@ def run_one(task, setup, max_turns, force=False):
         return
     if task['type'] == 'change':
         sh(['git', '-C', d['wt'], 'checkout', '-q', '--', '.'])
-        sh(['git', '-C', d['wt'], 'clean', '-fdq', '-e', 'target'])
+        sh(['git', '-C', d['wt'], 'clean', '-fdxq'])
     prompt = task['prompt']
     allowed = ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write']
     if setup != 'baseline':
@@ -131,8 +151,9 @@ def run_one(task, setup, max_turns, force=False):
             open(os.path.join(d['out'], 'stderr.log'), 'w') as err:
         try:
             p = subprocess.run(cmd, cwd=d['wt'], stdout=out, stderr=err, timeout=3600,
-                               env=dict(os.environ, CBM_CACHE_DIR=d['cbm_cache'],
-                                        CBM_RUNTIME_DIR=d['cbm_rt']))
+                               env=mvn_env(task, setup, dict(
+                                   os.environ, CBM_CACHE_DIR=d['cbm_cache'],
+                                   CBM_RUNTIME_DIR=d['cbm_rt'])))
             rc = p.returncode
         except subprocess.TimeoutExpired:
             rc = -9
