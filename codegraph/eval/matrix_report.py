@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Markdown tables across the model matrix (haiku / sonnet / opus, with and without a shell).
 
-usage: matrix_report.py [WORK]   (default: $WORK or /home/user/work/eval)
+usage: matrix_report.py [WORK]   (default: $WORK or ~/codegraph-eval)
 Reads WORK/results[-<model>][-noshell]/scores.json for every directory that exists.
 Unscored rows (score None) count as 0 and are listed under each table.
 """
@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-WORK = sys.argv[1] if len(sys.argv) > 1 else os.environ.get('WORK', '/home/user/work/eval')
+WORK = sys.argv[1] if len(sys.argv) > 1 else (os.environ.get('WORK') or os.path.expanduser('~/codegraph-eval'))
 MODELS = ['haiku', 'sonnet', 'opus']
 SETUPS = ['baseline', 'cbm', 'codegraph']
 BATCHES = [('Q1-Q6', 'Q'), ('H1-H5', 'H'), ('C1-C8', 'C')]

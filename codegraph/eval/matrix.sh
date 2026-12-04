@@ -3,7 +3,7 @@
 # shell. Sequential on purpose: change tasks reuse worktrees, and their hidden tests must be
 # scored before the next model overwrites the tree.
 cd "$(dirname "$0")"
-W=${WORK:-/home/user/work/eval}
+W=${WORK:-$HOME/codegraph-eval}
 ALL=Q1,Q2,Q3,Q4,Q5,Q6,H1,H2,H3,H4,H5,C1,C2,C3,C4,C5,C6,C7,C8
 QS=Q1,Q2,Q3,Q4,Q5,Q6,H1,H2,H3,H4,H5
 for m in ${MODELS:-haiku opus}; do

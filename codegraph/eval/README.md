@@ -1,0 +1,87 @@
+# Evaluation harness
+
+Scripts and results behind the numbers in [docs/FINDINGS.md](../../docs/FINDINGS.md).
+Nothing here is needed to use codegraph.
+
+Two kinds of measurement:
+
+- **Graph accuracy**: the graph compared with what the compiler resolved
+  (`bytecode.py`).
+- **Agent tasks**: the same headless Claude Code agent on the same tasks in
+  several setups (`run.py`, scored by `score.py`). The setups are `baseline`
+  (built-in search and file tools only), `cbm` (upstream codebase-memory-mcp),
+  `codegraph`, and `codegraph-bc` (codegraph with class files).
+
+All runs used neo4j/neo4j. The task list and the expected answers were
+written down before the runs (`tasks.json`, `truth/`).
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `tasks.json` | the 24 tasks: C1-C8 code changes from neo4j history, Q1-Q6 questions (batch 1), H1-H5 harder questions (batch 2), B1-B5 questions where receiver types, overloads or the JDK decide the answer (batch 3) |
+| `run.py` | prepares one worktree and one index per task and setup, runs the agent, stores result, patch and transcript |
+| `validate.py` | checks that each change task's hidden tests fail on the base commit and pass on the real commit, so they can tell a right change from a wrong one |
+| `score.py` | scores the runs: answers against `truth/`, change tasks by their hidden tests (`--tests`), the rubric question Q5 by a model call (`--judge`); writes `scores.json` and `scores.md` |
+| `truth.py` | ground truth for Q1-Q6 from source text and git only, independent of any graph → `truth/truth.json` |
+| `truth2.py` | ground truth for H1-H5 from bytecode and git → `truth/truth2.json` |
+| `truth3.py` | ground truth for B1-B5 from bytecode only; also checks a call chain an agent gave for B5 → `truth/truth3.json` |
+| `truth/Q5_rubric.md` | the rubric the judge uses for Q5 |
+| `bytecode.py` | graph accuracy: recall and precision of types, methods, fields, inheritance, calls and field access against `javap` output |
+| `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
+| `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
+| `matrix_report.py` | the tables across that model matrix |
+
+The truth scripts keep their numbers: each writes the file with the same
+number, which `score.py` reads.
+
+## Results
+
+Copied from `WORK` after each run. Each one is cited in FINDINGS.
+
+| Path | What |
+| --- | --- |
+| `results/runs/` | batch 1 and 2 runs with Sonnet: per task and setup `result.json`, `patch.diff`, `tests.json`, the compressed transcript |
+| `results/scores.json`, `results/scores.md` | scores of those runs |
+| `results/validation.json` | output of `validate.py` |
+| `results/tool-usage.txt`, `results/graph-queries.txt` | output of `usage.py` and `usage.py --queries` |
+| `results/matrix/` | scores per model, with and without a shell |
+| `results/batch3/run1`, `run2` | two runs of batch 3 in four setups |
+| `results/bytecode.json` | graph accuracy after round three |
+| `results/bytecode-before-fixes.json` | the same before round three (the "was ... before" numbers) |
+
+## Rerunning
+
+Needs a neo4j clone with full history, Java 21, Maven, the `claude` CLI, and
+the indexer built in this checkout (`make -f Makefile.cbm cbm`). A full batch
+takes hours and costs real model usage.
+
+Paths come from environment variables. All default to a place under `WORK`:
+
+| Variable | Default | What |
+| --- | --- | --- |
+| `WORK` | `~/codegraph-eval` | scratch directory: worktrees, indexes, results |
+| `NEO4J` | `$WORK/neo4j` | neo4j clone with full history |
+| `RESULTS` | `$WORK/results[-MODEL][-noshell][-steer]` | where a run writes |
+| `MODEL` | `sonnet` | model for the agent |
+| `NOSHELL` | unset | `1`: the agent gets no Bash tool |
+| `STEER` | unset | `1`: the codegraph setups also get the CLAUDE.md section `codegraph install` writes |
+| `BYTECODE_JARS` | `$WORK/bytecode/C5/jars` | jars for the `codegraph-bc` setup, built at the task's base commit |
+| `JAVAP`, `JAVAP_REPO` | `$WORK/bytecode/C5/javap.json`, `$WORK/bytecode/C5/neo4j` | class dump and checkout `score.py` uses to check a B5 call chain |
+| `CBM` | `build/c/codebase-memory-mcp` | indexer binary |
+| `JUDGE_MODEL` | `sonnet` | model that grades Q5 |
+
+One batch, for example batch 2 in all three setups:
+
+```bash
+cd codegraph/eval
+python3 run.py prepare --tasks H1,H2,H3,H4,H5
+python3 run.py run --tasks H1,H2,H3,H4,H5
+python3 score.py --tasks H1,H2,H3,H4,H5
+```
+
+Graph accuracy, with jars built at the indexed commit:
+
+```bash
+python3 bytecode.py JARS_DIR REPO/.codegraph/graph --repo REPO --out report.json
+```

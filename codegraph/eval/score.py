@@ -16,8 +16,8 @@ import sys
 import run as R
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-JAVAP = os.environ.get('JAVAP', '/home/user/work/bytecode/C5/javap.json')
-JAVAP_REPO = os.environ.get('JAVAP_REPO', '/home/user/work/bytecode/C5/neo4j')
+JAVAP = os.environ.get('JAVAP') or os.path.join(R.WORK, 'bytecode', 'C5', 'javap.json')
+JAVAP_REPO = os.environ.get('JAVAP_REPO') or os.path.join(R.WORK, 'bytecode', 'C5', 'neo4j')
 
 
 def parse_answer_json(answer):

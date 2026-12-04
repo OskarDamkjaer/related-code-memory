@@ -13,14 +13,14 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-NEO4J = os.environ.get('NEO4J', '/home/user/ext/neo4j')
-WORK = os.environ.get('WORK', '/home/user/work/eval')
+# Every path defaults to a place under WORK; set the variable to put it elsewhere.
+WORK = os.environ.get('WORK') or os.path.expanduser('~/codegraph-eval')
+NEO4J = os.environ.get('NEO4J') or os.path.join(WORK, 'neo4j')
 MODEL = os.environ.get('MODEL', 'sonnet')
 # NOSHELL=1: the agent has no Bash in any setup (search and read tools only), to see what
 # the graph is worth to an agent that cannot script grep/awk/git itself
@@ -35,7 +35,7 @@ CBM = os.environ.get('CBM') or os.path.join(ROOT, 'build', 'c', 'codebase-memory
 SETUPS = ['baseline', 'cbm', 'codegraph']
 # codegraph-bc: the same tool with bytecode merged in (jars built at the task's base commit)
 ALL_SETUPS = SETUPS + ['codegraph-bc']
-BYTECODE_JARS = os.environ.get('BYTECODE_JARS', '/home/user/work/bytecode/C5/jars')
+BYTECODE_JARS = os.environ.get('BYTECODE_JARS') or os.path.join(WORK, 'bytecode', 'C5', 'jars')
 MVN_SKIP = ['-Dspotless.check.skip=true', '-Dlicense.skip=true', '-Dlicensing.skip=true',
             '-Dmaven.javadoc.skip=true', '-Dmaven.source.skip=true', '-Dcheckstyle.skip=true']
 M2 = os.path.expanduser('~/.m2/repository')

@@ -10,7 +10,7 @@ import os
 import re
 import subprocess
 import sys
-from collections import defaultdict, Counter
+from collections import defaultdict
 
 RE_STRIP = re.compile(r'//[^\n]*|/\*.*?\*/|"""(?:\\.|.)*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
                       re.S)
