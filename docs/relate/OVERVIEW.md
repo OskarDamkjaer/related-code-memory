@@ -45,7 +45,7 @@ picked up without redoing the analysis.
 | Kotlin from source | About half of the calls. | Needs real type resolution in the indexer's Kotlin resolver. Bytecode closes the gap. |
 | Overloads | Overloaded methods are one node. With bytecode, `overloads` on the node and on each call tells them apart. | Splitting the node changes method identity throughout the indexer. |
 | Evaluation | Steering and `path` were each measured with one run on one model. | Indications, not measurements. More benchmark runs will not answer the open question. |
-| Patched indexer | This repository carries about 400 changed lines in the upstream indexer (Kotlin declarations, Java nested types, calls into packages named like `gql` or `config`). | They have to be kept in step with upstream or offered upstream. |
+| Patched indexer | This repository carries about 400 changed lines in the upstream indexer (Kotlin declarations, Java nested types, calls into packages named like `gql` or `config`). | Decided: hard fork at upstream commit 809b60f7, no further merges planned. The patches are ours to maintain. |
 | Indexer test suite | On the changed code 10,987 tests pass and 55 fail. 3 were a test that expected the old nested-type names (fixed). 11 are process-tree and deadline tests that also failed before the changes. The rest is not yet attributed; a run on unmodified upstream was in progress when this was written. | See the last section of FINDINGS for the outcome once recorded. |
 
 ## The open question
