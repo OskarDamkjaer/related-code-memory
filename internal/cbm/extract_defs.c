@@ -10502,6 +10502,17 @@ static void extract_class_def(CBMExtractCtx *ctx, TSNode node, const CBMLangSpec
             break;
         }
     }
+    /* Kotlin: `companion object { ... }` has no name node. It is a type of its
+     * own, called `Companion`; without a def here its members had no owner and
+     * were dropped (the walk never descends a class-kind node's body for
+     * functions). */
+    if (ts_node_is_null(name_node) && ctx->language == CBM_LANG_KOTLIN) {
+        const char *kname = cbm_kotlin_class_name(a, node, ctx->source);
+        if (kname) {
+            emit_class_def(ctx, node, spec, kind, cbm_arena_sprintf(a, "%s", kname));
+        }
+        return;
+    }
     if (ts_node_is_null(name_node)) {
         return;
     }
@@ -10994,6 +11005,15 @@ static TSNode find_class_body(TSNode class_node, CBMLanguage lang) {
     // class body via the generic fallback below.
     if (lang == CBM_LANG_PRISMA) {
         TSNode b = cbm_find_child_by_kind(class_node, "statement_block");
+        if (!ts_node_is_null(b)) {
+            return b;
+        }
+    }
+    // Kotlin: an `enum class` keeps its entries AND its member functions in an
+    // enum_class_body. Unknown to the fallback list below, the enum had no body,
+    // so its methods were walked as file-level Functions without the enum's QN.
+    if (lang == CBM_LANG_KOTLIN) {
+        TSNode b = cbm_find_child_by_kind(class_node, "enum_class_body");
         if (!ts_node_is_null(b)) {
             return b;
         }
@@ -13122,17 +13142,12 @@ static void extract_vars_dynamic(CBMExtractCtx *ctx, TSNode node, CBMArena *a, c
     }
 }
 
-// Kotlin variable name resolution: name > simple_identifier > identifier > variable_declaration.
+// Kotlin variable name resolution: name > variable_declaration > simple_identifier >
+// identifier. The declared name sits inside variable_declaration; a direct
+// simple_identifier child of property_declaration is its INITIALIZER
+// (`val factory = Jetty`), so it is only a last resort.
 static TSNode resolve_kotlin_var_name(TSNode node) {
     TSNode name_node = ts_node_child_by_field_name(node, TS_FIELD("name"));
-    if (!ts_node_is_null(name_node)) {
-        return name_node;
-    }
-    name_node = cbm_find_child_by_kind(node, "simple_identifier");
-    if (!ts_node_is_null(name_node)) {
-        return name_node;
-    }
-    name_node = cbm_find_child_by_kind(node, "identifier");
     if (!ts_node_is_null(name_node)) {
         return name_node;
     }
@@ -13142,10 +13157,21 @@ static TSNode resolve_kotlin_var_name(TSNode node) {
         if (!ts_node_is_null(name_node)) {
             return name_node;
         }
-        return cbm_find_child_by_kind(var_decl, "identifier");
+        name_node = cbm_find_child_by_kind(var_decl, "identifier");
+        if (!ts_node_is_null(name_node)) {
+            return name_node;
+        }
     }
-    TSNode null_node = {0};
-    return null_node;
+    /* `val (a, b) = pair`: no single name, and the initializer is not one. */
+    if (!ts_node_is_null(cbm_find_child_by_kind(node, "multi_variable_declaration"))) {
+        TSNode null_node = {0};
+        return null_node;
+    }
+    name_node = cbm_find_child_by_kind(node, "simple_identifier");
+    if (!ts_node_is_null(name_node)) {
+        return name_node;
+    }
+    return cbm_find_child_by_kind(node, "identifier");
 }
 
 static void extract_vars_jvm(CBMExtractCtx *ctx, TSNode node, CBMArena *a) {
@@ -15188,8 +15214,16 @@ static const char *compute_class_qn(CBMExtractCtx *ctx, TSNode node, const char 
     if (ts_node_is_null(name_node) && ctx->language == CBM_LANG_OBJECTSCRIPT_UDL) {
         name_node = cbm_find_child_by_kind(node, "class_name");
     }
-    if (!ts_node_is_null(name_node)) {
-        char *cname = cbm_node_text(ctx->arena, name_node, ctx->source);
+    /* Kotlin has no `name` field (type_identifier child; an unnamed companion
+     * is `Companion`). Without this a nested class kept its outer class's
+     * scope unchanged, so everything nested two levels deep lost a segment. */
+    const char *kotlin_name = NULL;
+    if (ts_node_is_null(name_node) && ctx->language == CBM_LANG_KOTLIN) {
+        kotlin_name = cbm_kotlin_class_name(ctx->arena, node, ctx->source);
+    }
+    if (!ts_node_is_null(name_node) || kotlin_name) {
+        const char *cname =
+            kotlin_name ? kotlin_name : cbm_node_text(ctx->arena, name_node, ctx->source);
         if (cname && cname[0]) {
             TSNode no_scope = {0}; /* Scala: a companion is Owner#object (emit_class_def) */
             if (saved_enclosing) {

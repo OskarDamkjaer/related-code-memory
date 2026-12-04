@@ -4568,8 +4568,14 @@ static void kt_walk_top_level_for_resolution(KotlinLSPContext *ctx, TSNode root,
             kt_walk_top_level_for_resolution(ctx, body, cls_qn);
             ctx->enclosing_class_qn = prev_class;
         } else if (strcmp(kind, "companion_object") == 0) {
-            const char *companion_qn = kt_join_dot(
-                ctx->arena, enclosing_class_qn ? enclosing_class_qn : ctx->package_qn, "Companion");
+            /* A named companion (`companion object Factory`) goes by its name,
+             * as kt_process_object_decl registers it and the def walk names it. */
+            TSNode companion_name = kt_child_kind_named(c, "type_identifier");
+            char *companion_short =
+                ts_node_is_null(companion_name) ? NULL : kt_node_text(ctx, companion_name);
+            const char *companion_qn =
+                kt_join_dot(ctx->arena, enclosing_class_qn ? enclosing_class_qn : ctx->package_qn,
+                            (companion_short && *companion_short) ? companion_short : "Companion");
             TSNode body = kt_child_kind(c, "class_body");
             kt_walk_top_level_for_resolution(ctx, body, companion_qn);
         } else if (strcmp(kind, "property_declaration") == 0) {

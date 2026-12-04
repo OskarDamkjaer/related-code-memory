@@ -430,11 +430,12 @@ TEST(doc_mentions_jvm_kotlin_scope_blob) {
     ASSERT(jt_has_line(s, "M\t6\tv\t\t0\tbodyProp\t\t-\t\tbodyProp\t1\t"));
     ASSERT(jt_has_line(s, "M\t7\tc\t\t0\tmember\t\tInt\t\t=\t0\tparam"));
     ASSERT(jt_has_line(s, "M\t10\tc\t\t0\tmember\t\tString\t\t=\t1\tparam"));
-    /* a nested type's node is flat: named below the file's module */
-    ASSERT(jt_has_line(s, "T\t13\t13\tc\tAlias.Nested\t\t\tNested\t1\t"));
-    /* an unnamed companion and its members: declared, no definitions */
-    ASSERT(jt_has_line(s, "T\t14\t16\tC\tAlias.Companion\t\t\t-\t0\t"));
-    ASSERT(jt_has_line(s, "M\t15\tv\t\t2\tLIMIT\t\t-\t\t-\t0\t"));
+    /* a nested type's node is named below its outer type */
+    ASSERT(jt_has_line(s, "T\t13\t13\tc\tAlias.Nested\t\t\t=\t1\t"));
+    /* an unnamed companion has a definition called Companion; its property,
+     * like every class-body property, is named below the file's module */
+    ASSERT(jt_has_line(s, "T\t14\t16\tC\tAlias.Companion\t\t\t=\t1\t"));
+    ASSERT(jt_has_line(s, "M\t15\tv\t\t2\tLIMIT\t\t-\t\tLIMIT\t1\t"));
     ASSERT(jt_has_line(s, "M\t17\tc\tK\t0\tAlias\t\tInt\t\t=\t1\tx"));
     /* an extension: its receiver as written; a type parameter stands for its
      * bound, one without a bound for any type */
@@ -1176,7 +1177,7 @@ TEST(doc_mentions_jvm_kotlin_families_and_reasons) {
     ASSERT_NOT_NULL(strstr(jt_props, "\"tier\":\"exact\""));
     ASSERT_EQ(jt_edge(db, widget, "far.Helper.Helper.run"), 1);
     /* a member of the companion object, named through its class */
-    ASSERT_EQ(jt_edge(db, widget, "k.Gadget.Factory.create"), 1);
+    ASSERT_EQ(jt_edge(db, widget, "k.Gadget.Gadget.Factory.create"), 1);
     /* a type alias has a node of its own */
     ASSERT_EQ(jt_edge(db, widget, "k.Gadget.Alias"), 1);
     /* throws */
@@ -1361,12 +1362,12 @@ TEST(doc_mentions_jvm_kotlin_levels) {
               0);
     /* 3 */
     ASSERT_EQ(jt_edge(db, "kl.K3.K3.m", "kl.K3.K3.own"), 1);
-    ASSERT_EQ(jt_edge(db, "kl.K3.K3.m", "kl.K3.Tools.make"), 1);
+    ASSERT_EQ(jt_edge(db, "kl.K3.K3.m", "kl.K3.K3.Tools.make"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K3.K3.m", "kl.K3.K3Base.inherited"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K3.K3.m", "kl.K3.K3.shared"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K3.K3.m", "kl.K3.K3Base.shared"), 0);
     /* 4 */
-    ASSERT_EQ(jt_edge(db, "kl.K4.K4.m", "kl.K4.Thing"), 1);
+    ASSERT_EQ(jt_edge(db, "kl.K4.K4.m", "kl.K4.K4.Thing"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K4.K4.m", "far.Thing.Thing"), 0);
     /* 5 */
     ASSERT_EQ(jt_edge(db, "kl.K5.K5", "far.Thing.Thing"), 1);
@@ -1383,11 +1384,11 @@ TEST(doc_mentions_jvm_kotlin_levels) {
     ASSERT_STR_EQ(jt_reason(db, "src/main/kotlin/kl/K8.kt", "listOf"), "external");
     ASSERT_STR_EQ(jt_reason(db, "src/main/kotlin/kl/K8.kt", "Runnable"), "external");
     /* 9 */
-    ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K4.Thing"), 1);
+    ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K4.K4.Thing"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K9.K9", "far.Thing.Thing"), 1);
     ASSERT_NOT_NULL(strstr(jt_props, "\"tier\":\"exact\""));
     ASSERT_EQ(jt_edge(db, "kl.K9.K9", "far.Funs.topFun"), 1);
-    ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K3.Tools.make"), 1);
+    ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K3.K3.Tools.make"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K3.K3Base.inherited"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K3.K3.shared"), 1);
     ASSERT_EQ(jt_edge(db, "kl.K9.K9", "kl.K3.K3Base.shared"), 0);
@@ -1696,11 +1697,10 @@ TEST(doc_mentions_jvm_kotlin_given_members) {
     ASSERT_EQ(dm_mentions_from(db, "gk.K1.Bare"), 1);
     ASSERT_EQ(jt_edge(db, "gk.K1.Own.m", "gk.K1.Own.toString"), 1);
     ASSERT_EQ(jt_edge(db, "gk.K1.free", "gk.Top.toString"), 1);
-    /* what an enum class has, and beside it a name it does not have (the
-     * graph names a method of an enum class below the file) */
+    /* what an enum class has, and beside it a name it does not have */
     ASSERT_EQ(jt_rows(db, k1, "values", "external"), 1);
-    ASSERT_EQ(jt_edge(db, "gk.K1.m", "gk.Top.helper"), 1);
-    ASSERT_EQ(dm_mentions_from(db, "gk.K1.m"), 1);
+    ASSERT_EQ(jt_edge(db, "gk.K1.Color.m", "gk.Top.helper"), 1);
+    ASSERT_EQ(dm_mentions_from(db, "gk.K1.Color.m"), 1);
     jt_end(&r);
     PASS();
 }
@@ -1810,12 +1810,12 @@ TEST(doc_mentions_jvm_kotlin_open_supertypes) {
               0);
     /* the class around instead of the package: the same rule */
     ASSERT_EQ(jt_rows(db, k4, "aid", "external"), 1);
-    ASSERT_EQ(dm_mentions_from(db, "gk.K4.Wrapped.m"), 0);
-    ASSERT_EQ(jt_edge(db, "gk.K4.Simple.m", "gk.K4.Outer.aid"), 1);
+    ASSERT_EQ(dm_mentions_from(db, "gk.K4.Outer.Wrapped.m"), 0);
+    ASSERT_EQ(jt_edge(db, "gk.K4.Outer.Simple.m", "gk.K4.Outer.aid"), 1);
     /* the companion object's supertypes count: its members are in the
      * class's scope. What the companion declares itself binds */
     ASSERT_EQ(jt_rows(db, k4, "helper", "external"), 1);
-    ASSERT_EQ(jt_edge(db, "gk.K4.Locked.m", "gk.K4.Lock.close"), 1);
+    ASSERT_EQ(jt_edge(db, "gk.K4.Locked.m", "gk.K4.Locked.Lock.close"), 1);
     ASSERT_EQ(dm_mentions_from(db, "gk.K4.Locked.m"), 1);
     jt_end(&r);
     PASS();
@@ -2233,13 +2233,16 @@ TEST(doc_mentions_jvm_kotlin_type_and_function) {
     ASSERT_EQ(jt_edge(db, "f.User.User", "f.Builders.Json"), 0);
     /* a qualifier is a type: the function is no candidate there */
     ASSERT_EQ(jt_edge(db, "f.User.User", "f.Json.Json.encode"), 1);
-    /* inside a type: the nested class, not the member function */
-    ASSERT_EQ(jt_edge(db, "f.User.User", "f.Holder.Part"), 1);
+    /* inside a type: the nested class and the member function share the
+     * qualified name `f.Holder.Holder.Part` (as a class and its factory in one
+     * file do, below); the function, declared later, owns the node, so the
+     * class is a graph gap and the function is never the target */
+    ASSERT_STR_EQ(jt_reason(db, "src/main/kotlin/f/User.kt", "Holder.Part"), "graph_gap");
     ASSERT_EQ(jt_edge(db, "f.User.User", "f.Holder.Holder.Part"), 0);
     /* a class and a property: ambiguous, as before */
     ASSERT_STR_EQ(jt_reason(db, "src/main/kotlin/f/User.kt", "Mode"), "ambiguous");
     ASSERT_EQ(jt_edge(db, "f.User.User", "f.Mode.Mode"), 0);
-    ASSERT_EQ(dm_mentions_from(db, "f.User.User"), 3);
+    ASSERT_EQ(dm_mentions_from(db, "f.User.User"), 2);
     /* the class has NO node: a graph gap, and no edge at all -- the node at
      * `f.Alias.Alias` is the function's */
     ASSERT_STR_EQ(jt_reason(db, "src/main/kotlin/f/GapUser.kt", "Alias"), "graph_gap");
