@@ -190,3 +190,13 @@ Read this first after a context compaction.
 - Not a bug after all: same binary gives identical output (3 bytecode runs,
   2 source-only runs). The Mockito-build run alone is odd, unexplained.
   Mockito + patterns together: +1,837 found calls (abs), 97.8% confirmed.
+
+## 16. Hook, judged by compiling
+
+- /home/user/work/compile-cba: worktree at cba485c223^, upstream modules
+  installed into ~/.m2 (149 s). light.py COMPILE_WT: apply agent diff,
+  test-compile the touched modules alone (about 20 s), count errors.
+  Check: real commit 0 errors; earlier graph run (signature changed, tests
+  not) 19 errors. Limit: untouched dependent modules are not compiled.
+- Running TESTS_OK=1, graph vs hook, 2 runs each (scratchpad/comp.sh,
+  log /home/user/work/light/comp-run.log).
