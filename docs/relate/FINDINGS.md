@@ -766,6 +766,23 @@ The run with bytecode did not happen (the harness had no bytecode store for
 that base commit), so whether `path` saves time where the graph is complete is
 not measured.
 
+### What is still missing from Java calls
+
+A sample of 400 of the 3,623 compiled calls the source graph still lacks,
+classified by the text at the call site (rough, pattern-based):
+
+| At the call site | Share |
+| --- | --- |
+| Plain `x.m()` on a field, parameter or local with a declared type | 36% |
+| Inside a lambda (parameter type comes from the functional interface) | 25% |
+| Receiver declared with `var`, or a call chained on another call | 30% |
+| No call in the text (generated, inherited default, `super` constructor) | 9% |
+
+No single cause is left. Lambda parameter typing would be worth about 1.5
+points of recall; the plain cases are a mix (delegates, generic type
+parameters, types from Scala or Kotlin files) that each need their own fix in
+the indexer's Java resolver. Left as is.
+
 ### Field reads and writes
 
 Two causes in the export, both found by grouping the misses:
