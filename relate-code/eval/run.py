@@ -28,7 +28,7 @@ NOSHELL = os.environ.get('NOSHELL') == '1'
 RESULTS = os.environ.get('RESULTS', os.path.join(
     WORK, 'results' + ('' if MODEL == 'sonnet' else '-' + MODEL) + ('-noshell' if NOSHELL else '')))
 CODEGRAPH = os.path.join(ROOT, 'relate-code', 'codegraph')
-CBM = os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
+CBM = os.environ.get('CBM') or os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
 SETUPS = ['baseline', 'cbm', 'codegraph']
 # codegraph-bc: the same tool with bytecode merged in (jars built at the task's base commit)
 ALL_SETUPS = SETUPS + ['codegraph-bc']
@@ -67,7 +67,8 @@ def dirs(task, setup):
     g = os.path.join(WORK, group(task))
     return {'group': g, 'wt': os.path.join(g, setup, 'neo4j'),
             'cg_home': os.path.join(g, 'codegraph-home'), 'cbm_cache': os.path.join(g, 'cbm-cache'),
-            'cbm_rt': os.path.join(os.path.dirname(WORK), 'rt', group(task)),
+            'cbm_rt': os.path.join(os.path.dirname(WORK), 'rt' + ('' if os.path.basename(
+                WORK) == 'eval' else '-' + os.path.basename(WORK)), group(task)),
             'mcp': os.path.join(g, f'mcp-{setup}.json'), 'm2': os.path.join(g, setup, 'm2'),
             'out': os.path.join(RESULTS, task['id'], setup)}
 
@@ -163,8 +164,9 @@ def run_one(task, setup, max_turns, force=False):
         allowed.remove('Bash')
         blocked += ',Bash'
     if setup != 'baseline':
-        prompt += GRAPH_HINT.format(name=setup)
-        allowed.append(f'mcp__{setup}')
+        server = 'codegraph' if setup.startswith('codegraph') else setup
+        prompt += GRAPH_HINT.format(name=server)
+        allowed.append(f'mcp__{server}')
     cmd = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose',
            '--model', MODEL, '--max-turns', str(max_turns),
            '--mcp-config', d['mcp'], '--strict-mcp-config',
