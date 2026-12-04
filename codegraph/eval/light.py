@@ -14,7 +14,8 @@ usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet;
        (`mvn install -DskipTests -pl <touched> -am`); the agent's diff is applied there and
        the touched modules are test-compiled on their own, errors counted;
        EXTRA_MODULES=a,b: compile these modules too, e.g. every module that implements
-       or calls the changed method, so a missed caller in an untouched module counts)
+       or calls the changed method, so a missed caller in an untouched module counts;
+       TASK_MSG=text: the task instead of the commit message)
 """
 import json
 import os
@@ -94,6 +95,8 @@ def run(repo, work, sha, setup):
     with open(mcp, 'w') as f:
         json.dump(cfg, f)
     msg = sh('git', 'show', '-s', '--format=%s%n%n%b', sha, cwd=repo).stdout.strip()
+    if os.environ.get('TASK_MSG'):  # when the commit message does not say what to do
+        msg = os.environ['TASK_MSG']
     if os.environ.get('TESTS_OK'):
         prompt = (f'Task for this repository (neo4j):\n\n{msg}\n\nMake the change, and update '
                   'every caller, tests included, so that the code compiles. Do not build and do '
