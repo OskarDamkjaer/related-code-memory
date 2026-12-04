@@ -1902,6 +1902,99 @@ static bool edge_props_should_replace(const char *type, const char *existing_jso
     return strcmp(incoming_json, existing_json) > 0;
 }
 
+/* Every call site of a caller/callee pair. Repeat sites collapse into one CALLS
+ * edge (edge_props_should_replace keeps the earliest); the other lines are kept
+ * in a sorted "sites" array on that edge, so a reader can list them all. A set
+ * union, so the result does not depend on the order worker buffers merge in. */
+enum { CALL_SITES_MAX = 200 };
+
+static int call_sites_collect(const char *json, long *out, int n) {
+    long line = edge_props_line(json);
+    if (line >= 0 && n < CALL_SITES_MAX) {
+        out[n++] = line;
+    }
+    const char *p = json ? strstr(json, "\"sites\":[") : NULL;
+    if (!p) {
+        return n;
+    }
+    p += sizeof("\"sites\":[") - SKIP_ONE;
+    while (*p && *p != ']' && n < CALL_SITES_MAX) {
+        char *end = NULL;
+        long v = strtol(p, &end, CBM_DECIMAL_BASE);
+        if (end == p) {
+            break;
+        }
+        out[n++] = v;
+        p = end;
+        while (*p == ',' || *p == ' ') {
+            p++;
+        }
+    }
+    return n;
+}
+
+static int cmp_long(const void *a, const void *b) {
+    long x = *(const long *)a;
+    long y = *(const long *)b;
+    return (x > y) - (x < y);
+}
+
+/* `chosen` with its "sites" replaced by the union of both blobs' lines.
+ * Returns NULL when there is nothing to add (one site) or on overflow. */
+static char *call_sites_merge(const char *chosen, const char *other) {
+    long lines[2 * CALL_SITES_MAX];
+    int n = call_sites_collect(chosen, lines, 0);
+    n = call_sites_collect(other, lines + n, 0) + n;
+    if (n < 2) {
+        return NULL;
+    }
+    qsort(lines, (size_t)n, sizeof(long), cmp_long);
+    int u = 0;
+    for (int i = 0; i < n; i++) {
+        if (u == 0 || lines[u - SKIP_ONE] != lines[i]) {
+            lines[u++] = lines[i];
+        }
+    }
+    if (u > CALL_SITES_MAX) {
+        u = CALL_SITES_MAX;
+    }
+    if (u < 2) {
+        return NULL;
+    }
+    /* chosen without an existing ,"sites":[...] and without its closing brace */
+    size_t clen = strlen(chosen);
+    const char *sp = strstr(chosen, ",\"sites\":[");
+    size_t head = sp ? (size_t)(sp - chosen) : clen;
+    const char *tail = "";
+    if (sp) {
+        const char *close = strchr(sp, ']');
+        tail = close ? close + SKIP_ONE : "";
+    } else {
+        while (head > 0 && chosen[head - SKIP_ONE] != '}') {
+            head--;
+        }
+        if (head == 0) {
+            return NULL;
+        }
+        head--; /* drop the '}' */
+        tail = "}";
+    }
+    size_t cap = clen + (size_t)u * 12 + 16;
+    char *buf = malloc(cap);
+    if (!buf) {
+        return NULL;
+    }
+    size_t w = 0;
+    memcpy(buf, chosen, head);
+    w = head;
+    w += (size_t)snprintf(buf + w, cap - w, ",\"sites\":[");
+    for (int i = 0; i < u; i++) {
+        w += (size_t)snprintf(buf + w, cap - w, i ? ",%ld" : "%ld", lines[i]);
+    }
+    w += (size_t)snprintf(buf + w, cap - w, "]%s", tail);
+    return buf;
+}
+
 int64_t cbm_gbuf_insert_edge(cbm_gbuf_t *gb, int64_t source_id, int64_t target_id, const char *type,
                              const char *properties_json) {
     if (!gb || !type) {
@@ -1918,7 +2011,16 @@ int64_t cbm_gbuf_insert_edge(cbm_gbuf_t *gb, int64_t source_id, int64_t target_i
     edge_key_slot_t *hit = edge_key_map_find(&gb->edge_by_key, h0, h1);
     cbm_gbuf_edge_t *existing = hit ? hit->edge : NULL;
     if (existing) {
-        if (edge_props_should_replace(type, existing->properties_json, properties_json)) {
+        const char *before = existing->properties_json;
+        bool replace = edge_props_should_replace(type, before, properties_json);
+        const char *chosen = replace ? properties_json : before;
+        char *merged = (strcmp(type, "CALLS") == 0 && before && properties_json)
+                           ? call_sites_merge(chosen, replace ? before : properties_json)
+                           : NULL;
+        if (merged) {
+            existing->properties_json = (char *)gb_intern(gb, merged);
+            free(merged);
+        } else if (replace) {
             existing->properties_json = (char *)gb_intern(gb, properties_json);
         }
         return existing->id;

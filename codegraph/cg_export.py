@@ -657,6 +657,8 @@ class Exporter:
             if typ == 'CALLS':
                 conf = round(float(p.get('confidence') or 0), 2)
                 extra = dict(line=p.get('line'), confidence=conf, strategy=p.get('strategy'))
+                if isinstance(p.get('sites'), list) and len(p['sites']) > 1:
+                    extra['lines'] = p['sites']          # every call site (indexer >= sites)
                 if tk == 'method':
                     if li and li != N[t][1] and not (N[t][1] == 'apply' or li in ('this', 'super')) \
                             and not (p.get('strategy') or '').startswith('lsp_'):
