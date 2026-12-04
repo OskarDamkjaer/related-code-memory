@@ -72,7 +72,7 @@ process holds the graph in memory (about 1.2 GB for neo4j/neo4j).
 ```
 (:Artifact)-[:CONTAINS]->(:File {path})-[:DECLARES]->(:Type:Class|Interface|Enum)-[:DECLARES]->(:Method|:Field)
 (:Package)-[:CONTAINS]->(:Type)
-(:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)        (:Method)-[:OVERRIDES]->(:Method)
+(:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)        (:Method)-[:OVERRIDES|OVERRIDDEN_BY]->(:Method)
 (:Method)-[:INVOKES {line, confidence}]->(:Method)   (:Method)-[:CREATES|USES]->(:Type)
 (:Method)-[:READS|WRITES]->(:Field)           (:File)-[:IMPORTS]->(:Type)
 (:Type)-[:DEPENDS_ON {weight}]->(:Type)
@@ -104,8 +104,12 @@ gets what source parsing cannot give and grep cannot find:
   for what your code extends, implements, calls or instantiates. "Which of our
   methods can reach `FileChannel.force`", "who implements
   `java.lang.AutoCloseable`", "where do we call `System.exit`".
-- **Overloads.** `INVOKES.overloads` says which overload a call site binds to;
-  `Method.overloads` lists them.
+- **Overloads and receivers.** `INVOKES.overloads` says which overload a call
+  site binds to and `INVOKES.receiver` the static type it is called on;
+  `Method.overloads` lists the overloads behind a node.
+- **Reachability.** `OVERRIDDEN_BY` (also without bytecode) plus exact
+  overrides from the class files: "can `forceCheckPoint` reach
+  `FileChannel.force`" is one path over `INVOKES|OVERRIDDEN_BY`.
 - **What the compiler added.** Calls in lambdas and anonymous classes are
   attributed to the enclosing method; Scala and Kotlin calls are resolved by
   the compiler instead of by name.
