@@ -816,7 +816,7 @@ class Tools:
         if err and '.' in sym and not sym.rstrip(')').endswith('('):
             # Type.member where the member is declared in a supertype of Type
             owner, member = sym.split('(')[0].replace('#', '.').rsplit('.', 1)
-            trow, terr = self.pick(owner, ('Type',))
+            trow, _ = self.pick(owner, ('Type',))
             if trow:
                 _, rows, _ = self.db.query(
                     'MATCH p = (t:Type {fqn:$t})-[:EXTENDS|IMPLEMENTS]->+(s:Type)'

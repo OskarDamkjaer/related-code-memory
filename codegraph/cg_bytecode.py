@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from collections import defaultdict, Counter
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 RE_HDR = re.compile(r'^(?:[a-z\- ]+ )?(class|interface|enum|@interface) (\S+?)'
@@ -674,7 +674,6 @@ def merge(ex, classes):
         for (s0, t0_), p0 in idx['INVOKES'].items():
             if isinstance(t0_, int):
                 out_calls[s0].append((t0_, p0))
-    dbg = Counter() if os.environ.get('CODEGRAPH_BYTECODE_DEBUG') else None
     overloads = defaultdict(set)         # method node -> readable signatures
     for n, c in classes.items():
         t = node_of.get(n)
@@ -803,8 +802,6 @@ def merge(ex, classes):
                         continue
                     else:
                         st[f'bytecode_{lang}_calls_without_source_node'] += 1
-                        if dbg is not None:
-                            dbg[f'{lang} {d} . {rn}'] += 1
                         continue
                     st[f'bytecode_{lang}_calls_mapped'] += 1
                 for op, ref, line in m['fields']:
@@ -878,10 +875,6 @@ def merge(ex, classes):
                        ext_type(n), ext_type(s), origin='bytecode')
             st['bytecode_jdk_supertype_edges'] += 1
             todo.append(s)
-    if dbg is not None:
-        with open(os.environ['CODEGRAPH_BYTECODE_DEBUG'], 'w') as f:
-            for k, v in dbg.most_common():
-                f.write(f'{v}\t{k}\n')
     ex.bytecode = {'overloads': {k: sorted(v) for k, v in overloads.items()},
                    'props': props,
                    'compiled_types': compiled_nodes,

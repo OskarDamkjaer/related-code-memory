@@ -45,11 +45,6 @@ INDEXES = [
     'CREATE FULLTEXT INDEX commit_subject IF NOT EXISTS FOR (c:Commit) ON EACH [c.subject]',
 ]
 
-NODE_TAGS = {'types': 'Type', 'methods': 'Method', 'fields': 'Field',
-             'directories': 'Directory', 'packages': 'Package', 'artifacts': 'Artifact',
-             'commits': 'Commit', 'persons': 'Person', 'files': 'File'}
-
-
 def die(msg, code=1):
     print(f'codegraph: {msg}', file=sys.stderr)
     sys.exit(code)
@@ -70,7 +65,6 @@ def find_relate():
 
 def find_cbm():
     cands = [os.environ.get('CODEGRAPH_INDEXER'),
-             os.path.join(HERE, 'bin', 'codebase-memory-mcp'),
              os.path.join(HERE, '..', 'build', 'c', 'codebase-memory-mcp'),
              shutil.which('codebase-memory-mcp')]
     for c in cands:
@@ -131,14 +125,6 @@ def read_meta(repo):
             return json.load(f)
     except (OSError, ValueError):
         return None
-
-
-def head_sha(repo):
-    try:
-        return subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True,
-                              text=True, check=True).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return ''
 
 
 def need_store(repo):

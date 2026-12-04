@@ -214,6 +214,20 @@ A rule is a Cypher file that returns the violations. Put rules in
 codegraph check        # exit code 1 if any rule returns rows
 ```
 
+## Environment variables
+
+All optional.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `CODEGRAPH_RELATE` | `relate` on PATH, then `~/.local/bin/relate` | the Relate binary |
+| `CODEGRAPH_INDEXER` | `build/c/codebase-memory-mcp` in this checkout, then PATH | the indexer binary |
+| `CODEGRAPH_HOME` | `<repo>/.codegraph` | where the graph and its metadata live |
+| `CODEGRAPH_AUTO_REFRESH` | `commit` | when the MCP server rebuilds by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
+| `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
+| `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
+| `CODEGRAPH_KEEP_UNCONFIRMED` | unset | `1`: keep name-matched calls that the class files contradict (see FINDINGS) |
+
 ## Known limits
 
 - Checked against bytecode for the Java part of neo4j: inheritance is

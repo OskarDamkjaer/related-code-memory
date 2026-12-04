@@ -163,7 +163,6 @@ class Exporter:
         self.stats = Counter()
         self.node_files = []   # (tag, path)
         self.rel_rows = defaultdict(list)  # type -> rows (start, end, props dict)
-        self.rel_keys = {}     # type -> ordered property names
 
     # ------------------------------------------------------------------ load
     def load(self):
@@ -427,7 +426,6 @@ class Exporter:
         N = self.nodes
         kind = self.kind
         st = self.stats
-        handled_raw = set()
         # pass 1: structure + inheritance (needed for field visibility)
         cur = self.db.execute("select source_id,target_id,type from edges where type in "
                               "('INHERITS','IMPLEMENTS','OVERRIDE')")
