@@ -32,13 +32,10 @@ can repair without touching the indexer.
 
 ### The bytecode merge as a free accuracy measure
 
-Every index with class files prints `confirmed_INVOKES`, `added_INVOKES` and
-friends. Confirmed against added is a recall estimate of the source graph for
-that repository, without a separate truth set. Not reported anywhere yet.
-
-First step: have `codegraph index` print one line "source graph had X% of the
-compiler's calls" and record it in `meta.json`. That makes every project we
-index an accuracy data point.
+Done for the counters: every index with class files logs "source graph
+against the compiler: calls X% found, Y% confirmed" (also reads, writes,
+supertypes) and stores it in `meta.json: source_accuracy`. Still to do:
+check the numbers against `eval/bytecode.py` on neo4j (see LOG.md).
 
 ### One node per overload
 

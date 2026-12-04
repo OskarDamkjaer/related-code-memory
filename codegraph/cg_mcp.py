@@ -452,8 +452,18 @@ class Tools:
             return ''
         src_only = cg_stale.source_only_note(
             self.meta(), [f for f in (self.meta().get('bytecode_stale_files') or []) if f in text])
+        failed = ''
+        try:
+            with open(os.path.join(self.p['base'], 'last_index.json')) as f:
+                last = json.load(f)
+            if not last['ok'] and not self.running():
+                failed = (f"[rebuild failed] The last rebuild failed: {last['error']}. Answers "
+                          f"come from the graph before it; `refresh` may fail the same way "
+                          f"until that is fixed. Log: {self.p['refresh_log']}")
+        except (OSError, ValueError, KeyError):
+            pass
         if not st['stale']:
-            return src_only
+            return '\n\n'.join(x for x in (src_only, failed) if x)
         run = self.running()
         if not run and (self.auto == 'always' or (self.auto == 'commit'
                                                   and st['head'] != st['commit'])):
@@ -471,7 +481,8 @@ class Tools:
         if st['files'] and self.meta().get('bytecode_inputs'):
             hint += (' A rebuild re-reads the class files as they are: build first if the '
                      'compiled edges of the changed files matter.')
-        return '\n\n'.join(x for x in (cg_stale.describe(st, mentioned, hint), src_only) if x)
+        return '\n\n'.join(x for x in (cg_stale.describe(st, mentioned, hint), src_only, failed)
+                           if x)
 
     def impact(self, a):
         limit = int(a.get('limit') or 40)

@@ -195,6 +195,19 @@ def test_stale_class_files():
         assert cg_stale.source_only_note(meta, []) == ''
 
 
+def test_source_accuracy():
+    from collections import Counter
+    st = Counter(bytecode_confirmed_INVOKES=90, bytecode_confirmed_INVOKES_in_type=4,
+                 bytecode_added_src_INVOKES=6, bytecode_added_INVOKES=50,
+                 bytecode_dropped_INVOKES=3, bytecode_unconfirmed_INVOKES=1,
+                 bytecode_confirmed_READS=8, bytecode_added_src_READS=2)
+    acc = bc.source_accuracy(st)
+    assert abs(acc['calls']['found'] - 94 / 100) < 1e-9      # JDK targets do not count
+    assert abs(acc['calls']['confirmed'] - 94 / 98) < 1e-9
+    assert acc['reads']['found'] == 0.8 and acc['reads']['confirmed'] == 1.0
+    assert 'writes' not in acc
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

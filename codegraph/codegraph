@@ -45,7 +45,11 @@ INDEXES = [
     'CREATE FULLTEXT INDEX commit_subject IF NOT EXISTS FOR (c:Commit) ON EACH [c.subject]',
 ]
 
+LAST_ERROR = []          # what made this run fail, for last_index.json
+
+
 def die(msg, code=1):
+    LAST_ERROR.append(str(msg))
     print(f'codegraph: {msg}', file=sys.stderr)
     sys.exit(code)
 
@@ -115,7 +119,21 @@ def paths(repo):
             'csv': os.path.join(base, 'csv'), 'rules': os.path.join(base, 'rules'),
             'lock': os.path.join(base, 'index.lock'),
             'refresh_log': os.path.join(base, 'refresh.log'),
+            'last_index': os.path.join(base, 'last_index.json'),
             'usage': os.path.join(base, 'usage.jsonl')}
+
+
+def short_error(err):
+    lines = [x.strip() for x in err.splitlines() if x.strip()] or ['(no message)']
+    return (lines[0] if len(lines) == 1 else f'{lines[0]} ... {lines[-1]}')[:300]
+
+
+def read_last_index(p):
+    try:
+        with open(p['last_index']) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def index_running(p):
@@ -221,6 +239,16 @@ def cmd_index(argv):
         json.dump({'pid': os.getpid(), 'started': time.time()}, f)
     import atexit
     atexit.register(lambda: os.path.exists(p['lock']) and os.remove(p['lock']))
+    done = []
+
+    def record():
+        # an index run that fails leaves the old graph in place; say so where the MCP
+        # server and `status` can see it
+        err = (LAST_ERROR[-1] if LAST_ERROR else 'stopped before finishing').strip()
+        with open(p['last_index'], 'w') as f:
+            json.dump({'ok': bool(done), 'at': time.time(),
+                       'error': None if done else short_error(err)}, f)
+    atexit.register(record)
     snap = cg_stale.snapshot(repo)       # before the indexer reads the files
     ignore = os.path.join(p['base'], '.gitignore')
     if not os.path.exists(ignore):
@@ -325,10 +353,12 @@ def cmd_index(argv):
             'relationships_by_type': report.get('relationships_by_type'),
             'timings': dict(timings, total_s=round(time.time() - t0, 1)),
             'export_stats': dict(ex.stats), 'git': not a.no_git,
-            'bytecode_stale_files': getattr(ex, 'bytecode_stale_files', [])}
+            'bytecode_stale_files': getattr(ex, 'bytecode_stale_files', []),
+            'source_accuracy': getattr(ex, 'source_accuracy', {})}
     with open(p['meta'], 'w') as f:
         json.dump(meta, f, indent=1)
     os.makedirs(p['rules'], exist_ok=True)
+    done.append(True)
     log(f'done in {time.time()-t0:.0f}s: {meta["nodes"]} nodes, {meta["relationships"]} '
         f'relationships in {p["graph"]}')
     print(json.dumps({k: meta[k] for k in ('repo', 'commit', 'nodes', 'relationships',
@@ -382,6 +412,10 @@ def cmd_status(argv):
     print(json.dumps(meta, indent=1))
     if st['stale']:
         print(cg_stale.describe(st, refresh_hint='Run: codegraph refresh'), file=sys.stderr)
+    last = read_last_index(paths(repo))
+    if last and not last['ok']:
+        print(f"the last index run failed ({time.strftime('%Y-%m-%d %H:%M', time.localtime(last['at']))}): "
+              f"{last['error']}. The graph is from the run before.", file=sys.stderr)
     so = meta.get('bytecode_stale_files') or []
     if so:
         print(f'{len(so)} source file(s) were newer than their class files at index time; '
@@ -576,7 +610,11 @@ def main():
           'refresh': cmd_refresh, 'stats': cmd_stats}.get(cmd)
     if not fn:
         die(f'unknown command {cmd!r}. Try: codegraph --help', 2)
-    fn(argv)
+    try:
+        fn(argv)
+    except Exception as e:  # noqa: BLE001 - recorded for last_index.json, then re-raised
+        LAST_ERROR.append(f'{type(e).__name__}: {e}')
+        raise
 
 
 if __name__ == '__main__':

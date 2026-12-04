@@ -399,6 +399,25 @@ def expand(paths):
     return out
 
 
+def source_accuracy(st):
+    """How the source graph compares with the compiler, from the merge counters, for edges
+    between source nodes out of compiled code. found: share of the compiler's edges the
+    source graph had. confirmed: share of the source graph's edges the compiler has
+    (dropped name guesses and unconfirmed edges count against it)."""
+    out = {}
+    for name, types in (('calls', ('INVOKES',)), ('reads', ('READS',)), ('writes', ('WRITES',)),
+                        ('supertypes', ('EXTENDS', 'IMPLEMENTS'))):
+        conf = sum(st[f'bytecode_confirmed_{t}'] for t in types) \
+            + (st['bytecode_confirmed_INVOKES_in_type'] if name == 'calls' else 0)
+        added = sum(st[f'bytecode_added_src_{t}'] for t in types)
+        wrong = sum(st[f'bytecode_unconfirmed_{t}'] for t in types) \
+            + (st['bytecode_dropped_INVOKES'] if name == 'calls' else 0)
+        if conf + added and conf + wrong:
+            out[name] = {'found': conf / (conf + added), 'confirmed': conf / (conf + wrong),
+                         'compiler': conf + added}
+    return out
+
+
 def merge(ex, classes):
     """Fold bytecode facts into the exporter's relationship rows (call before depends_on)."""
     N, kind, parent, fqn = ex.nodes, ex.kind, ex.parent, ex.fqn
@@ -696,6 +715,8 @@ def merge(ex, classes):
             idx[typ][(s, t)] = p
             ex.rel_rows[typ].append((s, t, p))
             st[f'bytecode_added_{typ}'] += 1
+            if isinstance(s, int) and isinstance(t, int):     # both ends are source nodes
+                st[f'bytecode_added_src_{typ}'] += 1
         elif p.get('origin') is None:
             p['origin'] = 'both'
             st[f'bytecode_confirmed_{typ}'] += 1
@@ -891,6 +912,12 @@ def merge(ex, classes):
         ex.rel_rows['INVOKES'] = [r for r in ex.rel_rows['INVOKES'] if (r[0], r[1]) not in dropped]
         for k in dropped:
             del idx['INVOKES'][k]
+
+    ex.source_accuracy = source_accuracy(st)
+    if ex.source_accuracy:
+        log('source graph against the compiler: ' + ', '.join(
+            f"{k} {v['found']:.0%} found, {v['confirmed']:.0%} confirmed"
+            for k, v in ex.source_accuracy.items()))
 
     # supertypes of the JDK types the code touches (libraries: only if their jars were given)
     jdk = jdk_supers([n for n in ext_types.values()], getattr(ex, 'bytecode_cache', None))

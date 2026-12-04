@@ -28,3 +28,16 @@ Read this first after a context compaction.
 - Test: `test_stale_class_files` (end to end, skips without indexer/relate/javac).
 - Noticed: a refresh that crashes leaves the old graph and nothing tells the
   agent (went to NEW_IDEAS).
+
+## 2. Source accuracy from the merge counters: implemented
+
+- `cg_bytecode.source_accuracy(st)`; `bytecode_added_src_*` counts compiler
+  edges whose both ends are source nodes (JDK targets cannot be in a source
+  graph, so they do not count against it). Logged at index time, stored in
+  meta.json. Unit test `test_source_accuracy`. To validate on neo4j.
+
+## 3. Failed rebuilds are visible: done (was a NEW_IDEAS entry)
+
+- `.codegraph/last_index.json` written by every index run (atexit): ok,
+  time, short error. `status` prints it; MCP answers get a
+  `[rebuild failed]` note while the last run failed and none is running.
