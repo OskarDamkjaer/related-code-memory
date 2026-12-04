@@ -373,6 +373,27 @@ What this says, and what it does not:
 
 Raw runs: `codegraph/eval/results/batch3/`.
 
+### Harder tasks, light (2026-12-04)
+
+`codegraph/eval/light.py`: two real multi-file neo4j commits, the commit
+message as the task, worktrees at the parent, Sonnet, one run with and one
+without a source-only graph (`codegraph install`: `.mcp.json` and the CLAUDE.md
+section). No build; scored by the real commit's main files the agent changed.
+
+| commit | setup | cost | turns | time | graph calls | main files found |
+| --- | --- | --- | --- | --- | --- | --- |
+| a70dcb0226 (consensus index into the rollback entry) | baseline | $0.27 | 34 | 59 s | 0 | 8 / 8 |
+| | graph | $0.30 | 36 | 70 s | 0 | 8 / 8 |
+| cba485c223 (last tx id in the V11 log header) | baseline | $0.21 | 22 | 47 s | 0 | 2 / 6 |
+| | graph | $0.36 | 38 | 79 s | 0 | 5 / 6 |
+
+The MCP server was connected with all eight tools, the CLAUDE.md section was
+there, and the agent made no graph call in either task: threading a value
+through 8 files across 2 modules was done with grep. The 2/6 against 5/6 is
+run-to-run variation, not the graph. Same conclusion as on the small tasks,
+now on changes that span modules: steering by CLAUDE.md does not get the
+graph used. One run per cell.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

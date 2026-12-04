@@ -104,25 +104,13 @@ a Kotlin user shows up.
 
 ## Usefulness
 
-### Harder tasks on neo4j and a Scala project
+### Getting the graph used at all
 
-The agent evaluation used tasks small enough to build and test, and on those
-an agent with a shell did as well without the graph; on code changes it never
-called the graph. Whether the graph helps on changes where the agent has to
-explore first is untested.
-
-First step: pick a handful of real commits that touch many files across
-modules (an API change with all call sites, a type moved between modules, a
-behaviour change that runs through overrides), on neo4j and on a larger Scala
-project. Run each once with and without the graph (with bytecode), read the
-transcripts: did the agent reach for the graph, where did it get lost, which
-files of the real commit did it miss.
-
-### Does the CLAUDE.md section help on exploring work
-
-Smoke-tested only on small edits (no effect) and one call-chain question
-(more calls, slower). The harder tasks above are the natural place to try it
-with and without the section.
+Two real multi-file commits, light run (FINDINGS, "Harder tasks, light"):
+zero graph calls with the CLAUDE.md section in place, the same as on small
+tasks. The graph cannot help on changes before an agent reaches for it.
+See NEW_IDEAS for ways to put its answers in front of the agent instead of
+waiting to be asked.
 
 ## Refresh
 

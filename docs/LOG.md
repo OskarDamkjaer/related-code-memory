@@ -133,3 +133,6 @@ Read this first after a context compaction.
   cba485c223 (last tx id in V11 log header). Results in
   /home/user/work/light/results (not in the repo; rows copied to FINDINGS).
 - lsp_constructor_synth: 121 edges were a same-named class in another package; dropped by an import/package check (corrects item 10).
+- Results: 0 graph calls in all graph runs (server connected, tools listed,
+  CLAUDE.md section present). Files found 8/8 vs 8/8, 2/6 vs 5/6 (variance).
+  $1.14 total. Next: hooks that put graph answers in front of the agent.

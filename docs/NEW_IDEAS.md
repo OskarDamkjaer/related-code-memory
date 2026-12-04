@@ -40,3 +40,21 @@ whose receiver is another call by taking that call's resolved method's
 return type (the `Method` node already has `returnType`), generics left out
 at first. Measure with the per-language accuracy line (Java calls found,
 now 89%).
+
+## Put graph answers in front of the agent instead of waiting
+
+Agents do not call the graph on change tasks, also with the CLAUDE.md
+section (two light runs, 0 calls each). Options, from least to most
+intrusive:
+
+- Sharper tool descriptions that name the moment ("before changing a
+  constructor or method signature, call `usages`").
+- A Claude Code hook (`codegraph install` could write it): after an Edit
+  that changes a method signature in a `.java`/`.scala` file, run `usages`
+  on that method and add the callers as hook output, so the agent sees the
+  call sites it must update without asking.
+- A hook before the final answer that runs `impact` on the diff and shows
+  callers of changed methods that the diff does not touch.
+
+First step: the post-edit hook on the cba485c223 task, where the agent
+missed callers of the changed header factory; one run with, one without.
