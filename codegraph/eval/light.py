@@ -7,7 +7,8 @@ does not build. Recorded: cost, turns, wall time, tool calls (graph ones apart) 
 main files it changed against the ones the real commit changed. One run per cell: an
 indication, not a measurement.
 
-usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet)
+usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet;
+       SETUPS env, default baseline,graph; `hook` = graph plus `install --hook`)
 """
 import json
 import os
@@ -39,10 +40,10 @@ def run(repo, work, sha, setup):
     if not os.path.isdir(wt):
         sh('git', 'worktree', 'add', '-q', '--detach', wt, sha + '^', cwd=repo)
     mcp = os.path.join(out, 'mcp.json')
-    if setup == 'graph':
+    if setup in ('graph', 'hook'):
         if not os.path.isdir(os.path.join(wt, '.codegraph', 'graph')):
             sh(CODEGRAPH, 'index', '--no-bytecode', wt)
-            sh(CODEGRAPH, 'install', wt)
+            sh(CODEGRAPH, 'install', wt, *(['--hook'] if setup == 'hook' else []))
         with open(os.path.join(wt, '.mcp.json')) as f:
             cfg = json.load(f)
         cfg['mcpServers']['codegraph']['args'] = ['mcp', wt]
@@ -54,7 +55,7 @@ def run(repo, work, sha, setup):
     prompt = (f'Task for this repository (neo4j):\n\n{msg}\n\nMake the change in the main '
               '(non-test) sources. Do not build and do not run tests. When done, reply with a '
               'short summary of the files you changed and why.')
-    allowed = ALLOWED + (['mcp__codegraph'] if setup == 'graph' else [])
+    allowed = ALLOWED + (['mcp__codegraph'] if setup != 'baseline' else [])
     cmd = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose',
            '--model', MODEL, '--max-turns', '120', '--mcp-config', mcp, '--strict-mcp-config',
            '--permission-mode', 'acceptEdits', '--allowedTools', ','.join(allowed),
@@ -63,12 +64,14 @@ def run(repo, work, sha, setup):
     with open(os.path.join(out, 'transcript.jsonl'), 'w') as tr:
         subprocess.run(cmd, cwd=wt, stdout=tr, stderr=subprocess.DEVNULL, timeout=3600)
     wall = time.time() - t0
-    tools, result = {}, {}
+    tools, result, hook_msgs = {}, {}, 0
     for line in open(os.path.join(out, 'transcript.jsonl')):
         try:
             ev = json.loads(line)
         except ValueError:
             continue
+        if 'codegraph: this edit changed' in line:
+            hook_msgs += 1
         if ev.get('type') == 'assistant':
             for c in ev.get('message', {}).get('content', []):
                 if c.get('type') == 'tool_use':
@@ -85,7 +88,7 @@ def run(repo, work, sha, setup):
            'graph_calls': sum(v for k, v in tools.items() if k.startswith('mcp__codegraph')),
            'graph_tools': {k.split('__')[-1]: v for k, v in tools.items()
                            if k.startswith('mcp__codegraph')},
-           'real_files': len(real), 'found': len(set(real) & set(got)),
+           'hook_msgs': hook_msgs, 'real_files': len(real), 'found': len(set(real) & set(got)),
            'extra': len(set(got) - set(real)), 'missed': sorted(set(real) - set(got)),
            'answer': (result.get('result') or '')[:1500]}
     with open(os.path.join(out, 'row.json'), 'w') as f:
@@ -95,8 +98,9 @@ def run(repo, work, sha, setup):
 
 if __name__ == '__main__':
     repo, work, shas = sys.argv[1], sys.argv[2], sys.argv[3:]
+    setups = os.environ.get('SETUPS', 'baseline,graph').split(',')
     for sha in shas:
         sha = sh('git', 'rev-parse', sha, cwd=repo).stdout.strip()
-        for setup in ('baseline', 'graph'):
+        for setup in setups:
             row = run(repo, work, sha, setup)
             print(json.dumps({k: v for k, v in row.items() if k != 'answer'}), flush=True)

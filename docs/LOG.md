@@ -136,3 +136,17 @@ Read this first after a context compaction.
 - Results: 0 graph calls in all graph runs (server connected, tools listed,
   CLAUDE.md section present). Files found 8/8 vs 8/8, 2/6 vs 5/6 (variance).
   $1.14 total. Next: hooks that put graph answers in front of the agent.
+
+## 13. Post-edit hook: running
+
+- `codegraph hook` (cg_hook.py): PostToolUse on Edit/MultiEdit/Write of
+  .java/.scala/.kt. Finds declarations in old_string that changed in
+  new_string (regex), looks up those methods in the edited file, prints
+  callers in other files (main code listed, tests counted) and overrides as
+  `additionalContext`. `codegraph install --hook` writes .claude/settings.json.
+  Logged to .codegraph/hook.log. Probe: additionalContext does reach the agent.
+- Hand test on LogFormat.newHeader: 3 main callers + 26 test files, 5.6 s
+  (shared server start included).
+- light.py: SETUPS env, setup `hook`. Running cba485c223 hook once.
+- Scala suffix_match drop: decided no from stored numbers (FINDINGS).
+- README Scala numbers updated.

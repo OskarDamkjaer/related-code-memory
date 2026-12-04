@@ -938,6 +938,15 @@ neo4j has two `TransactionId` types and the edge went to the other one: a
 constructor matched by the class's simple name. The class must now be the
 one the caller's imports and package resolve the name to; all 121 dropped.
 
+Dropping Scala `suffix_match` without bytecode (decided from the numbers
+above, no new run): of about 54k Scala source edges out of compiled code,
+about 30k are right. `suffix_match` holds 24k edges of which 9.7k are right,
+so leaving it out would take precision from about 56% to 68% and lose a
+third of the right edges (calls found from about 38% to 26%). `usages`
+already lists these edges last, marked `name-match`. Kept: a reader can skip
+a marked guess, but cannot get back a missing caller.
+
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

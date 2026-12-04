@@ -283,6 +283,22 @@ def test_service_providers():
         assert ex.stats['service_provider_lines'] == 3
 
 
+def test_hook_changed_names():
+    import cg_hook as h
+    ch = h.changed_names
+    assert ch('  public static Foo create(String a) {', '  public static Foo create(String a, int b) {',
+              'X.java') == ['create']
+    assert ch('  abstract Foo make(\n  long a,\n  long b);', '  abstract Foo make(\n  long a);',
+              'X.java') == ['make']
+    assert ch('  foo(a);\n  int x = bar(b);', '  foo(b);', 'X.java') == []      # calls only
+    assert ch('  void run() {\n x();', '  void run() {\n y();', 'X.java') == []  # body only
+    assert ch('  Foo(int a) {', '  Foo(int a, int b) {', 'X.java') == ['Foo']   # constructor
+    assert ch('  return make(a);', '  return make(a, b);', 'X.java') == []
+    assert ch('  def foo(a: Int): Int = 1', '  def foo(a: Int, b: Int): Int = 1', 'X.scala') == ['foo']
+    assert ch('  fun foo(a: Int): Int {', '  fun foo(a: Long): Int {', 'X.kt') == ['foo']
+    assert ch('  void old() {', '  void renamed() {', 'X.java') == ['old']
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

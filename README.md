@@ -86,7 +86,7 @@ codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
 Build before you index if you can. `codegraph index` picks up `target/classes`
 and `build/classes` by itself, and with them every call in the graph is one the
 compiler emitted, and JDK and library types become nodes. Without class files
-Java is about 94% complete, Kotlin and Scala about half. See
+Java is about 94% complete, Kotlin about half and Scala calls about 40%. See
 [Bytecode](#bytecode-recommended).
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
@@ -265,8 +265,10 @@ All optional.
 - Overloaded methods are one `:Method` node; calls to any overload point at it
   (with bytecode, `overloads` tells them apart).
 - Kotlin and Scala need bytecode. From source alone the graph has about half
-  of the calls (Kotlin, measured on ktor: 52% found, 71% right; Scala calls
-  are matched by name only). With class files, 94 to 99% of the compiler's
+  of the Kotlin calls (ktor: 52% found, 71% right) and about 38% of the Scala
+  calls (neo4j's Cypher code; matched by name, plus `apply`/`unapply` for
+  `Foo(...)`); Scala supertypes are 68% found, the rest mostly traits the
+  compiler adds. With class files, 94 to 99% of the compiler's
   calls land on a source node.
 - A file's history follows renames, like `git log --follow`; commits are
   every non-merge commit, so counts can be slightly higher than plain

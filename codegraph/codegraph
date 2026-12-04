@@ -4,6 +4,7 @@
   codegraph index [REPO]        build the graph                  (.codegraph/ in the repo)
   codegraph refresh [REPO]      rebuild with the options used last time (--if-stale: only when needed)
   codegraph mcp [REPO]          MCP server on stdio for coding agents
+  codegraph hook [REPO]         Claude Code PostToolUse hook: callers of a changed declaration (install --hook)
   codegraph query [REPO] CYPHER run one read-only Cypher statement
   codegraph shell [REPO]        interactive read-only Cypher shell
   codegraph serve [REPO]        Bolt + HTTP for Neo4j Browser / drivers (read-only)
@@ -547,7 +548,8 @@ def cmd_install(argv):
         print(STEER, end='')
         return
     no_steer = '--no-instructions' in argv
-    argv = [x for x in argv if x != '--no-instructions']
+    hook = '--hook' in argv
+    argv = [x for x in argv if x not in ('--no-instructions', '--hook')]
     repo, _ = split_repo_arg(argv)
     me = os.path.join(HERE, 'codegraph')
     # portable when codegraph is on PATH: no paths of this machine in .mcp.json, and
@@ -571,6 +573,8 @@ def cmd_install(argv):
     if command == me:
         print('codegraph is not on PATH, so .mcp.json holds its full path on this machine.')
     print(f'Other MCP clients: command `{me}`, args ["mcp", "{repo}"].')
+    if hook:
+        install_hook(repo, command)
     if not no_steer:
         # agents keep to grep and file reads unless the project tells them otherwise
         files = [f for f in ('CLAUDE.md', 'AGENTS.md') if os.path.exists(os.path.join(repo, f))]
@@ -580,10 +584,63 @@ def cmd_install(argv):
                   '(tells the agent to explore through the graph first; --no-instructions to skip).')
 
 
+def cmd_hook(argv):
+    """PostToolUse hook for Claude Code: reads the event on stdin, prints additionalContext
+    when an edit changed a declaration that other files depend on. Never fails the edit."""
+    try:
+        ev = json.load(sys.stdin)
+        repo = argv[0] if argv else (os.environ.get('CLAUDE_PROJECT_DIR') or ev.get('cwd') or '.')
+        repo = os.path.abspath(repo)
+        import cg_hook
+        text = cg_hook.run(repo, paths(repo), find_relate(), ev)
+    except Exception as e:  # noqa: BLE001 - a hook must not break the agent's edit
+        if os.environ.get('CODEGRAPH_HOOK_DEBUG'):
+            raise
+        text = ''
+    try:                                   # a trace of what agents were shown
+        with open(os.path.join(paths(repo)['base'], 'hook.log'), 'a') as f:
+            f.write(json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                                'file': (ev.get('tool_input') or {}).get('file_path'),
+                                'shown': text}) + '\n')
+    except Exception:  # noqa: BLE001
+        pass
+    if text:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse',
+                                                 'additionalContext': text}}))
+
+
+def install_hook(repo, command):
+    path = os.path.join(repo, '.claude', 'settings.json')
+    cfg = {}
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                cfg = json.load(f)
+        except ValueError:
+            die(f'{path} is not valid JSON; add the hook by hand')
+    post = cfg.setdefault('hooks', {}).setdefault('PostToolUse', [])
+    want = {'type': 'command', 'command': f'{command} hook', 'timeout': 30}
+    for entry in post:
+        if any(h.get('command', '').endswith(' hook') and 'codegraph' in h.get('command', '')
+               for h in entry.get('hooks') or []):
+            entry['hooks'] = [h for h in entry['hooks'] if 'codegraph' not in h.get('command', '')]
+            entry['hooks'].append(want)
+            break
+    else:
+        post.append({'matcher': 'Edit|MultiEdit|Write', 'hooks': [want]})
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(cfg, f, indent=2)
+        f.write('\n')
+    print(f'wrote the edit hook into {path} (after an edit that changes a method declaration, '
+          'the agent is shown its callers in other files).')
+
+
 SUBHELP = {
     'query': ['Extra arguments go to `relate`, e.g. --json or --param name=value.'],
     'refresh': ['--if-stale  only rebuild when the graph is stale'],
-    'install': ['--no-instructions     do not write the "Code graph" section into CLAUDE.md / AGENTS.md',
+    'install': ['--hook                also write a Claude Code PostToolUse hook into .claude/settings.json',
+                '--no-instructions     do not write the "Code graph" section into CLAUDE.md / AGENTS.md',
                 '--print-instructions  print that section and exit'],
     'serve': ['Default ports: Bolt 7687, HTTP 7474. Extra arguments go to `relate serve`.'],
     'check': ['Give rule files as arguments to run only those.'],
@@ -600,6 +657,9 @@ def main():
         if lines:
             print('\n'.join(lines + [''] + SUBHELP.get(cmd, [])).rstrip())
             return
+    if cmd == 'hook':
+        cmd_hook(argv)
+        return
     if cmd == 'mcp':
         import cg_mcp
         if not argv and os.environ.get('CLAUDE_PROJECT_DIR'):   # set by Claude Code

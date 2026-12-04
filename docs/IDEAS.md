@@ -41,17 +41,6 @@ FINDINGS (calls 94 / 96-98; scope differs: that one left out generated and
 shaded classes). Scala: calls 36 / 55, reads and writes 0; supertypes were
 1 / 99 and are now 68 / 97 (see FINDINGS, "Scala supertypes from source").
 
-### Name guesses without bytecode
-
-Measured per strategy now (`meta.json: strategy_accuracy`, see FINDINGS):
-Java name guesses are better than the README says (`unique_name` 92%,
-`suffix_match` 60% confirmed), Scala's are worse (57%, 40%). `usages`
-already lists guesses last, marked `name-match`. Leaving `unique_name` out
-by default would be wrong for Java.
-
-First step: for Scala without bytecode, try dropping `suffix_match` (40%)
-and see what a `usages` answer loses on neo4j's Cypher code.
-
 ### Every call site without bytecode
 
 With bytecode, `INVOKES.lines` has every call site (see FINDINGS). Without
