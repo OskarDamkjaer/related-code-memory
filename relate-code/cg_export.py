@@ -445,8 +445,9 @@ class Exporter:
         def last_ident(callee):
             if not callee:
                 return ''
-            m = re.findall(r'[A-Za-z_$][\w$]*', callee.split('(')[0])
-            return m[-1] if m else ''
+            # the callee text ends with the invoked name: `a.b(x).name`, `Type`, `pkg.Type`
+            m = re.search(r'([A-Za-z_$][\w$]*)\s*$', callee)
+            return m.group(1) if m else ''
 
         def check_type_ref(s, t, callee):
             """Validate / rebind a reference from code node s to type t named `callee`."""
@@ -543,9 +544,20 @@ class Exporter:
                         if owner is None or N[owner][1] != li:
                             st['dropped_call_name_mismatch'] += 1
                             continue
-                    if conf < 0.8 and not member_visible(s, t):
-                        st['dropped_call_low_conf_not_visible'] += 1
-                        continue
+                    strategy = p.get('strategy') or ''
+                    if not strategy.startswith('lsp_'):
+                        # not type-resolved: believe it only if the source's imports and
+                        # the enclosing hierarchy make the target a plausible referent
+                        jf = jvm_file(s)
+                        if jf is not None and jf.lang != 'Scala' and '.' not in callee \
+                                and li in jf.static_imports:
+                            owner = self.parent.get(t)
+                            if owner is None or jf.static_imports[li] != self.fqn.get(owner):
+                                st['dropped_call_other_static_import'] += 1
+                                continue
+                        elif not member_visible(s, t):
+                            st['dropped_call_not_visible'] += 1
+                            continue
                     out = ('INVOKES', s, t, extra)
                 elif tk == 'type':
                     if li and li != N[t][1]:
