@@ -1,0 +1,263 @@
+{
+ "repo": "https://github.com/neo4j/neo4j",
+ "head": "2994b43b44f35bf6520bd2667ab181bb76a45585",
+ "tasks": [
+  {
+   "id": "C1",
+   "type": "change",
+   "kind": "interface method removal across implementors",
+   "commit": "0ea47eb50ff95fe9ff0270942d9353bc9ffe06df",
+   "base": "ddaaf32ccfd63bd738f01f96f25f27474e4ae728",
+   "modules": [
+    "community/id-generator"
+   ],
+   "commit_message": "Remove unused listIdFiles method from IdGeneratorFactory",
+   "clarification": "",
+   "commit_files": [
+    "community/id-generator/src/main/java/org/neo4j/internal/id/AbstractBufferingIdGeneratorFactory.java",
+    "community/id-generator/src/main/java/org/neo4j/internal/id/DefaultIdGeneratorFactory.java",
+    "community/id-generator/src/main/java/org/neo4j/internal/id/EmptyIdGeneratorFactory.java",
+    "community/id-generator/src/main/java/org/neo4j/internal/id/IdGeneratorFactory.java",
+    "community/id-generator/src/main/java/org/neo4j/internal/id/ScanOnOpenReadOnlyIdGeneratorFactory.java",
+    "community/id-generator/src/test/java/org/neo4j/internal/id/BufferingIdGeneratorFactoryTest.java"
+   ],
+   "commit_test_files": [
+    "community/id-generator/src/test/java/org/neo4j/internal/id/BufferingIdGeneratorFactoryTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nRemove unused listIdFiles method from IdGeneratorFactory\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C2",
+   "type": "change",
+   "kind": "dead code removal across classes",
+   "commit": "9b80520baaa0d2f535aec9937f064b37d6916b93",
+   "base": "544aa42dc62e67d2895e5d9c6b8b0531db24208a",
+   "modules": [
+    "community/index",
+    "community/gbptree-tests"
+   ],
+   "commit_message": "Remove unused CleanupTree operation",
+   "clarification": "",
+   "commit_files": [
+    "community/gbptree-tests/src/test/java/org/neo4j/index/internal/gbptree/EscalatingLatchCrabbingCoordinationTest.java",
+    "community/index/src/main/java/org/neo4j/index/internal/gbptree/CleanupTree.java",
+    "community/index/src/main/java/org/neo4j/index/internal/gbptree/EscalatingLatchCrabbingCoordination.java",
+    "community/index/src/main/java/org/neo4j/index/internal/gbptree/LatchCrabbingCoordination.java",
+    "community/index/src/main/java/org/neo4j/index/internal/gbptree/TreeWriterCoordination.java"
+   ],
+   "commit_test_files": [
+    "community/gbptree-tests/src/test/java/org/neo4j/index/internal/gbptree/EscalatingLatchCrabbingCoordinationTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nRemove unused CleanupTree operation\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C3",
+   "type": "change",
+   "kind": "signature change propagated through writers/serializers",
+   "commit": "a70dcb0226574159bb1444ef5d10be2ade3340de",
+   "base": "f6d56566c7c846bfc25a7aa244ae3fa0a1986824",
+   "modules": [
+    "community/wal",
+    "community/kernel",
+    "community/kernel-test"
+   ],
+   "commit_message": "Add consensus index to rollback entry\n\nAdd consensus index to rollback entry. Otherwise, cluster wouldn't know\nwhere to start applying after a restart if the last entry happens to be\na rollback entry. Previously it was hard-coded to -1, which basically\nallows any transaction to be re-applied by the cluster commit process.\nThis bug was found in the destructive mvcc soaks, where we panicked\nbecause crashing servers were trying to rollback twice, leading to\n`IllegalIdTransitionException`.\n",
+   "clarification": "",
+   "commit_files": [
+    "community/kernel-test/src/test/java/org/neo4j/wal/AppendChunkPositionLocatorTest.java",
+    "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/ChunkedRollbackBatchRepresentation.java",
+    "community/kernel/src/main/java/org/neo4j/kernel/recovery/TransactionLogsRecovery.java",
+    "community/kernel/src/main/java/org/neo4j/wal/CommittedCommandBatchCursor.java",
+    "community/kernel/src/main/java/org/neo4j/wal/TransactionLogWriter.java",
+    "community/kernel/src/main/java/org/neo4j/wal/entry/LogEntryWriter.java",
+    "community/wal/src/main/java/org/neo4j/wal/entry/LogEntryFactory.java",
+    "community/wal/src/main/java/org/neo4j/wal/entry/v520/LogEntryRollback.java",
+    "community/wal/src/main/java/org/neo4j/wal/entry/v520/RollbackLogEntrySerializerV5_20.java"
+   ],
+   "commit_test_files": [
+    "community/kernel-test/src/test/java/org/neo4j/wal/AppendChunkPositionLocatorTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nAdd consensus index to rollback entry\n\nAdd consensus index to rollback entry. Otherwise, cluster wouldn't know\nwhere to start applying after a restart if the last entry happens to be\na rollback entry. Previously it was hard-coded to -1, which basically\nallows any transaction to be re-applied by the cluster commit process.\nThis bug was found in the destructive mvcc soaks, where we panicked\nbecause crashing servers were trying to rollback twice, leading to\n`IllegalIdTransitionException`.\n\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C4",
+   "type": "change",
+   "kind": "refactor within a module (API consolidation)",
+   "commit": "f0f1edd3d728a0ae9ee7d8ac326df78668a22a64",
+   "base": "232dc3dab43eb8ab185721c5dca2520235afa5d5",
+   "modules": [
+    "community/wal"
+   ],
+   "commit_message": "One way to get store channels from EnvelopedLogFiles\n\nFixes\n[CLUSTER-1952](https://linear.app/neo4j/issue/CLUSTER-1952/just-use-one-way-to-get-storechannels-from-envelopelogfiles)\n\u2014 the follow-up promised in .\n\n**Refactor, no behavior change on the wire or in the receiver.**\n\nsplit `EnvelopedLogFiles`' channel-getting into two flavors: the\nphysical `storeChannels` (follow-on files delivered from their first\ndata segment, leading START_OFFSET fillers included \u2014 what log range\npulling consumed) and `entryStreamChannels` (fillers skipped \u2014 what\nbinary log shipping consumes). The split was additive only to avoid\ntouching the pull path in that PR, and it threaded a boolean through\n`EnvelopedLogFiles`, the `EnvelopeLogRangeReader` interface,\n`EnvelopeLogFilesRangeReader`, and every test stub.\n\nThe two flavors differ only in follow-on channel positioning, and\nundoing the skip is plain position arithmetic (`position -\nsegmentOffset(i)` \u2014 no envelope parsing). So this PR keeps **one**\nflavor, `entryStreamChannels`, and lets the consumers that want the\nphysical layout back \u2014 the two log-pull senders\n(`LogRangeRequestHandler` and `MergedLogDiffTxPullerClient`), whose\nreceiver `EnvelopeLogFilesWriter` deliberately mimics the remote file\nstructure byte for byte \u2014 rewind with the new\n`StoreChannelsForTransfer#rewindFollowOnChannelsToSegmentStart()`. The\nbytes on the wire and the receiver's behavior are identical to before;\nonly where the \"include the filler\" decision lives moves.\n`segmentOffset(i)` (previously test-only) gets its first production\nconsumer.\n\nAlso deleted along the way:\n- the `skipLocalLayout` flag plumbing in `EnvelopedLogFiles` and the\nboolean threading in `EnvelopeLogFilesRangeReader`\n- `FlushedLogRangeReader`'s redundant `storeChannels` override\n(`capToIndex` already applies the same cap; the override silently didn't\napply to the entry-stream path)\n- `RaftLogHelper`'s hand-rolled compensating filler skip\n- every dual-method `EnvelopeLogRangeReader` stub in tests, including\n`BinaryLogShippingClientTest`'s \"must not use the physical range\" guard,\nwhich no longer has a method to guard\n\n**Design note.** The alternative \u2014 shipping the pure entry stream and\nteaching the receiver to recreate fillers locally (fully aligning log\npull with binary shipping, and fixing the `isConsecutive` START_OFFSET\nblind spot) \u2014 was scrutinized and is viable (the recreated filler would\neven be byte-identical, since START_OFFSET envelopes sit outside the\nchecksum chain and their content is a pure function of size). It was set\naside because it means state-machine changes in\n`EnvelopeLogFilesWriter`, the highest-blast-radius class in the path,\nfor no wire-level gain; it remains possible later as an independent\nbehavioral change now that the API no longer depends on it.\n\n**New coverage.** No log-pull test crossed a START_OFFSET filler before\n(the existing boundary IT covers upgrade rotations, which carry no\nfiller). The new `LogPullOverTruncationBoundaryIT` pulls ranges spanning\na truncation point \u2014 including a filler-only file left by truncate +\nrotate with no appends between \u2014 and proves the receiver reproduces the\nsender's file structure (per-file segment offsets) and entry stream\n(index/term/stored checksum) exactly. Mutation-checked: removing the\nrewind from the sender path turns both scenarios red, as does the new\n`LogRangeRequestHandlerTest#shouldSendFollowOnFilesFromTheirSegmentStart`\nat the unit level.\n\nRan locally: `EnvelopedLogFilesTest` (85), `EnvelopeLogRangeFuzzerIT`\n(20), `EnvelopedConcurrentLogFilesBinarySearchIT`,\n`LogRangeRequestHandlerTest`/`LogFileSenderTest`/`EnvelopeLogFilesWriterTest`,\n`LogPullOverUpgradeBoundaryIT` + new `LogPullOverTruncationBoundaryIT`,\n`FlushedLogRangeReaderTest`/`RaftLogRangeReaderTest`/`BinaryLogShippingClientTest`/`OutboundAppendEntriesRequestReaderTest`,\n`BinaryLogShippingClientIT`, `BinaryLogShippingReplicationIT` (34),\n`MergedLogDiffTxPullerClientTest`, `LogRangePullClientIT` (8) \u2014 all\ngreen.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Fable 5 <noreply@anthropic.com>",
+   "clarification": "",
+   "commit_files": [
+    "community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogFilesRangeReader.java",
+    "community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogRangeReader.java",
+    "community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopedLogFiles.java",
+    "community/wal/src/main/java/org/neo4j/wal/enveloped/StoreChannelsForTransfer.java",
+    "community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopeLogRangeFuzzerIT.java",
+    "community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedConcurrentLogFilesBinarySearchIT.java",
+    "community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedLogFilesTest.java"
+   ],
+   "commit_test_files": [
+    "community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopeLogRangeFuzzerIT.java",
+    "community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedConcurrentLogFilesBinarySearchIT.java",
+    "community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedLogFilesTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nOne way to get store channels from EnvelopedLogFiles\n\nFixes\n[CLUSTER-1952](https://linear.app/neo4j/issue/CLUSTER-1952/just-use-one-way-to-get-storechannels-from-envelopelogfiles)\n\u2014 the follow-up promised in .\n\n**Refactor, no behavior change on the wire or in the receiver.**\n\nsplit `EnvelopedLogFiles`' channel-getting into two flavors: the\nphysical `storeChannels` (follow-on files delivered from their first\ndata segment, leading START_OFFSET fillers included \u2014 what log range\npulling consumed) and `entryStreamChannels` (fillers skipped \u2014 what\nbinary log shipping consumes). The split was additive only to avoid\ntouching the pull path in that PR, and it threaded a boolean through\n`EnvelopedLogFiles`, the `EnvelopeLogRangeReader` interface,\n`EnvelopeLogFilesRangeReader`, and every test stub.\n\nThe two flavors differ only in follow-on channel positioning, and\nundoing the skip is plain position arithmetic (`position -\nsegmentOffset(i)` \u2014 no envelope parsing). So this PR keeps **one**\nflavor, `entryStreamChannels`, and lets the consumers that want the\nphysical layout back \u2014 the two log-pull senders\n(`LogRangeRequestHandler` and `MergedLogDiffTxPullerClient`), whose\nreceiver `EnvelopeLogFilesWriter` deliberately mimics the remote file\nstructure byte for byte \u2014 rewind with the new\n`StoreChannelsForTransfer#rewindFollowOnChannelsToSegmentStart()`. The\nbytes on the wire and the receiver's behavior are identical to before;\nonly where the \"include the filler\" decision lives moves.\n`segmentOffset(i)` (previously test-only) gets its first production\nconsumer.\n\nAlso deleted along the way:\n- the `skipLocalLayout` flag plumbing in `EnvelopedLogFiles` and the\nboolean threading in `EnvelopeLogFilesRangeReader`\n- `FlushedLogRangeReader`'s redundant `storeChannels` override\n(`capToIndex` already applies the same cap; the override silently didn't\napply to the entry-stream path)\n- `RaftLogHelper`'s hand-rolled compensating filler skip\n- every dual-method `EnvelopeLogRangeReader` stub in tests, including\n`BinaryLogShippingClientTest`'s \"must not use the physical range\" guard,\nwhich no longer has a method to guard\n\n**Design note.** The alternative \u2014 shipping the pure entry stream and\nteaching the receiver to recreate fillers locally (fully aligning log\npull with binary shipping, and fixing the `isConsecutive` START_OFFSET\nblind spot) \u2014 was scrutinized and is viable (the recreated filler would\neven be byte-identical, since START_OFFSET envelopes sit outside the\nchecksum chain and their content is a pure function of size). It was set\naside because it means state-machine changes in\n`EnvelopeLogFilesWriter`, the highest-blast-radius class in the path,\nfor no wire-level gain; it remains possible later as an independent\nbehavioral change now that the API no longer depends on it.\n\n**New coverage.** No log-pull test crossed a START_OFFSET filler before\n(the existing boundary IT covers upgrade rotations, which carry no\nfiller). The new `LogPullOverTruncationBoundaryIT` pulls ranges spanning\na truncation point \u2014 including a filler-only file left by truncate +\nrotate with no appends between \u2014 and proves the receiver reproduces the\nsender's file structure (per-file segment offsets) and entry stream\n(index/term/stored checksum) exactly. Mutation-checked: removing the\nrewind from the sender path turns both scenarios red, as does the new\n`LogRangeRequestHandlerTest#shouldSendFollowOnFilesFromTheirSegmentStart`\nat the unit level.\n\nRan locally: `EnvelopedLogFilesTest` (85), `EnvelopeLogRangeFuzzerIT`\n(20), `EnvelopedConcurrentLogFilesBinarySearchIT`,\n`LogRangeRequestHandlerTest`/`LogFileSenderTest`/`EnvelopeLogFilesWriterTest`,\n`LogPullOverUpgradeBoundaryIT` + new `LogPullOverTruncationBoundaryIT`,\n`FlushedLogRangeReaderTest`/`RaftLogRangeReaderTest`/`BinaryLogShippingClientTest`/`OutboundAppendEntriesRequestReaderTest`,\n`BinaryLogShippingClientIT`, `BinaryLogShippingReplicationIT` (34),\n`MergedLogDiffTxPullerClientTest`, `LogRangePullClientIT` (8) \u2014 all\ngreen.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n\n---------\n\nCo-authored-by: Claude Fable 5 <noreply@anthropic.com>\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C5",
+   "type": "change",
+   "kind": "rename across modules",
+   "commit": "3ebadeb65112782b5b641e910b4d7de855ad23b7",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "modules": [
+    "community/csv",
+    "community/import-api",
+    "community/import-util",
+    "community/import-tool"
+   ],
+   "commit_message": "new import: rename super-fast -> skidbladnir\n\npure rename\n\nyou may nickname it skibidi import if you wish :)",
+   "clarification": "Clarification (not in the commit message): rename every \"super-fast\" spelling used for this importer (identifiers such as superFast / SuperFast / SUPER_FAST, the `--super-fast` command line option, and user-facing messages) to the corresponding \"skidbladnir\" spelling.",
+   "commit_files": [
+    "community/csv/src/main/java/org/neo4j/csv/reader/Configuration.java",
+    "community/import-api/src/main/java/org/neo4j/batchimport/api/BatchImporter.java",
+    "community/import-tool/src/main/java/org/neo4j/importer/FileImporter.java",
+    "community/import-tool/src/main/java/org/neo4j/importer/ImportCommand.java",
+    "community/import-tool/src/test/java/org/neo4j/importer/ImportCommandTest.java",
+    "community/import-util/src/main/java/org/neo4j/internal/batchimport/cache/idmapping/IdMapper.java"
+   ],
+   "commit_test_files": [
+    "community/import-tool/src/test/java/org/neo4j/importer/ImportCommandTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nnew import: rename super-fast -> skidbladnir\n\npure rename\n\nyou may nickname it skibidi import if you wish :)\n---\n\nClarification (not in the commit message): rename every \"super-fast\" spelling used for this importer (identifiers such as superFast / SuperFast / SUPER_FAST, the `--super-fast` command line option, and user-facing messages) to the corresponding \"skidbladnir\" spelling.\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C6",
+   "type": "change",
+   "kind": "small feature touching an interface and its users",
+   "commit": "50b17925696a7e9c1c4d43010ceb024caef30483",
+   "base": "994f87f54189b0228a32978968c511092ce5efbe",
+   "modules": [
+    "community/common",
+    "community/import-util",
+    "community/record-storage-engine"
+   ],
+   "commit_message": "Add capability to get progress to SinglePartProgressListener\n\nThis will allow us to checkpoint progress of a\n`SinglePartProgressListener`, which is the kind used in\n`StoreWritingStep`.\n\nThis does not add `implements ResumableState` anywhere, as\n`ResumableState` lives in a different location.\nInstead, the `StoreWritingStep` will have to invoke this new getter as\npart of creating a checkpoint and will call `add(checkpointedValue)` on\na resume run.\n\nNothing else reachable from the `ProgressListener` seems to need\ncheckpointing:\n* `Indicator` is a `TextualIndicator` in production. Through\n`add(checkpointedValue)`, it will print progress right to where we\ncrashed.\n* `ProgressMonitorFactory.IndicatorListener` is a\n`ExternalProgressMonitor` in production. Through\n`add(checkpointedValue)`, `ExternalProgressMonitor`s internal values\nwill be set to the correct values again.\n* The `Monitor` inside `ExternalProgressMonitor` is usually a\n`ImportContext` doing nothing on `percentageCompleted`, but that\nbehavior can be overridden with `ImportCommand.decorateImportContext`.\nThat is used by the connecters team, and from what I can see it should\nalso work, but can be revisited later if not.",
+   "clarification": "",
+   "commit_files": [
+    "community/common/src/main/java/org/neo4j/internal/helpers/progress/Aggregator.java",
+    "community/common/src/main/java/org/neo4j/internal/helpers/progress/ProgressListener.java",
+    "community/common/src/main/java/org/neo4j/internal/helpers/progress/ProgressMonitorFactory.java",
+    "community/common/src/test/java/org/neo4j/internal/helpers/progress/ProgressMonitorFactoryTest.java",
+    "community/import-util/src/test/java/org/neo4j/internal/batchimport/cache/idmapping/string/EncodingIdMapperTest.java",
+    "community/record-storage-engine/src/main/java/org/neo4j/internal/batchimport/IdMapperPreparationStep.java"
+   ],
+   "commit_test_files": [
+    "community/common/src/test/java/org/neo4j/internal/helpers/progress/ProgressMonitorFactoryTest.java",
+    "community/import-util/src/test/java/org/neo4j/internal/batchimport/cache/idmapping/string/EncodingIdMapperTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nAdd capability to get progress to SinglePartProgressListener\n\nThis will allow us to checkpoint progress of a\n`SinglePartProgressListener`, which is the kind used in\n`StoreWritingStep`.\n\nThis does not add `implements ResumableState` anywhere, as\n`ResumableState` lives in a different location.\nInstead, the `StoreWritingStep` will have to invoke this new getter as\npart of creating a checkpoint and will call `add(checkpointedValue)` on\na resume run.\n\nNothing else reachable from the `ProgressListener` seems to need\ncheckpointing:\n* `Indicator` is a `TextualIndicator` in production. Through\n`add(checkpointedValue)`, it will print progress right to where we\ncrashed.\n* `ProgressMonitorFactory.IndicatorListener` is a\n`ExternalProgressMonitor` in production. Through\n`add(checkpointedValue)`, `ExternalProgressMonitor`s internal values\nwill be set to the correct values again.\n* The `Monitor` inside `ExternalProgressMonitor` is usually a\n`ImportContext` doing nothing on `percentageCompleted`, but that\nbehavior can be overridden with `ImportCommand.decorateImportContext`.\nThat is used by the connecters team, and from what I can see it should\nalso work, but can be revisited later if not.\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C7",
+   "type": "change",
+   "kind": "bug fix across several files/modules",
+   "commit": "809cbca12ef146d87712b8d4a28a1a6a49d395da",
+   "base": "4fee56c4c77bbb26544fe0e1417999c57b146c2b",
+   "modules": [
+    "community/kernel-api",
+    "community/storage-engine-util",
+    "community/record-storage-engine"
+   ],
+   "commit_message": "Ensure any maps are serialized to tx logs deterministically\n\nEnsure PropertyShardLeases and SchemaRules are serialized via ordered\nMap iterators and thus have a deterministic checksum.\n\nFixes KRNL-2489",
+   "clarification": "",
+   "commit_files": [
+    "community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java",
+    "community/kernel-api/src/test/java/org/neo4j/wal/entry/PropertyShardLeasesTest.java",
+    "community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java",
+    "community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java",
+    "community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java"
+   ],
+   "commit_test_files": [
+    "community/kernel-api/src/test/java/org/neo4j/wal/entry/PropertyShardLeasesTest.java",
+    "community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nEnsure any maps are serialized to tx logs deterministically\n\nEnsure PropertyShardLeases and SchemaRules are serialized via ordered\nMap iterators and thus have a deterministic checksum.\n\nFixes KRNL-2489\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "C8",
+   "type": "change",
+   "kind": "small behaviour change within a module",
+   "commit": "80d3a957b18381fbaa2c7f5012b0e3cba07a71f5",
+   "base": "4d4c2755cb24bee0994367f475b7e53a273ca7b2",
+   "modules": [
+    "community/dbms"
+   ],
+   "commit_message": "split-backups: separate magic for manifest and data\n\nTo avoid confusion between what is the manifest, and what is the data,\nwe introduce a separate file magic in the split file manifest, and the\nsplit file data slices.",
+   "clarification": "",
+   "commit_files": [
+    "community/dbms/src/main/java/org/neo4j/dbms/archive/ArchiveInput.java",
+    "community/dbms/src/main/java/org/neo4j/dbms/archive/CombiningInputStream.java",
+    "community/dbms/src/main/java/org/neo4j/dbms/archive/Dumper.java",
+    "community/dbms/src/test/java/org/neo4j/dbms/archive/CombiningInputStreamTest.java",
+    "community/dbms/src/test/java/org/neo4j/dbms/archive/SplitFileOutputTest.java"
+   ],
+   "commit_test_files": [
+    "community/dbms/src/test/java/org/neo4j/dbms/archive/CombiningInputStreamTest.java",
+    "community/dbms/src/test/java/org/neo4j/dbms/archive/SplitFileOutputTest.java"
+   ],
+   "prompt": "Implement the following change in this repository (neo4j). It is described by the original commit message:\n\n---\nsplit-backups: separate magic for manifest and data\n\nTo avoid confusion between what is the manifest, and what is the data,\nwe introduce a separate file magic in the split file manifest, and the\nsplit file data slices.\n---\n\nMake the complete change, including necessary updates to callers, implementations and existing tests. The affected Maven modules are already built and installed in the local repository, so you can compile or run tests offline, e.g. `mvn -o -q -pl <module-dir> test-compile` or `mvn -o -q -pl <module-dir> test -Dtest=<TestClass>` (use `-Dspotless.check.skip=true -Dlicense.skip=true -Dlicensing.skip=true` to skip formatting/licence checks). Do not commit. When done, reply with a short summary of what you changed."
+  },
+  {
+   "id": "Q1",
+   "type": "question",
+   "kind": "impact of moving classes between modules/packages (from a real commit)",
+   "base": "d4081900bc4b0e64866cda3ad01ffbcac66d100a",
+   "commit": "aaf72bf4e2c44dddc97edc5e17a26294061771a3",
+   "prompt": "We plan to move these classes from module community/kernel to module community/wal, changing their packages:\n- org.neo4j.kernel.impl.transaction.log.files.LogFile -> org.neo4j.kernel.impl.transaction.log.LogFile\n- org.neo4j.kernel.impl.transaction.log.files.LogFiles -> org.neo4j.kernel.impl.transaction.log.LogFiles\n- org.neo4j.kernel.impl.transaction.log.files.LogHeaderVisitor -> org.neo4j.kernel.impl.transaction.log.LogHeaderVisitor\n- org.neo4j.kernel.impl.transaction.log.files.RotatableFile -> org.neo4j.kernel.impl.transaction.log.RotatableFile\n- org.neo4j.kernel.impl.transaction.log.files.VersionedFile -> org.neo4j.kernel.impl.transaction.log.VersionedFile\n- org.neo4j.kernel.impl.transaction.log.files.checkpoint.CheckpointFile -> org.neo4j.kernel.impl.transaction.log.checkpoint.CheckpointFile\n- org.neo4j.kernel.impl.transaction.tracing.LogCheckPointEvent -> org.neo4j.kernel.impl.transaction.log.checkpoint.LogCheckPointEvent\nDo not make the change. Which existing source files (Java or Scala, main and test code) would have to be edited because they reference one of these classes by its old package (imports or same-package use)? Do not list the moved files themselves.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of repo-relative file paths.",
+   "answer": "file_list"
+  },
+  {
+   "id": "Q2",
+   "type": "question",
+   "kind": "who calls X",
+   "base": "2994b43b44f35bf6520bd2667ab181bb76a45585",
+   "prompt": "Which source files contain a call to the method `databasesDirectory()` of `org.neo4j.io.layout.Neo4jLayout`? Include main and test code, Java and Scala.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of repo-relative file paths.",
+   "answer": "file_list"
+  },
+  {
+   "id": "Q3",
+   "type": "question",
+   "kind": "what implements this interface across modules (transitive)",
+   "base": "2994b43b44f35bf6520bd2667ab181bb76a45585",
+   "prompt": "List every class, interface, enum or record in this repository that directly or indirectly implements or extends the interface `org.neo4j.kernel.impl.index.schema.ConsistencyCheckable` (include test code, include nested types, exclude anonymous classes and lambdas).\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified type names (nested types as Outer.Inner).",
+   "answer": "fqn_list"
+  },
+  {
+   "id": "Q4",
+   "type": "question",
+   "kind": "code joined with git history",
+   "base": "2994b43b44f35bf6520bd2667ab181bb76a45585",
+   "prompt": "Consider all non-test types (under src/main) that directly or indirectly implement the interface `org.neo4j.kernel.api.index.IndexPopulator`. Looking at the git history of the source files that declare those types (history of the file at its current path, no rename following, merge commits excluded), which 3 authors have the most commits touching at least one of those files, and how many such commits does each have?\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of 3 objects like {\"author\": \"Name\", \"commits\": 12}, most commits first.",
+   "answer": "authors"
+  },
+  {
+   "id": "Q5",
+   "type": "question",
+   "kind": "architecture walkthrough",
+   "base": "2994b43b44f35bf6520bd2667ab181bb76a45585",
+   "prompt": "How does a Cypher query string get from parsing to execution in this codebase? Trace the main path for a normal read query, from the entry point that receives the query string to rows being produced. Name the key classes (fully qualified where you can) and the files they live in, in pipeline order, and say for each what it hands to the next stage. Keep it under 500 words.",
+   "answer": "rubric"
+  },
+  {
+   "id": "Q6",
+   "type": "question",
+   "kind": "architecture rule / dependency between modules",
+   "base": "2994b43b44f35bf6520bd2667ab181bb76a45585",
+   "prompt": "Architecture check: which source files under community/kernel-api/src/main/java import a type from the package `org.neo4j.kernel.impl` or one of its subpackages where that imported type is defined OUTSIDE the community/kernel-api module (i.e. in another Maven module)? For each, say which type and which module defines it.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of the repo-relative paths of the offending files.",
+   "answer": "file_list"
+  }
+ ]
+}

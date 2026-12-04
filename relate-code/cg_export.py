@@ -418,6 +418,21 @@ class Exporter:
         for s, t, typ in cur:
             if s not in N or t not in N:
                 continue
+            if typ != 'OVERRIDE':
+                # the indexer links supertypes by simple name; check against the imports
+                fi = self.files.get(N[s][3])
+                if fi is not None and fi.lang and fi.lang != 'Scala' and self.kind.get(t) == 'type':
+                    got, status = self.resolve_type_name(fi, N[t][1], self.parent.get(s))
+                    if got is None and status == 'external':
+                        self.stats['dropped_supertype_external'] += 1
+                        continue
+                    if got is None and fi.package != self.files[N[t][3]].package \
+                            and N[t][3] != N[s][3] and len(self.types_by_name[N[t][1]]) > 1:
+                        self.stats['dropped_supertype_not_visible'] += 1
+                        continue
+                    if got is not None and got != t:
+                        self.stats['rebound_supertype'] += 1
+                        t = got
             if typ == 'OVERRIDE':
                 self.add_rel('OVERRIDES', s, t)
             elif typ == 'INHERITS' or (N[s][0] == 'Interface' and N[t][0] == 'Interface'):
