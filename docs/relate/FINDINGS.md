@@ -31,6 +31,10 @@ raw results in [`relate-code/eval/`](../../relate-code/eval/).
   agent with a shell this bought speed, not correctness: on five questions
   picked for it, the bytecode graph gave the same answers at about half the
   cost and time (batch 3).
+- **Three models, with and without a shell** (see "Model matrix"): with a
+  shell the graph makes no measurable difference on opus, sonnet or haiku.
+  Without a shell codegraph is ahead on all three, by the two questions
+  about history, which only its graph holds.
 - **What the graph did buy:** fewer tokens and tool calls on hierarchy and
   usage questions (Q3: 1 graph call and $0.05 against 5 calls and $0.13),
   and the best score on the one open-ended walkthrough question. That is a
@@ -267,10 +271,103 @@ Against the vision's three criteria:
   upstream's Cypher subset, but the agents with `git` on the command line
   got the same answers.
 
-Limits of this evaluation: one run per cell, one agent model, tasks small
-enough to build and test. It says nothing about a weaker or cheaper agent,
-about agents without a shell, about much larger tasks, or about a person
-using the graph.
+Limits of this evaluation: one run per cell, tasks small enough to build
+and test. It says nothing about much larger tasks or about a person using
+the graph. Other models and agents without a shell are in the next
+section.
+
+### Model matrix: three models, with and without a shell
+
+The same tasks on opus, sonnet and haiku. First with all tools (the sonnet
+rows are the runs reported above). Then the eleven questions again with
+`Bash` taken away, so the agent has file reading and search tools but
+cannot script `grep`, `awk` or `git`. One run per cell.
+
+With a shell:
+
+| Model | Batch | Setup | Score | Cost | Wall | Tool calls | Graph calls |
+|---|---|---|---|---|---|---|---|
+| opus | Q1-Q6 | baseline | 5.99 / 6 | $1.32 | 271 s | 31 | 0 |
+|  |  | cbm | 5.99 / 6 | $1.49 | 261 s | 37 | 5 |
+|  |  | codegraph | 5.99 / 6 | $1.21 | 232 s | 30 | 5 |
+|  | H1-H5 | baseline | 4.00 / 5 | $0.90 | 183 s | 26 | 0 |
+|  |  | cbm | 5.00 / 5 | $1.07 | 216 s | 32 | 1 |
+|  |  | codegraph | 5.00 / 5 | $1.06 | 240 s | 35 | 11 |
+|  | C1-C8 | baseline | 7.00 / 8 | $2.89 | 1168 s | 95 | 0 |
+|  |  | cbm | 7.00 / 8 | $2.96 | 1241 s | 102 | 3 |
+|  |  | codegraph | 7.00 / 8 | $2.76 | 1078 s | 99 | 2 |
+| sonnet | Q1-Q6 | baseline | 5.66 / 6 | $0.55 | 184 s | 23 | 0 |
+|  |  | cbm | 5.80 / 6 | $0.79 | 250 s | 32 | 8 |
+|  |  | codegraph | 5.41 / 6 | $0.56 | 185 s | 38 | 16 |
+|  | H1-H5 | baseline | 5.00 / 5 | $0.46 | 172 s | 27 | 0 |
+|  |  | cbm | 5.00 / 5 | $0.55 | 170 s | 27 | 6 |
+|  |  | codegraph | 5.00 / 5 | $0.55 | 203 s | 45 | 31 |
+|  | C1-C8 | baseline | 5.00 / 8 | $0.71 | 467 s | 46 | 0 |
+|  |  | cbm | 6.00 / 8 | $0.80 | 450 s | 56 | 0 |
+|  |  | codegraph | 5.00 / 8 | $0.69 | 367 s | 45 | 0 |
+| haiku | Q1-Q6 | baseline | 5.91 / 6 | $0.07 | 265 s | 64 | 0 |
+|  |  | cbm | 5.74 / 6 | $0.07 | 240 s | 58 | 14 |
+|  |  | codegraph | 5.65 / 6 | $0.07 | 231 s | 44 | 28 |
+|  | H1-H5 | baseline | 5.00 / 5 | $0.08 | 292 s | 74 | 0 |
+|  |  | cbm | 5.00 / 5 | $0.09 | 286 s | 90 | 45 |
+|  |  | codegraph | 5.00 / 5 | $0.08 | 429 s | 71 | 53 |
+|  | C1-C8 | baseline | 7.00 / 8 | $0.19 | 1204 s | 174 | 0 |
+|  |  | cbm | 7.00 / 8 | $0.12 | 842 s | 152 | 3 |
+|  |  | codegraph | 7.00 / 8 | $0.15 | 998 s | 169 | 16 |
+
+Without a shell (questions only):
+
+| Model | Batch | Setup | Score | Cost | Wall | Tool calls | Graph calls |
+|---|---|---|---|---|---|---|---|
+| opus | Q1-Q6 | baseline | 4.99 / 6 | $1.56 | 257 s | 40 | 0 |
+|  |  | cbm | 4.99 / 6 | $2.07 | 304 s | 56 | 19 |
+|  |  | codegraph | 5.33 / 6 | $1.79 | 257 s | 55 | 25 |
+|  | H1-H5 | baseline | 4.00 / 5 | $1.10 | 136 s | 32 | 0 |
+|  |  | cbm | 4.00 / 5 | $1.34 | 180 s | 43 | 8 |
+|  |  | codegraph | 5.00 / 5 | $1.13 | 219 s | 38 | 23 |
+| sonnet | Q1-Q6 | baseline | 4.71 / 6 | $0.77 | 235 s | 33 | 0 |
+|  |  | cbm | 4.74 / 6 | $0.79 | 233 s | 40 | 10 |
+|  |  | codegraph | 5.40 / 6 | $0.52 | 155 s | 24 | 11 |
+|  | H1-H5 | baseline | 4.00 / 5 | $0.44 | 136 s | 33 | 0 |
+|  |  | cbm | 4.00 / 5 | $0.59 | 156 s | 36 | 9 |
+|  |  | codegraph | 5.00 / 5 | $0.53 | 241 s | 44 | 37 |
+| haiku | Q1-Q6 | baseline | 4.91 / 6 | $0.08 | 260 s | 66 | 0 |
+|  |  | cbm | 4.38 / 6 | $0.08 | 264 s | 51 | 28 |
+|  |  | codegraph | 5.24 / 6 | $0.08 | 323 s | 52 | 35 |
+|  | H1-H5 | baseline | 4.00 / 5 | $0.07 | 221 s | 77 | 0 |
+|  |  | cbm | 4.00 / 5 | $0.08 | 259 s | 90 | 38 |
+|  |  | codegraph | 5.00 / 5 | $0.07 | 249 s | 60 | 49 |
+
+What it shows:
+
+- **With a shell the graph changes nothing that one run can measure, on any
+  of the three models.** Scores are within one task of each other, cost and
+  time go both ways. The weaker model did not need the graph more: haiku
+  with plain grep scored 5.91 of 6 and 5 of 5.
+- **Without a shell codegraph is ahead on every model**, by the same two
+  questions each time: Q4 (0 against 0.5) and H3 (0 against 1). Both ask
+  about history, and the graph is the only place a no-shell agent can get
+  it from. The upstream setup has no history in its graph and scores like
+  the baseline. On the other nine questions the setups are within grading
+  noise of each other (Q5 is graded by a model against a rubric).
+- So the measured value of the graph is the history joined to the code,
+  for an agent that cannot run `git`. That is one of the vision's bets, and
+  it holds only in that setting. Structure alone (callers, hierarchy,
+  dependencies) did not separate the setups with or without a shell.
+- Haiku wrote the one statement that ran the graph process out of memory
+  (see "Relate: what was found"). The cell still scored, because the agent
+  recovered with a bounded query.
+- Sonnet's change-task row is lower than the other two models' (5 to 6 of 8
+  against 7 of 8). C7 and C8 failed on sonnet in every or most setups and
+  passed on haiku and opus. I did not rerun sonnet, so that may be run to
+  run variation.
+
+Mishaps, for the record: the first attempt at the no-shell runs and part of
+batch 3 ran into the account's usage limit and were rerun in full. Two
+haiku cells (Q1 and C8 with codegraph) ran while I was editing the server
+and were rerun. Three opus answers to Q5 were graded later than the rest.
+
+Raw scores: `relate-code/eval/results/matrix/`.
 
 ## What agents did with the tools
 
