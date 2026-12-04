@@ -66,6 +66,10 @@ With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says wheth
         'source'   the caller was compiled but the compiler has no such edge: usually a wrong name guess
         null       no class file for the source side (e.g. tests when only main classes were given)
   INVOKES.overloads   which overload(s) the call site binds to, e.g. "map(Path, String)"
+  INVOKES.receiver    static type(s) the method is called on, " | " separated. The edge points at the
+        method's declaration, which may sit in a supertype: `node.id()` and `rel.id()` can both point at
+        Entity.id, and receiver tells them apart. A method calling another overload of itself is a
+        self-edge with `overloads`.
   (:Method).overloads, overloadCount   all overloads behind this one node, " | " separated
 
 Known gaps: overloaded methods are one :Method node (signature of one overload; see `overloads`
@@ -93,6 +97,11 @@ Examples
   // (bytecode) which of our methods end up in a JDK call, through any chain of calls
   MATCH (m:Method)-[:INVOKES|OVERRIDDEN_BY]->+(:Method {fqn:'java.lang.System.exit'})
   RETURN DISTINCT m.fqn LIMIT 50
+  // (bytecode) calls of id() on a VirtualNodeValue or any subtype, wherever id() is declared
+  MATCH (t:Type)-[:EXTENDS|IMPLEMENTS]->*(:Type {fqn:'org.neo4j.values.virtual.VirtualNodeValue'})
+  WITH collect(t.fqn) AS family
+  MATCH (c)-[r:INVOKES]->(:Method {name:'id'})
+  WHERE any(x IN split(r.receiver, ' | ') WHERE x IN family) RETURN DISTINCT c.fqn, c.path, r.line
   // (bytecode) callers of one specific overload
   MATCH (c)-[r:INVOKES]->(:Method {fqn:'org.neo4j.io.pagecache.PageCache.map'})
   WHERE r.overloads CONTAINS 'map(Path, String)' RETURN c.fqn, r.line

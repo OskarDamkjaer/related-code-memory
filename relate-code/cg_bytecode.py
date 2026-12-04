@@ -650,8 +650,8 @@ def merge(ex, classes):
             ex.add_rel('DECLARES', ext_type(cls), key)
         return key
 
-    def put(typ, s, t, line=0, desc=None):
-        if s is None or t is None or s == t:
+    def put(typ, s, t, line=0, desc=None, recv=None, loop=False):
+        if s is None or t is None or (s == t and not loop):
             return
         p = idx[typ].get((s, t))
         if p is None:
@@ -666,6 +666,8 @@ def merge(ex, classes):
             st[f'bytecode_confirmed_{typ}'] += 1
         if desc is not None:
             p.setdefault('_descs', set()).add(desc)
+        if recv is not None:
+            p.setdefault('_recv', set()).add(recv.replace('$', '.'))
 
     out_calls = defaultdict(list)        # caller -> [(callee, props)] from the indexer
     if any(c['src'].endswith('.kt') for c in classes.values()):
@@ -753,7 +755,7 @@ def merge(ex, classes):
                             if rc != 'java.lang.Object':
                                 put('CREATES', src, ext_type(rc), line)
                         else:
-                            put('INVOKES', src, ext_method(rc, rn), line, readable(rd, rn))
+                            put('INVOKES', src, ext_method(rc, rn), line, readable(rd, rn), rc)
                         continue
                     if rn == '<init>':
                         if name == '<init>' and (rc == n or rc in c['supers']):
@@ -785,7 +787,10 @@ def merge(ex, classes):
                                 callee, op = find_member(sc, rn)
                                 todo += supers.get(sc, ())
                     if op == 'INVOKES':
-                        put('INVOKES', src, callee, line, readable(rd, rn))
+                        # one overload delegating to another is a call the single
+                        # Method node would otherwise hide
+                        put('INVOKES', src, callee, line, readable(rd, rn), rc,
+                            loop=rn == name and rd != m['desc'])
                     elif op is not None:                          # property accessor
                         if kind.get(src) == 'method':
                             put(op, src, callee)
@@ -826,6 +831,9 @@ def merge(ex, classes):
             ds = p.pop('_descs', None)
             if ds and typ == 'INVOKES':
                 p['overloads'] = ' | '.join(sorted(ds))[:500]
+            rv = p.pop('_recv', None)
+            if rv and typ == 'INVOKES':
+                p['receiver'] = ' | '.join(sorted(rv))[:500]
 
     # supertypes of the JDK types the code touches (libraries: only if their jars were given)
     jdk = jdk_supers([n for n in ext_types.values()], getattr(ex, 'bytecode_cache', None))
