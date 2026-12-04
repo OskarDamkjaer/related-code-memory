@@ -830,8 +830,12 @@ The indexer only re-reads files that changed, so after the fixes above a
 `refresh` kept the old answers. `codegraph index` now notices that the
 indexer binary changed and starts from scratch.
 
-Not done: the indexer's own test suite has not been rerun after these two
-changes.
+The indexer's own test suite after these two changes: 10,987 pass, 55 fail.
+3 were a test that expected the old nested-type names (updated; the Java
+type-scope suite passes 87 of 87). 11 are process-tree and deadline tests that
+failed before the changes too. The other 41 are not attributed: part of the
+run happened on a full disk, and the comparison run on unmodified upstream was
+not completed.
 
 ## Relate: what was found
 

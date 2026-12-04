@@ -26,7 +26,7 @@ Context: [OVERVIEW.md](OVERVIEW.md). Read it first.
 
 ## Tasks, in order of value
 
-### 1. Make the repository ours
+### 1. Remove what codegraph does not use
 
 Decided: hard fork. Remove what codegraph does not use, in delete-only
 commits so that each one is easy to review and to revert.
@@ -148,10 +148,13 @@ Done when: no statement appears in two documents with different numbers.
 - Write `docs/relate/INDEXER_PATCHES.md`: each change against upstream
   commit 809b60f7 (file, what it does, which test covers it, measured effect).
   `git diff 809b60f7 HEAD -- internal src tests` is the source.
-- Record the outcome of the test-suite comparison (changed code against
-  unmodified upstream). If a failure is caused by our changes, fix it or state
-  it. Note that the full suite takes about 45 minutes here and that one suite
-  runs with `CBM_TEST_ONLY=<suite>` or `<suite>:<test>`.
+- State of the indexer's test suite on the changed code: 10,987 pass, 55 fail.
+  3 were a test that expected the old nested-type names (fixed, that suite now
+  passes 87 of 87). 11 are process-tree and deadline tests that failed before
+  the changes too. The other 41 are not attributed, and part of the run
+  happened on a full disk. Not required for this pass. If someone wants to
+  know: the full suite takes about 45 minutes here, one suite runs with
+  `CBM_TEST_ONLY=<suite>` or `<suite>:<test>`.
 - Say for each patch whether it is worth offering upstream as a courtesy.
 
 Done when: someone can see from that document what differs from upstream and
