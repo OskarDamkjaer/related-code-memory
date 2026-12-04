@@ -15,3 +15,4 @@ cli-*/
 .vscode/
 *.swp
 .DS_Store
+private/
