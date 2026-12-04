@@ -64,7 +64,7 @@ enough for it to call the graph even once on code changes. The section says
 when to use which tool (also written to AGENTS.md if the repository has one;
 `--no-instructions` skips it, `--print-instructions` shows it).
 
-The agent gets seven tools:
+The agent gets eight tools:
 
 | Tool | For |
 | --- | --- |
@@ -73,6 +73,7 @@ The agent gets seven tools:
 | `find` | locate a type/method/field by name, `Type.member`, fqn or free text |
 | `usages` | callers / implementors / dependents / readers+writers of a symbol |
 | `hierarchy` | all supertypes and subtypes of a type |
+| `path` | the shortest call chain from one method or type to another, following overrides |
 | `impact` | what the current diff reaches: changed members, callers, tests to run, modules |
 | `refresh` | rebuild the graph in the background after edits |
 

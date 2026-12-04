@@ -430,6 +430,7 @@ Explore through it first:
 - Who calls, implements, overrides or depends on something: `usages`, `hierarchy`.
 - Anything over several hops, across modules, or about history (who changed
   it, what changes together with it): `cypher`. Call `schema` once first.
+- Whether one method can reach another, and through which calls: `path`.
 - Before changing a signature or moving or deleting a type or method: `usages`
   on it, so that no caller is missed.
 - After editing: `impact` lists what the diff reaches and which tests cover it.

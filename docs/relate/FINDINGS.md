@@ -736,6 +736,36 @@ The last row is the export, not the indexer: it scans Java source for
 right). `try (var x = ...)` is not covered. ktor (Kotlin) and gatling (Scala)
 are unchanged within 1%.
 
+### `path`: a call chain in one call
+
+The call-chain questions (H4, B5) were where agents spent the most graph calls:
+they wrote variable-length Cypher, got it wrong or too slow, and fell back to
+walking hop by hop. `path` does that walk for them: breadth-first over
+`INVOKES|OVERRIDDEN_BY` from a method or type to another, answer is the chain
+with the file and line of each call. When there is no chain it lists the
+callers of the target, so the agent sees where the graph stops.
+
+Called directly on neo4j with bytecode: the H4 chain (7 calls, 3 of them
+through an override) in 13 s, and `forceCheckPoint` to
+`java.nio.channels.FileChannel.force` (10 calls, 4 overrides).
+
+One steered agent run each (sonnet, graph without bytecode):
+
+| Task | `path` calls | Other graph calls | Shell | Time | Earlier, unsteered |
+| --- | --- | --- | --- | --- | --- |
+| H4 | 6 | 15 | 6 | 88 s | 58 s |
+| B5 | 10 | 3 | 5 | 62 s | not run in this setup |
+
+The agent picked the tool up without being told more than the one line in
+CLAUDE.md, and both answers are right. It was not faster. On H4 the graph
+without bytecode has no complete chain: the call from `NeoStores.checkpoint`
+to `IdGenerator.checkpoint` is inside a lambda passed to `visitStores` and the
+source index does not have it, so the agent confirmed that hop by reading the
+file. On B5 the last hop is a JDK method, which is only a node with bytecode.
+The run with bytecode did not happen (the harness had no bytecode store for
+that base commit), so whether `path` saves time where the graph is complete is
+not measured.
+
 ### Field reads and writes
 
 Two causes in the export, both found by grouping the misses:

@@ -123,7 +123,8 @@ INSTRUCTIONS = (
     "first). Results give path:line so you can open exactly the right place. The graph is a "
     "snapshot from index time: when files changed since, each answer ends with a [stale graph] "
     "note naming them. Read those files directly, or call `refresh`. After editing, `impact` "
-    "lists what your diff reaches and which tests cover it.")
+    "lists what your diff reaches and which tests cover it. `path` finds a chain of calls "
+    "from one method to another.")
 
 TOOLS = [
     {'name': 'schema',
@@ -188,6 +189,23 @@ TOOLS = [
                    'description': 'Repo-relative paths. Default: every changed file.'},
          'depth': {'type': 'integer', 'description': 'Call depth upstream (default 3, max 6).'},
          'limit': {'type': 'integer', 'description': 'Max rows per section (default 40).'}}}},
+    {'name': 'path',
+     'description': 'A chain of calls from one method (or any method of a type) to another: '
+                    'the shortest one, each step with its call site. Follows calls and '
+                    'continues into the methods that override a called one, so a chain that '
+                    'goes through an interface is found. Use it for "how does A end up '
+                    'calling B", "can X reach Y". Says so when there is no chain within '
+                    '`max_depth` calls.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'from': {'type': 'string', 'description': 'Start: a method (Type.method or fqn) or a '
+                                                   'type (any of its methods).'},
+         'to': {'type': 'string', 'description': 'Target: a method or a type.'},
+         'max_depth': {'type': 'integer', 'description': 'Longest chain to look for, '
+                                                         'override steps included '
+                                                         '(default 20, max 40).'},
+         'include_tests': {'type': 'boolean', 'description': 'Let the chain pass through '
+                                                             'test code (default false).'}},
+         'required': ['from', 'to']}},
     {'name': 'refresh',
      'description': 'Rebuild the graph from the current working tree (uncommitted edits '
                     'included) in the background. Returns at once; answers keep coming from '
@@ -692,6 +710,102 @@ class Tools:
         if not rows:
             return f'Nothing found for {name!r}.'
         return f'{len(rows)} match(es) ({how}):\n' + self.fmt_candidates(rows)
+
+    def _endpoints(self, sym):
+        """A method, or every method of a type: ({fqn: (path, line)}, description, error)."""
+        row, err = self.pick(sym, ('Type',))       # a type name also names its constructor
+        if err:
+            row, err = self.pick(sym, ('Method',))
+        if err:
+            return None, None, err
+        labels, fqn, path, line, sig, _ = row
+        if 'Method' in labels:
+            return {fqn: (path, line)}, fqn, None
+        _, rows, _ = self.db.query(
+            'MATCH (t:Type {fqn:$t})-[:DECLARES]->(m:Method) RETURN m.fqn, m.path, m.startLine',
+            {'t': fqn})
+        if not rows:
+            return None, None, f'{fqn} declares no methods in the graph.'
+        return {r[0]: (r[1], r[2]) for r in rows}, f'any method of {fqn}', None
+
+    def path(self, a):
+        depth = max(1, min(int(a.get('max_depth') or 20), 40))
+        tests = bool(a.get('include_tests'))
+        src, src_desc, err = self._endpoints(a.get('from') or '')
+        if err:
+            return 'from: ' + err
+        dst, dst_desc, err = self._endpoints(a.get('to') or '')
+        if err:
+            return 'to: ' + err
+        tf = '' if tests else ('AND NOT coalesce(b.isTest, false) '
+                               'AND NOT coalesce(b.path, "") CONTAINS "/test/" ')
+        step = ('MATCH (a:Method)-[r:INVOKES|OVERRIDDEN_BY]->(b:Method) WHERE a.fqn IN $f ' + tf +
+                'RETURN a.fqn, type(r), b.fqn, a.path, min(r.line), b.path, b.startLine')
+        head = f'From {src_desc}\nto   {dst_desc}'
+        hit = next((f for f in src if f in dst), None)
+        prev, where, frontier, d = {f: None for f in src}, dict(src), list(src), 0
+        while hit is None and frontier and d < depth and len(prev) < 200000:
+            d += 1
+            nxt = []
+            for i in range(0, len(frontier), 2000):
+                _, rows, _ = self.db.query(step, {'f': frontier[i:i + 2000]}, timeout=60)
+                for afqn, typ, bfqn, apath, line, bpath, bline in rows:
+                    if not bfqn or bfqn in prev:
+                        continue
+                    prev[bfqn] = (afqn, typ, apath, line)
+                    where[bfqn] = (bpath, bline)
+                    nxt.append(bfqn)
+                    if bfqn in dst and hit is None:
+                        hit = bfqn
+            frontier = nxt
+        if hit is None:
+            why = (f'within {depth} steps' if frontier else 'at any depth: the search ran out '
+                   f'of callees after {d} calls')
+            # callers of the target, and of what it overrides (a call through the interface)
+            _, sups, _ = self.db.query(
+                'MATCH (m:Method)-[:OVERRIDES]->+(s:Method) WHERE m.fqn IN $t '
+                'RETURN DISTINCT s.fqn', {'t': list(dst)[:500]})
+            _, callers, _ = self.db.query(
+                'MATCH (c:Method)-[r:INVOKES]->(m:Method) WHERE m.fqn IN $t '
+                'WITH c, m, min(r.line) AS line, '
+                '     coalesce(c.isTest, false) OR c.path CONTAINS "/test/" AS test '
+                'RETURN c.fqn, c.path + ":" + toString(line), m.fqn ORDER BY test, c.fqn LIMIT 15',
+                {'t': (list(dst) + [r[0] for r in sups])[:500]})
+            bc = self.meta().get('options', {}).get('bytecode')
+            msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
+                   f'{"" if tests else ", test code excluded"}). The graph has no calls made '
+                   'through reflection or dependency injection'
+                   + ('' if bc else ', and without class files it lacks some calls (often '
+                                    'those inside lambdas or on the result of another call)')
+                   + '. One missing call is enough to break a chain: try `path` to one of '
+                     'the callers of the target, then read the code in between.')
+            if callers:
+                msg += '\n\nCallers of the target or of a method it overrides:\n' + table(
+                    ['caller', 'site', 'calls'], callers, 15)
+            else:
+                msg += '\n\nThe target has no callers in the graph.'
+            return msg
+        chain = []
+        cur = hit
+        while prev[cur] is not None:
+            afqn, typ, apath, line = prev[cur]
+            chain.append((afqn, typ, apath, line, cur))
+            cur = afqn
+        chain.reverse()
+        calls = sum(1 for c in chain if c[1] == 'INVOKES')
+        out = [head, '', f'Shortest chain: {calls} call(s)'
+               + (f', {len(chain) - calls} step(s) into an overriding method' if calls != len(chain) else '')
+               + f' ({len(prev)} methods looked at).', '']
+        first = chain[0][0] if chain else hit
+        out.append(f'{first}  {self.at(*where.get(first, (None, None)))}')
+        for afqn, typ, apath, line, bfqn in chain:
+            if typ == 'INVOKES':
+                out.append(f'  calls {bfqn}  at {apath}:{line}' if apath and line
+                           else f'  calls {bfqn}')
+            else:
+                out.append(f'  is overridden by {bfqn}  {self.at(*where.get(bfqn, (None, None)))}'
+                           '  (the call above may land here at run time)')
+        return '\n'.join(out)
 
     def usages(self, a):
         sym = a.get('symbol') or a.get('name') or ''
