@@ -672,6 +672,23 @@ these tasks, not about steering: whether it changes behaviour on work where
 the agent has to explore first is still untested here. On H4 the steered run
 used the graph more and was slower.
 
+### `impact` used by an agent
+
+One run, sonnet, the bytecode graph of neo4j, the CLAUDE.md section as
+project instructions. I added one line inside
+`Neo4jLayout.databasesDirectory()` without committing and asked what the
+change affects, who calls the changed code and which tests to run.
+
+The agent called `impact` as its first graph call, plus `git status` and
+`git diff`, and answered in 5 turns, 15 s, $0.05: the changed method, its 27
+direct callers, 8 modules within three calls, and the closest tests ahead of
+the 587 test methods that reach it. It also noticed that the edit was only a
+comment. I checked the callers it listed against the tool output, not
+against an independent source.
+
+Without the instructions I did not run it, so this shows that the tool works
+when the agent is pointed at it, not that an agent finds it unprompted.
+
 ### Two indexer bugs behind most of the missing Java calls
 
 Grouping the 5,897 calls the source graph had no edge for showed that they
