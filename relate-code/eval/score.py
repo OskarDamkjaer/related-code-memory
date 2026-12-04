@@ -110,7 +110,10 @@ def hidden_tests(task, setup, changed, log_path):
     classes = ','.join(os.path.basename(t)[:-5] for t in tests)
     mods = sorted({x.split('/src/')[0] for x in real + changed if '/src/' in x})
     cmd = ['mvn', '-B', 'verify', '-pl', ','.join(mods), f'-Dtest={classes}',
-           '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'] + R.MVN_SKIP
+           '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false',
+           # integration tests too, but only the hidden ones: unrelated ITs of these modules
+           # would run against stale jars of modules outside the build
+           f'-Dit.test={classes}', '-Dfailsafe.failIfNoSpecifiedTests=false'] + R.MVN_SKIP
     r = subprocess.run(cmd, cwd=wt, capture_output=True, text=True, timeout=5400,
                        env=R.mvn_env(task, setup))
     log = r.stdout + r.stderr
