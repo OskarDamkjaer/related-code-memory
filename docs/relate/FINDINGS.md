@@ -762,9 +762,15 @@ without bytecode has no complete chain: the call from `NeoStores.checkpoint`
 to `IdGenerator.checkpoint` is inside a lambda passed to `visitStores` and the
 source index does not have it, so the agent confirmed that hop by reading the
 file. On B5 the last hop is a JDK method, which is only a node with bytecode.
-The run with bytecode did not happen (the harness had no bytecode store for
-that base commit), so whether `path` saves time where the graph is complete is
-not measured.
+On the graph with bytecode the same two questions took 4 and 5 turns, and
+the agent did not call `path` at all: `schema` already shows a path query and
+one `cypher` call answered each question, exactly as in the unsteered runs.
+(Wall time was 51 s and 83 s against 20 s before, but the machine was running
+the indexer's test suite at the same time, so the times say nothing.)
+
+So `path` is not what makes these questions cheap; a complete graph is. What
+`path` adds is on the incomplete graph: it says where the chain stops instead
+of returning nothing.
 
 ### What is still missing from Java calls
 
