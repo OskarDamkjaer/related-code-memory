@@ -1477,9 +1477,12 @@ static int jts_check_groovy_receiver_limit(jts_index_t *ix) {
  * q41.Z41.ping41 through it, never r41.X41.ping41. 42: with the twin in the
  * own package the answer is the member type's as before. */
 static int jts_check_member_beside_method(jts_index_t *ix) {
-    int ok = jts_expect_identities(ix, "src/main/java/q41/Outer41.java", "q41.Y41", "X41=q41.X41");
+    /* A nested Java type keeps its owner in the stored name (q41.Outer41.X41),
+     * so that two nested types of one simple name in a package stay apart. */
+    int ok = jts_expect_identities(ix, "src/main/java/q41/Outer41.java", "q41.Outer41.Y41",
+                                   "X41=q41.Outer41.X41");
     ok &= jts_expect_identities(ix, "src/main/java/q41/Outer41.java", "q41.Outer41.X41",
-                                "X41=q41.X41");
+                                "X41=q41.Outer41.X41");
     ok &= jts_expect_engine(ix, "run41", "ping41", "q41.Z41.ping41");
     ok &= jts_expect_engine(ix, "via41", "ping41", "q41.Z41.ping41");
     ok &= jts_expect_engine(ix, "use42", "ping42", "p42.Outer42.X42.ping42");
