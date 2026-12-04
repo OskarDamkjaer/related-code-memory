@@ -1,0 +1,19 @@
+{
+ "task": "B3",
+ "setup": "cbm",
+ "rc": 0,
+ "wall_s": 56.5,
+ "turns": 11,
+ "cost_usd": 0.2095316,
+ "input_tokens": 22,
+ "output_tokens": 6669,
+ "cache_read_tokens": 400216,
+ "cache_creation_tokens": 25694,
+ "tool_calls": {
+  "Bash": 10
+ },
+ "tool_calls_total": 10,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Eighteen top-level types call `get(String)` on a `MapValue` or one of its subtypes. I found them by grepping the Scala sources under `src/main` for `.get(` calls and checking each receiver's declared type by reading the surrounding code. The code-graph server wasn't queried. I didn't run a compiler, so a receiver whose type is only inferred and whose variable name I didn't search for could be missed.\n\n- **`MapValue` receivers.** Most hits are `params: MapValue` or `mapValue: MapValue` parameters, plus `MapValueOps.Ops(mv: MapValue)`. In the administration runtimes and `SetOwnPasswordExecutionPlanner` the receiver is a lambda parameter `p`. I took `p` to be the query parameter `MapValue` from the `handleNoResult` and `handleResult` callbacks (the same one passed as `p: MapValue` in `currentUser`), but I didn't open `handleNoResult`/`handleResult` to confirm.\n- **`properties()` receivers.** `NodeValue.properties()` and `RelationshipValue.properties()` return a `MapValue`, so `.properties().get(key)` also counts. That accounts for `Property`, `TransactionBoundReadQueryContext` and three of the `Materialized\u2026` classes.\n- **Attribution to top-level types.**\n  - `TransactionBoundQueryContext.scala` has two hits. Both are in `TransactionBoundReadQueryContext`, a separate top-level class from `TransactionBoundQueryContext`.\n  - `MaterializedEntitiesExpressionConverter.scala` declares several top-level case classes. Only `MaterializedEntityProperty`, `MaterializedPropertyProjectionExpression` and `MaterializedContainerIndexExpression` contain the calls.\n  - `OptionValidator.scala` has several top-level objects. The call at line 309 falls in `ReplicaConfigOption`.\n  - `DatabaseName.scala` has the call in `MapBasedParameterProvider`. I didn't re-check that file's `package` line or whether another top-level type there also qualifies. I assumed the package from its path.\n  - `CommunityAdministrationCommandRuntime`'s call is in the case class, which shares a name with its companion.\n- **Excluded.**\n  - Scala `Map`s: `groupMap`, `rowMap` and similar.\n  - Java `Map`s: `QueryCache`'s `resultMap` and the vector-index options converter's `indexConfig`.\n  - Driver values and `Config`.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.runtime.createParameterArray\",\"org.neo4j.cypher.internal.compiler.helpers.ParameterValueTypeHelper\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundReadQueryContext\",\"org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.Property\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntityProperty\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedPropertyProjectionExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedContainerIndexExpression\",\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.ast.MapBasedParameterProvider\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.CommunityAdministrationCommandRuntime\",\"org.neo4j.cypher.internal.administration.SetOwnPasswordExecutionPlanner\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\",\"org.neo4j.cypher.internal.AliasMapSettingsEvaluator\",\"org.neo4j.cypher.internal.MapValueOps\"]"
+}

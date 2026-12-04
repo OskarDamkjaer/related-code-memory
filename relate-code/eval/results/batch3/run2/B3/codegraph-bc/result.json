@@ -1,0 +1,21 @@
+{
+ "task": "B3",
+ "setup": "codegraph-bc",
+ "rc": 0,
+ "wall_s": 23.7,
+ "turns": 4,
+ "cost_usd": 0.0594091,
+ "input_tokens": 10,
+ "output_tokens": 1971,
+ "cache_read_tokens": 96391,
+ "cache_creation_tokens": 7510,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 1
+ },
+ "tool_calls_total": 3,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Twenty-three call sites in `src/main` Scala resolve to `get(String key)` on a `MapValue` or one of its subtypes. They sit in 19 top-level types. I matched calls whose receiver type (from the compiled bytecode) is `MapValue` or a subtype, and every hit was confirmed against the compiler output.\n\nWhere a call is inside a nested class or method, I counted it for the enclosing top-level type:\n- **`TransactionBoundReadQueryContext`:** the calls are in its nested `NodeReadOperations` and `RelationshipReadOperations`.\n- **`AdministrationCommandRuntime`:** the calls are in the object itself, `runtimeStringValue`, `runtimeStringListValue`, `getValidPasswordParameter` and the nested `RenamingStringParameterConverter`.\n- **`MapValueOps`:** the calls are in its nested `Ops`.\n\nI took the other top-level names straight from the type names the graph reported for each call site.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedPropertyProjectionExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedContainerIndexExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntityProperty\",\"org.neo4j.cypher.internal.runtime.createParameterArray\",\"org.neo4j.cypher.internal.compiler.helpers.ParameterValueTypeHelper\",\"org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.Property\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundReadQueryContext\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.CommunityAdministrationCommandRuntime\",\"org.neo4j.cypher.internal.AliasMapSettingsEvaluator\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.MapValueOps\",\"org.neo4j.cypher.internal.administration.SetOwnPasswordExecutionPlanner\",\"org.neo4j.cypher.internal.ast.MapBasedParameterProvider\"]"
+}

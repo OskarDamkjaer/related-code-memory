@@ -1,0 +1,24 @@
+{
+ "task": "B3",
+ "setup": "codegraph",
+ "rc": 0,
+ "wall_s": 68.8,
+ "turns": 18,
+ "cost_usd": 0.28258789999999995,
+ "input_tokens": 36,
+ "output_tokens": 7584,
+ "cache_read_tokens": 613839,
+ "cache_creation_tokens": 36323,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 6,
+  "mcp__codegraph__find": 1,
+  "mcp__codegraph__usages": 1,
+  "Bash": 7
+ },
+ "tool_calls_total": 17,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "These Scala top-level types call `get(String)` on a receiver whose static type is `MapValue` or a subtype. The code graph has no receiver types for Scala calls, so I found them by grepping the Scala sources under `src/main` and reading the declared type at each call site. A call on a receiver whose type is only inferred and whose file never mentions `MapValue`, `properties()`, `params`, `parameters` or `mapValue` could have been missed.\n\n- `MapValue` parameters or constructor fields: `createParameterArray`, `ParameterValueTypeHelper`, `ResolveSimpleDynamicExpressions`, `MapBasedParameterProvider` (declared in `DatabaseName.scala`), `SchemaCommandRuntime`, `AdministrationCommandRuntime`, `CommunityAdministrationCommandRuntime`, `SetOwnPasswordExecutionPlanner`, `OptionsConverter`, `AliasMapSettingsEvaluator`, `ReplicaConfigOption` and `MapValueOps`.\n- `properties()` on `NodeValue` or `RelationshipValue`, which returns a `MapValue`: `TransactionBoundQueryContext`, `Property`, `MaterializedEntityProperty`, `MaterializedPropertyProjectionExpression` and `MaterializedContainerIndexExpression`.\n\nIn `MaterializedEntitiesExpressionConverter.scala` I assigned the call lines (176\u2013177, 436 and 453\u2013455) to the enclosing top-level classes by line range. I did not check the `allProps` type at lines 317 and 423, because the `.get` calls on `allProps` I counted (line 436) sit in a block where the `value match` has the same shape as the `properties()` branches.\n\nI excluded the `.get` calls on non-`MapValue` receivers, such as `ParameterProvider` in `DatabaseName.scala`, `java.util.Map`, `Config`, caches and `Option`.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.runtime.createParameterArray\",\"org.neo4j.cypher.internal.compiler.helpers.ParameterValueTypeHelper\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundQueryContext\",\"org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.Property\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntityProperty\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedPropertyProjectionExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedContainerIndexExpression\",\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.ast.MapBasedParameterProvider\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.CommunityAdministrationCommandRuntime\",\"org.neo4j.cypher.internal.administration.SetOwnPasswordExecutionPlanner\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\",\"org.neo4j.cypher.internal.AliasMapSettingsEvaluator\",\"org.neo4j.cypher.internal.MapValueOps\"]"
+}

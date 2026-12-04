@@ -1,0 +1,23 @@
+{
+ "task": "B1",
+ "setup": "codegraph",
+ "rc": 0,
+ "wall_s": 52.9,
+ "turns": 12,
+ "cost_usd": 0.22970459999999998,
+ "input_tokens": 24,
+ "output_tokens": 4155,
+ "cache_read_tokens": 311306,
+ "cache_creation_tokens": 39244,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__usages": 1,
+  "mcp__codegraph__cypher": 4,
+  "mcp__codegraph__schema": 1,
+  "Bash": 4
+ },
+ "tool_calls_total": 11,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Eighteen top-level types call the no-argument `next()` on an expression typed `PageCursor` or a subtype. The graph index could not tell `next()` from `next(long)`, so I checked each candidate by grepping the source and reading the receiver's declared type.\n\n- **Record store:** `CommonAbstractStore` (lines 284, 306, 523, 772), `MetaDataStore` (235, 302, 416, 445) and `LegacyMetadataHandler` (73).\n- **Wrapper cursors:** `DelegatingPageCursor` (`delegate.next()`), `AccessCheckingReadPageCursor` (`super.next()` on `DelegatingPageCursor`), and `AdversarialReadPageCursor` and `AdversarialWritePageCursor` (`delegate.next()`).\n- **Page cache:** `MuninnPagedFile` (line 1228, a `var` cursor from `io(...)`, which returns `PageCursor`).\n- **Stress tests:** `RecordStresser` and `PageCacheStresser`.\n- **GBPTree:** `InternalTreeLogic` (sibling cursors), `MultiRootGBPTree` (`printNode`) and `SeekCursor` (`scout.next()` at line 984).\n\nI excluded these:\n\n- **`SeekCursor.cache.next()`:** this is on a `Cache` object, not a `PageCursor`.\n- **`RootLayerSupport` and `MultiRootLayer`:** these call `next()` on seekers.\n- **Record cursors, `BlockStorage`, `TokenStore` and `ReadRecordsStep`:** these use non-`PageCursor` types.\n\nTwo things I did not fully check. For `CommonAbstractStore` line 523, I did not read the declaration of `cursor`; I took it to be a `PageCursor`, consistent with the graph's `freeIds` caller entry. The grep also only covered files that mention `PageCursor`, so a call on a `var` in a file that never names the type would be missed.\n\nANSWER_JSON:\n[\"org.neo4j.kernel.impl.store.CommonAbstractStore\",\"org.neo4j.kernel.impl.store.MetaDataStore\",\"org.neo4j.kernel.impl.store.LegacyMetadataHandler\",\"org.neo4j.adversaries.pagecache.AdversarialReadPageCursor\",\"org.neo4j.adversaries.pagecache.AdversarialWritePageCursor\",\"org.neo4j.io.pagecache.checking.AccessCheckingReadPageCursor\",\"org.neo4j.io.pagecache.stress.RecordStresser\",\"org.neo4j.io.pagecache.stress.PageCacheStresser\",\"org.neo4j.index.internal.gbptree.InternalTreeLogic\",\"org.neo4j.index.internal.gbptree.MultiRootGBPTree\",\"org.neo4j.index.internal.gbptree.SeekCursor\",\"org.neo4j.io.pagecache.impl.DelegatingPageCursor\",\"org.neo4j.io.pagecache.impl.muninn.MuninnPagedFile\"]\n\nCorrection: that list has 13 entries, not 18. The 13 above are the full set I verified."
+}

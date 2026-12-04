@@ -1,0 +1,22 @@
+{
+ "task": "B1",
+ "setup": "codegraph-bc",
+ "rc": 0,
+ "wall_s": 36.7,
+ "turns": 8,
+ "cost_usd": 0.1068661,
+ "input_tokens": 18,
+ "output_tokens": 3430,
+ "cache_read_tokens": 223341,
+ "cache_creation_tokens": 12549,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 3,
+  "Bash": 2
+ },
+ "tool_calls_total": 7,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Eighteen top-level types call the no-argument `next()` on an expression whose declared type is `PageCursor` or a subtype. I took the call sites from the code graph's type-resolved call edges, filtered to `src/main`, including `community/testing`. I then read the source lines where the graph's overload information was ambiguous.\n\n- **Calls on `PageCursor` itself:** these are in `InternalTreeLogic`, `MultiRootGBPTree` (line 1485), `SeekCursor`, `MuninnPagedFile`, `CommonAbstractStore`, `LegacyMetadataHandler`, `MetaDataStore`, `PageCacheStresser` and `RecordStresser`.\n- **Calls on a subtype:** `MuninnPageCursor` calls `next()` on a `MuninnPageCursor`.\n- **Delegating cursors:** `DelegatingPageCursor`, `AdversarialReadPageCursor` and `AdversarialWritePageCursor` each call `delegate.next()`, where `delegate` is a `PageCursor`. `AccessCheckingReadPageCursor` calls `super.next()` on `DelegatingPageCursor`, which is a `PageCursor` subtype.\n- **Excluded:** calls to `next(long)` (for example in `CleanupTree` and `PreFetcher`) do not count. I also checked the other `src/main` files that mention `PageCursor` and call `.next()`. Their calls are on iterators or other cursors, such as `RecordNodeCursor` and `MultiRootLayer`, so they are excluded. The `.next()` mentions in `PagedFile` and `PageCursor` are Javadoc examples, not calls.\n\nANSWER_JSON:\n[\"org.neo4j.index.internal.gbptree.InternalTreeLogic\",\"org.neo4j.index.internal.gbptree.MultiRootGBPTree\",\"org.neo4j.index.internal.gbptree.SeekCursor\",\"org.neo4j.io.pagecache.impl.DelegatingPageCursor\",\"org.neo4j.io.pagecache.impl.muninn.MuninnPageCursor\",\"org.neo4j.io.pagecache.impl.muninn.MuninnPagedFile\",\"org.neo4j.kernel.impl.store.CommonAbstractStore\",\"org.neo4j.kernel.impl.store.LegacyMetadataHandler\",\"org.neo4j.kernel.impl.store.MetaDataStore\",\"org.neo4j.adversaries.pagecache.AdversarialReadPageCursor\",\"org.neo4j.adversaries.pagecache.AdversarialWritePageCursor\",\"org.neo4j.io.pagecache.checking.AccessCheckingReadPageCursor\",\"org.neo4j.io.pagecache.stress.PageCacheStresser\",\"org.neo4j.io.pagecache.stress.RecordStresser\"]"
+}

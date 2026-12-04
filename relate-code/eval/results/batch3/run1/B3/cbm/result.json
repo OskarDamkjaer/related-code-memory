@@ -1,0 +1,22 @@
+{
+ "task": "B3",
+ "setup": "cbm",
+ "rc": 0,
+ "wall_s": 68.2,
+ "turns": 12,
+ "cost_usd": 0.2726557,
+ "input_tokens": 22,
+ "output_tokens": 8036,
+ "cache_read_tokens": 428917,
+ "cache_creation_tokens": 37340,
+ "tool_calls": {
+  "mcp__cbm__list_projects": 1,
+  "mcp__cbm__trace_path": 1,
+  "mcp__cbm__search_graph": 1,
+  "Bash": 8
+ },
+ "tool_calls_total": 11,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Fourteen top-level types call `get(String)` on a `MapValue`, either directly or through `NodeValue.properties()` / `RelationshipValue.properties()`, which return `MapValue`. I found them with grep and by reading the code, not by full type resolution. The graph server's `get` search only listed the `MapValue` implementations of `get`, so I didn't use it to find callers.\n\nThese types qualify:\n- **`createParameterArray`**: `params: MapValue`.\n- **`ParameterValueTypeHelper`**: `map: MapValue`.\n- **`MapBasedParameterProvider`**: `mapValue.get` at line 129 of `DatabaseName.scala`. The `params.get(...)` at line 82 is on a `ParameterProvider`, so it doesn't count.\n- **`ResolveSimpleDynamicExpressions`**: `parameters: MapValue`.\n- **`SchemaCommandRuntime`** (object): `params: MapValue`.\n- **`AdministrationCommandRuntime`** (object): `params: MapValue`.\n- **`OptionsConverter`**: `params.get(parameter.name)` with `params: MapValue`.\n- **`ReplicaConfigOption`**: `mapValue.get(key)` in `OptionValidator.scala`.\n- **`AliasMapSettingsEvaluator`**: `params: MapValue`.\n- **`MapValueOps`**: the `Ops` implicit class calls `mv.get(key)` on a `MapValue`.\n- **`SetOwnPasswordExecutionPlanner`**: `p: MapValue`.\n- **`CommunityAdministrationCommandRuntime`**: `p: MapValue` at line 617.\n- **`MaterializedEntityProperty`**, **`MaterializedPropertyProjectionExpression`** and **`MaterializedContainerIndexExpression`** (all in `MaterializedEntitiesExpressionConverter.scala`): `properties().get` on `NodeValue` / `RelationshipValue`.\n- **`Property`**: `n.properties().get` and `r.properties().get`.\n- **`TransactionBoundReadQueryContext`**: `virtualNode.properties().get` and `virtualRel.properties().get`, inside the nested `NodeReadOperations` / `RelationshipReadOperations`.\n\nI excluded these because the receiver isn't a `MapValue`:\n- **`QueryCache`**: `resultMap` is a `java.util.Map`.\n- **`CreateVectorIndexOptionsConverter`**: `indexConfig` is an `IndexConfig`.\n- **`PercentileFunction`**: `data` is not a `MapValue` (collection-style `get(int)` calls).\n\nMy last pattern search for other receivers was too noisy to read through, so a `MapValue` call on an oddly named receiver could still be missing.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.runtime.createParameterArray\",\"org.neo4j.cypher.internal.compiler.helpers.ParameterValueTypeHelper\",\"org.neo4j.cypher.internal.ast.MapBasedParameterProvider\",\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\",\"org.neo4j.cypher.internal.AliasMapSettingsEvaluator\",\"org.neo4j.cypher.internal.MapValueOps\",\"org.neo4j.cypher.internal.administration.SetOwnPasswordExecutionPlanner\",\"org.neo4j.cypher.internal.CommunityAdministrationCommandRuntime\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntityProperty\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedPropertyProjectionExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedContainerIndexExpression\",\"org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.Property\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundReadQueryContext\"]"
+}

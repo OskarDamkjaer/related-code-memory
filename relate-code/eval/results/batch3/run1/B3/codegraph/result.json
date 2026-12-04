@@ -1,0 +1,24 @@
+{
+ "task": "B3",
+ "setup": "codegraph",
+ "rc": 0,
+ "wall_s": 64.9,
+ "turns": 12,
+ "cost_usd": 0.2406009,
+ "input_tokens": 24,
+ "output_tokens": 6591,
+ "cache_read_tokens": 382349,
+ "cache_creation_tokens": 34102,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__find": 1,
+  "mcp__codegraph__cypher": 1,
+  "mcp__codegraph__usages": 1,
+  "Bash": 6
+ },
+ "tool_calls_total": 11,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "I found 16 top-level types with such a call. The graph's call edges had no Scala callers, so I found these by reading the Scala sources.\n\nI found them by grepping `.get(` in the 96 non-test Scala files that mention `MapValue`. For each hit I read the receiver's declared type, which is a `MapValue` parameter, a `MapValue` pattern match, or `NodeValue.properties()` / `RelationshipValue.properties()` (both return `MapValue`). I dropped `Config`, Java/Scala collections and `Option` receivers.\n\nA few receiver types were not confirmed:\n- **Administration lambdas:** the `p` parameter in lambdas in `AdministrationCommandRuntime` and `SetOwnPasswordExecutionPlanner`. I read the neighbouring code and took `p` to be a `MapValue` there, which is a judgement from context.\n- **`indexConfig` in `CreateVectorIndexOptionsConverter`:** I excluded it as a non-`MapValue` receiver without checking its type.\n- **Inferred types:** I only searched files that mention `MapValue` by name. A receiver whose `MapValue` type is purely inferred, in a file that never writes the name, would be missed.\n\nWhere the call sits in a case class or object, that is the top-level type:\n\n| Top-level type | Receiver |\n|---|---|\n| `runtime.createParameterArray` | `params: MapValue` |\n| `compiler.helpers.ParameterValueTypeHelper` | `map: MapValue` |\n| `runtime.interpreted.TransactionBoundReadQueryContext` | `NodeValue.properties()` and `RelationshipValue.properties()` |\n| `runtime.slotted.expressions.MaterializedEntityProperty` | `NodeValue.properties()` and `RelationshipValue.properties()` |\n| `runtime.slotted.expressions.MaterializedPropertyProjectionExpression` | `allProps: MapValue` |\n| `runtime.slotted.expressions.MaterializedContainerIndexExpression` | `NodeValue.properties()` and `RelationshipValue.properties()` |\n| `frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions` | `parameters: MapValue` |\n| `ast.MapBasedParameterProvider` | `mapValue: MapValue` |\n| `SchemaCommandRuntime` | `params: MapValue` |\n| `AdministrationCommandRuntime` | `params: MapValue` |\n| `CommunityAdministrationCommandRuntime` | `p: MapValue` |\n| `administration.SetOwnPasswordExecutionPlanner` | `p: MapValue` |\n| `AliasMapSettingsEvaluator` | `params: MapValue` |\n| `MapValueOps` | `mv: MapValue` |\n| `optionsmap.OptionsConverter` | `params: MapValue` |\n| `optionsmap.ReplicaConfigOption` | `mapValue: MapValue` |\n\n`TransactionBoundQueryContext` itself has no such call. Both calls are in `TransactionBoundReadQueryContext`.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.runtime.createParameterArray\",\"org.neo4j.cypher.internal.compiler.helpers.ParameterValueTypeHelper\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundReadQueryContext\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntityProperty\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedPropertyProjectionExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedContainerIndexExpression\",\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.ast.MapBasedParameterProvider\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.CommunityAdministrationCommandRuntime\",\"org.neo4j.cypher.internal.administration.SetOwnPasswordExecutionPlanner\",\"org.neo4j.cypher.internal.AliasMapSettingsEvaluator\",\"org.neo4j.cypher.internal.MapValueOps\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\"]"
+}

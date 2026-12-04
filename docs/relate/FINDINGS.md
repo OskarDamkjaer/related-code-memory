@@ -360,6 +360,50 @@ Two deviations from what the vision sketched:
 - Class files are trusted to belong to the indexed commit. codegraph does
   not check that.
 
+### Batch 3: does the agent do better with bytecode in the graph
+
+Five questions on neo4j, written after bytecode went in, to test what it is
+for: callers of a method on a given static receiver type (B1 Java, B2 and B3
+Scala), callers of one overload out of seven (B4), and a call chain from
+`CheckPointerImpl.forceCheckPoint` into the JDK (B5). Truth comes from
+`javap` (`eval/truth3.py`), not from any graph. Four setups: the three from
+before plus `codegraph-bc`, the same tool with class files indexed. Model:
+sonnet. Scores are F1 per source file (a Scala file holds several types, so
+type-level scoring punished correct answers), B5 is 1 if every hop of the
+chain exists in the compiled code.
+
+| | baseline | cbm | codegraph | codegraph-bc |
+|---|---|---|---|---|
+| Run 1 score (of 5) | 3.91 | 3.95 | 4.88 | 4.71 |
+| Run 2 score (of 5) | 4.95 | 4.91 | 4.91 | 5.00 |
+| Run 1 cost / wall | $0.95 / 262 s | $1.09 / 289 s | $1.02 / 300 s | $0.48 / 141 s |
+| Run 2 cost / wall | $0.85 / 270 s | $0.89 / 298 s | $0.93 / 288 s | $0.41 / 153 s |
+| Tool calls, run 1 / run 2 | 39 / 44 | 45 / 43 | 52 / 62 | 22 / 25 |
+
+What this says, and what it does not:
+
+- **Bytecode halves cost and time. It does not buy correctness on these
+  questions.** With a shell, sonnet gets to the same answers by reading code:
+  it greps candidates and checks receiver types by hand. Every setup is
+  within one file of the truth on B1 to B4 in run 2.
+- The run 1 gap for baseline and cbm is B5: both answered with a chain that
+  skips hops. In run 2 both found a valid 10-hop chain. One run each is not
+  enough to say how often that happens.
+- `codegraph-bc` lost points in run 1 on B3 (0.75) because the schema text
+  said callers are `:Method` nodes, and Scala class-body calls are attached to
+  the type. The schema was corrected and run 2 is exact on all five. That is a
+  fix made after seeing a result, so run 2 of `codegraph-bc` is not a blind
+  rerun. The other three setups are unchanged between runs.
+- The questions were picked because they should be hard for text search.
+  They are not a neutral sample, and they still did not separate the setups
+  on correctness. Honest reading: for a capable model with a shell, the
+  compiled graph is a faster route, not a different capability. Where it is
+  a different capability is in things the agent would not think to check
+  (the 2,860 Java and 14,247 Scala call edges the source graph has wrong),
+  and those do not show up in question answering.
+
+Raw runs: `relate-code/eval/results/batch3/`.
+
 ### Kotlin and Scala
 
 Codebases: ktor 2.3.12 (1,901 Kotlin files, multiplatform) with its 103 JVM

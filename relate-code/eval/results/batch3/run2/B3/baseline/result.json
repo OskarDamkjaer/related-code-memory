@@ -1,0 +1,19 @@
+{
+ "task": "B3",
+ "setup": "baseline",
+ "rc": 0,
+ "wall_s": 40.3,
+ "turns": 8,
+ "cost_usd": 0.14080030000000002,
+ "input_tokens": 16,
+ "output_tokens": 5203,
+ "cache_read_tokens": 232303,
+ "cache_creation_tokens": 16377,
+ "tool_calls": {
+  "Bash": 7
+ },
+ "tool_calls_total": 7,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Eighteen top-level types call `get(String)` on a `MapValue`. I found them by grepping every Scala file under `src/main` that mentions `MapValue`. I then read each hit's declaration to confirm the receiver's type. I did not compile anything. I also searched the Scala files that never mention `MapValue` for `properties().get(...)` and `params.get(...)`-style calls; only `Property.scala` turned up.\n\nReceivers confirmed as `MapValue`:\n- **Typed `MapValue` parameters or fields:** `params` or `mapValue` in `createParameterArray`, `ParameterValueTypeHelper` (`map`), `ResolveSimpleDynamicExpressions`, `MapBasedParameterProvider` (in `DatabaseName.scala`), `SchemaCommandRuntime`, `AdministrationCommandRuntime`, `OptionsConverter`, `AliasMapSettingsEvaluator`, `MapValueOps` (`mv`), `ReplicaConfigOption`, `SetOwnPasswordExecutionPlanner` and `CommunityAdministrationCommandRuntime`.\n- **`NodeValue.properties()` or `RelationshipValue.properties()`:** these return a `MapValue`. This covers `Property`, `TransactionBoundQueryContext` and `MaterializedEntitiesExpressionConverter`. In the last one, `allProps` is also a `MapValue`.\n\nExcluded because the receiver is not a `MapValue`:\n- **`DatabaseName.scala`:** `ParameterProvider.get` is the trait's own method, not a `MapValue` call.\n- **`QueryCache`:** `resultMap` is a `java.util.Map`.\n- **`DriverStatementResult`:** it uses driver values.\n- **`Config`, `Option`, Scala and Java collections, and caches.**\n\nTwo classifications rest on a quick read rather than a full trace. I assumed the call at `SchemaCommandRuntime.scala:120` sits in `object SchemaCommandRuntime`, and the one at `OptionsConverter.scala:73` in the `OptionsConverter` trait. In both files `params` is declared as `MapValue`.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.runtime.createParameterArray\",\"org.neo4j.cypher.internal.compiler.helpers.ParameterValueTypeHelper\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundQueryContext\",\"org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.Property\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntitiesExpressionConverter\",\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.ast.MapBasedParameterProvider\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.CommunityAdministrationCommandRuntime\",\"org.neo4j.cypher.internal.AliasMapSettingsEvaluator\",\"org.neo4j.cypher.internal.MapValueOps\",\"org.neo4j.cypher.internal.administration.SetOwnPasswordExecutionPlanner\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\"]"
+}

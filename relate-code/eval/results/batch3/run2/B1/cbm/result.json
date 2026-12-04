@@ -1,0 +1,19 @@
+{
+ "task": "B1",
+ "setup": "cbm",
+ "rc": 0,
+ "wall_s": 44.1,
+ "turns": 7,
+ "cost_usd": 0.12305569999999999,
+ "input_tokens": 14,
+ "output_tokens": 4987,
+ "cache_read_tokens": 211577,
+ "cache_creation_tokens": 13000,
+ "tool_calls": {
+  "Bash": 6
+ },
+ "tool_calls_total": 6,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Thirteen top-level types call the no-argument `next()` on a receiver typed `PageCursor` or a subtype. I found them with text search and read the declared type at each call site. I did not build or run anything. I did not query the code graph.\n\nI included `AccessCheckingReadPageCursor` because its `super.next()` is typed as `DelegatingPageCursor`, a `PageCursor` subtype. I did not open the `delegate` fields in the two adversarial cursors, but they extend `DelegatingPageCursor`, whose `delegate` is a `PageCursor`.\n\n**Confirmed `PageCursor` receivers**\n- `CommonAbstractStore`\n- `MetaDataStore`\n- `LegacyMetadataHandler`\n- `RecordStresser`\n- `PageCacheStresser`\n- `InternalTreeLogic`\n- `MultiRootGBPTree`\n- `MuninnPagedFile`\n- `SeekCursor`: only the `scout.next()` call counts.\n- `DelegatingPageCursor`\n- `AdversarialReadPageCursor`\n- `AdversarialWritePageCursor`\n- `AccessCheckingReadPageCursor`\n\n**Excluded as not `PageCursor`**\n- `RecordNodeCursor` and `RecordRelationshipTraversalCursor`: the receivers are record or relationship cursors.\n- `BlockStorage`: the receiver is a `BlockEntryCursor`.\n- `RootLayerSupport` and `MultiRootLayer`: the receivers are `Seeker`s.\n- The `cache.next()` call in `SeekCursor`: `cache` is not a `PageCursor`.\n\nANSWER_JSON:\n[\"org.neo4j.kernel.impl.store.CommonAbstractStore\",\"org.neo4j.kernel.impl.store.MetaDataStore\",\"org.neo4j.kernel.impl.store.LegacyMetadataHandler\",\"org.neo4j.io.pagecache.stress.RecordStresser\",\"org.neo4j.io.pagecache.stress.PageCacheStresser\",\"org.neo4j.index.internal.gbptree.InternalTreeLogic\",\"org.neo4j.index.internal.gbptree.MultiRootGBPTree\",\"org.neo4j.io.pagecache.impl.muninn.MuninnPagedFile\",\"org.neo4j.index.internal.gbptree.SeekCursor\",\"org.neo4j.io.pagecache.impl.DelegatingPageCursor\",\"org.neo4j.adversaries.pagecache.AdversarialReadPageCursor\",\"org.neo4j.adversaries.pagecache.AdversarialWritePageCursor\",\"org.neo4j.io.pagecache.checking.AccessCheckingReadPageCursor\"]"
+}

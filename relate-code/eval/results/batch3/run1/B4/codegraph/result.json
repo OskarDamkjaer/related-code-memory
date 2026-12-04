@@ -1,0 +1,22 @@
+{
+ "task": "B4",
+ "setup": "codegraph",
+ "rc": 0,
+ "wall_s": 41.0,
+ "turns": 8,
+ "cost_usd": 0.12241540000000001,
+ "input_tokens": 18,
+ "output_tokens": 2499,
+ "cache_read_tokens": 213254,
+ "cache_creation_tokens": 19016,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__find": 1,
+  "mcp__codegraph__cypher": 1,
+  "Bash": 4
+ },
+ "tool_calls_total": 7,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Six top-level types call the three-argument overload `map(Path, String, ImmutableSet<OpenOption>)`. I found them with grep, because the code graph indexes the `PageCache.map` overloads as a single node. The grep covered every `src/main` directory, including `community/testing`. I didn't check the argument types in every case. I judged the overload from the argument count and shape, such as `(file, databaseName, options)`.\n\n- **`PageCache`**: the default two-argument `map(Path, String)` delegates with `map(path, databaseName, immutable.empty())` (`PageCache.java:69`).\n- **`MetaDataStore`**: `pageCache.map(neoStore, databaseName, REQUIRED_OPTIONS)` (`MetaDataStore.java:441`).\n- **`BatchingNeoStores`**: `pageCache.map(metaDataFile, databaseName, immutable.of(READ))` (`BatchingNeoStores.java:247`).\n- **`GBPTreeStructure`**: `pageCache.map(file, databaseName, options)` at lines 95 and 122.\n- **`MultiRootGBPTree`**: calls at lines 708, 710 and 774.\n- **`AccessCheckingPageCache`** is not in the list. Its `super.map(path, pageSize, databaseName)` call is the `int` overload.\n\nThese calls use other overloads and don't count:\n\n- `CommonAbstractStore` and `PageCacheStresser` pass a page size.\n- `MetaDataStore:410` and `LegacyMetadataHandler` pass a fourth `IOController` argument.\n- `DatabasePageCache`, `DelegatingPageCache`, `AdversarialPageCache` and `ExternallyManagedPageCache` call the seven-argument overload.\n\nANSWER_JSON:\n[\"org.neo4j.io.pagecache.PageCache\",\"org.neo4j.kernel.impl.store.MetaDataStore\",\"org.neo4j.internal.batchimport.store.BatchingNeoStores\",\"org.neo4j.index.internal.gbptree.GBPTreeStructure\",\"org.neo4j.index.internal.gbptree.MultiRootGBPTree\"]\n\nCorrection: the list above has five names, not six. I miscounted in the summary. The five are `PageCache`, `MetaDataStore`, `BatchingNeoStores`, `GBPTreeStructure` and `MultiRootGBPTree`."
+}

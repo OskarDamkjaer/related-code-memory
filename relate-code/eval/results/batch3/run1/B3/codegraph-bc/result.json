@@ -1,0 +1,21 @@
+{
+ "task": "B3",
+ "setup": "codegraph-bc",
+ "rc": 0,
+ "wall_s": 20.7,
+ "turns": 4,
+ "cost_usd": 0.06292790000000001,
+ "input_tokens": 10,
+ "output_tokens": 1670,
+ "cache_read_tokens": 93959,
+ "cache_creation_tokens": 9203,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 1
+ },
+ "tool_calls_total": 3,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Thirteen call sites resolve to `get(String)` on `MapValue`, spread across nine top-level types. I took these from the code graph's bytecode-confirmed call edges, so I didn't read the source files or grep to cross-check. A call the bytecode edges missed would be absent from the list.\n\n| Top-level type | Where the call is |\n|---|---|\n| `ResolveSimpleDynamicExpressions` | `rewrite` |\n| `MaterializedContainerIndexExpression` | `apply` |\n| `MaterializedEntityProperty` | `apply` |\n| `Property` | `apply` |\n| `TransactionBoundReadQueryContext` | `NodeReadOperations.getProperty` and `RelationshipReadOperations.getProperty` |\n| `AdministrationCommandRuntime` | `runtimeStringListValue`, `runtimeStringValue`, `getValidPasswordParameter` and `RenamingStringParameterConverter.apply` |\n| `SchemaCommandRuntime` | `getName` |\n| `ReplicaConfigOption` | `getOptionalFromMap` |\n| `OptionsConverter` | `convert` |\n| `MapValueOps` | `Ops.getOption` |\n\nThe first two types in the table share one file, `MaterializedEntitiesExpressionConverter.scala`.\n\nANSWER_JSON:\n[\"org.neo4j.cypher.internal.frontend.phases.parserTransformers.ResolveSimpleDynamicExpressions\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedContainerIndexExpression\",\"org.neo4j.cypher.internal.runtime.slotted.expressions.MaterializedEntityProperty\",\"org.neo4j.cypher.internal.runtime.interpreted.commands.expressions.Property\",\"org.neo4j.cypher.internal.runtime.interpreted.TransactionBoundReadQueryContext\",\"org.neo4j.cypher.internal.AdministrationCommandRuntime\",\"org.neo4j.cypher.internal.SchemaCommandRuntime\",\"org.neo4j.cypher.internal.optionsmap.ReplicaConfigOption\",\"org.neo4j.cypher.internal.optionsmap.OptionsConverter\",\"org.neo4j.cypher.internal.MapValueOps\"]"
+}

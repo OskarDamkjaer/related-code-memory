@@ -1,0 +1,23 @@
+{
+ "task": "B4",
+ "setup": "codegraph",
+ "rc": 0,
+ "wall_s": 43.7,
+ "turns": 10,
+ "cost_usd": 0.1182941,
+ "input_tokens": 22,
+ "output_tokens": 3022,
+ "cache_read_tokens": 274501,
+ "cache_creation_tokens": 15145,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__find": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 4,
+  "Bash": 2
+ },
+ "tool_calls_total": 9,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Five top-level types call the three-argument overload `map(Path, String, ImmutableSet<OpenOption>)`. The graph had no overload information for these calls, so I matched call sites by argument shape in the source.\n\n- **`PageCache`**: the default `map(Path, String)` at `PageCache.java:69` delegates with `map(path, databaseName, immutable.empty())`.\n- **`MetaDataStore`**: line 441 calls `pageCache.map(neoStore, databaseName, REQUIRED_OPTIONS)`. The call at line 410 passes a fourth argument, `DISABLED`, so it is a different overload.\n- **`BatchingNeoStores`**: line 247 calls `pageCache.map(metaDataFile, databaseName, immutable.of(READ))`.\n- **`GBPTreeStructure`**: lines 95 and 122 call `pageCache.map(file, databaseName, options)`.\n- **`MultiRootGBPTree`**: lines 708, 710 and 774 call `pageCache.map(indexFile, databaseName, \u2026)` with an options set.\n\nI left out the other callers the graph listed:\n\n- `CommonAbstractStore` and `PageCacheStresser` call the four-argument overload (path, page size, database name, options).\n- `LegacyMetadataHandler` calls the four-argument overload with an `IOController` (path, database name, options, `DISABLED`).\n- `AdversarialPageCache`, `DelegatingPageCache`, `ExternallyManagedPageCache` and `DatabasePageCache` call the seven-argument overload.\n- `RecordStoreVersionCheck`, `StoreId`, `IncrementalBatchImportUtil` and `RecordStorageConsistencyChecker` showed up only as low-confidence name matches (0.01\u20130.55). They look like unrelated `map` calls, and I did not open them to confirm.\n\nI also grepped outside `community` for `pageCache`-style `.map(` calls in `src/main` and found nothing relevant.\n\nANSWER_JSON:\n[\"org.neo4j.io.pagecache.PageCache\",\"org.neo4j.kernel.impl.store.MetaDataStore\",\"org.neo4j.internal.batchimport.store.BatchingNeoStores\",\"org.neo4j.index.internal.gbptree.GBPTreeStructure\",\"org.neo4j.index.internal.gbptree.MultiRootGBPTree\"]"
+}
