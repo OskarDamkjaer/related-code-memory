@@ -51,3 +51,18 @@ Read this first after a context compaction.
   `test_git_log_cache`, which includes a reset).
 - neo4j (86,800 commits): full `git log` 13 s (with a Maven build running);
   50 new commits 0.7 s; unchanged head 0.3 s. Parsing the log stays ~2.4 s.
+
+## 2b. Source accuracy, per language, validated on neo4j
+
+- First version mixed Java and Scala (neo4j has 18k Scala classes in Cypher)
+  and gave nonsense (supertypes 38%). Now derived from the final edge
+  origins, per language of the source node's file.
+- neo4j HEAD 2994b43b (2026-10-20), built with Maven in 5 min (4 cores, one
+  429 retried by Maven with -Daether.connector.http.retryHandler.count=10).
+  Index with bytecode: 287 s, of which javap 200 s (cold cache).
+- Java: calls 89% found / 96% confirmed; reads 83/83; writes 78/98;
+  supertypes 100/100. FINDINGS javap eval: calls 94 / 96-98.
+- Scala: calls 36/55, supertypes 1/99 (!), reads/writes 0.
+- Scala from source can be studied on neo4j's Cypher modules: no sbt needed.
+  Downloading the Scala 3 compiler was refused by the permission check
+  (pushed a note to the user, then a second one: not needed).

@@ -196,17 +196,17 @@ def test_stale_class_files():
 
 
 def test_source_accuracy():
-    from collections import Counter
-    st = Counter(bytecode_confirmed_INVOKES=90, bytecode_confirmed_INVOKES_in_type=4,
-                 bytecode_added_src_INVOKES=6, bytecode_added_INVOKES=50,
-                 bytecode_dropped_INVOKES=3, bytecode_unconfirmed_INVOKES=1,
-                 bytecode_confirmed_READS=8, bytecode_added_src_READS=2)
-    acc = bc.source_accuracy(st)
-    assert abs(acc['calls']['found'] - 94 / 100) < 1e-9      # JDK targets do not count
-    assert abs(acc['calls']['confirmed'] - 94 / 98) < 1e-9
-    assert acc['reads']['found'] == 0.8 and acc['reads']['confirmed'] == 1.0
+    both, bc_, src = {'origin': 'both'}, {'origin': 'bytecode'}, {'origin': 'source'}
+    idx = {t: {} for t in ('INVOKES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS')}
+    idx['INVOKES'] = {(1, 2): both, (1, 3): both, (1, 4): bc_, (1, 'xm:java.X.y'): bc_,
+                      (5, 2): src, (5, 6): {}}            # {}: not out of compiled code
+    idx['READS'] = {(1, 7): both}
+    lang = {1: 'java', 5: 'java'}.get
+    acc = bc.source_accuracy(idx, {(1, 8)}, lang)['java']
+    assert acc['calls']['found'] == round(2 / 3, 4)           # JDK targets do not count
+    assert acc['calls']['confirmed'] == 0.5                   # one dropped, one 'source'
+    assert acc['reads'] == {'found': 1.0, 'confirmed': 1.0, 'compiler': 1}
     assert 'writes' not in acc
-
 
 def test_git_log_cache():
     """The cached git log plus the new commits equals a full log, also after a rewrite."""

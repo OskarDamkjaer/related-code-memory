@@ -399,22 +399,35 @@ def expand(paths):
     return out
 
 
-def source_accuracy(st):
-    """How the source graph compares with the compiler, from the merge counters, for edges
-    between source nodes out of compiled code. found: share of the compiler's edges the
-    source graph had. confirmed: share of the source graph's edges the compiler has
-    (dropped name guesses and unconfirmed edges count against it)."""
+GROUPS = (('calls', ('INVOKES',)), ('reads', ('READS',)), ('writes', ('WRITES',)),
+          ('supertypes', ('EXTENDS', 'IMPLEMENTS')))
+SRC_LANG = {'.java': 'java', '.scala': 'scala', '.kt': 'kotlin'}
+
+
+def source_accuracy(idx, dropped, lang_of_node):
+    """How the source graph compares with the compiler, per language, for edges between
+    source nodes out of compiled code. found: share of the compiler's edges the source
+    graph had. confirmed: share of the source graph's edges the compiler has (dropped
+    name guesses and edges labelled 'source' count against it)."""
+    cnt = defaultdict(lambda: [0, 0, 0])          # (lang, group) -> [both, bytecode, wrong]
+    gof = {t: g for g, ts in GROUPS for t in ts}
+    for typ, g in gof.items():
+        for (s, t), p in idx[typ].items():
+            if not (isinstance(s, int) and isinstance(t, int)):
+                continue
+            o = p.get('origin')
+            k = {'both': 0, 'bytecode': 1, 'source': 2}.get(o)
+            if k is not None:
+                cnt[(lang_of_node(s), g)][k] += 1
+    for s, t in dropped:
+        if isinstance(s, int) and isinstance(t, int):
+            cnt[(lang_of_node(s), 'calls')][2] += 1
     out = {}
-    for name, types in (('calls', ('INVOKES',)), ('reads', ('READS',)), ('writes', ('WRITES',)),
-                        ('supertypes', ('EXTENDS', 'IMPLEMENTS'))):
-        conf = sum(st[f'bytecode_confirmed_{t}'] for t in types) \
-            + (st['bytecode_confirmed_INVOKES_in_type'] if name == 'calls' else 0)
-        added = sum(st[f'bytecode_added_src_{t}'] for t in types)
-        wrong = sum(st[f'bytecode_unconfirmed_{t}'] for t in types) \
-            + (st['bytecode_dropped_INVOKES'] if name == 'calls' else 0)
-        if conf + added and conf + wrong:
-            out[name] = {'found': conf / (conf + added), 'confirmed': conf / (conf + wrong),
-                         'compiler': conf + added}
+    for (lang, g), (both, added, wrong) in sorted(cnt.items()):
+        if lang and both + added and both + wrong:
+            out.setdefault(lang, {})[g] = {'found': round(both / (both + added), 4),
+                                           'confirmed': round(both / (both + wrong), 4),
+                                           'compiler': both + added}
     return out
 
 
@@ -715,8 +728,6 @@ def merge(ex, classes):
             idx[typ][(s, t)] = p
             ex.rel_rows[typ].append((s, t, p))
             st[f'bytecode_added_{typ}'] += 1
-            if isinstance(s, int) and isinstance(t, int):     # both ends are source nodes
-                st[f'bytecode_added_src_{typ}'] += 1
         elif p.get('origin') is None:
             p['origin'] = 'both'
             st[f'bytecode_confirmed_{typ}'] += 1
@@ -908,16 +919,17 @@ def merge(ex, classes):
             if rv and typ == 'INVOKES':
                 p['receiver'] = ' | '.join(sorted(rv))[:500]
 
+    ex.source_accuracy = source_accuracy(
+        idx, dropped, lambda nid: SRC_LANG.get(os.path.splitext(N[nid][3] or '')[1].lower()))
+    for lang, gs in ex.source_accuracy.items():
+        log(f'source graph against the compiler, {lang}: ' + ', '.join(
+            f"{g} {v['found']:.0%} found, {v['confirmed']:.0%} confirmed" for g, v in gs.items()))
+
     if dropped:
         ex.rel_rows['INVOKES'] = [r for r in ex.rel_rows['INVOKES'] if (r[0], r[1]) not in dropped]
         for k in dropped:
             del idx['INVOKES'][k]
 
-    ex.source_accuracy = source_accuracy(st)
-    if ex.source_accuracy:
-        log('source graph against the compiler: ' + ', '.join(
-            f"{k} {v['found']:.0%} found, {v['confirmed']:.0%} confirmed"
-            for k, v in ex.source_accuracy.items()))
 
     # supertypes of the JDK types the code touches (libraries: only if their jars were given)
     jdk = jdk_supers([n for n in ext_types.values()], getattr(ex, 'bytecode_cache', None))

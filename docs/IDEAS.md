@@ -32,10 +32,13 @@ can repair without touching the indexer.
 
 ### The bytecode merge as a free accuracy measure
 
-Done for the counters: every index with class files logs "source graph
-against the compiler: calls X% found, Y% confirmed" (also reads, writes,
-supertypes) and stores it in `meta.json: source_accuracy`. Still to do:
-check the numbers against `eval/bytecode.py` on neo4j (see LOG.md).
+Done: every index with class files logs, per language, how the source graph
+compares with the compiler (calls, reads, writes, supertypes: found and
+confirmed) and stores it in `meta.json: source_accuracy`. On neo4j (HEAD of
+2026-10-20) Java comes out at calls 89% found / 96% confirmed, reads 83 / 83,
+writes 78 / 98, supertypes 100 / 100, close to the javap evaluation in
+FINDINGS (calls 94 / 96-98; scope differs: that one left out generated and
+shaded classes). Scala: calls 36 / 55, supertypes 1 / 99, reads and writes 0.
 
 ### One node per overload
 
