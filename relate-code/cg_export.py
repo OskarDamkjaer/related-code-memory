@@ -27,7 +27,8 @@ JVM_EXT = {'.java': 'Java', '.kt': 'Kotlin', '.kts': 'Kotlin', '.scala': 'Scala'
 TYPE_LABELS = {'Class': 'Class', 'Interface': 'Interface', 'Enum': 'Enum', 'Type': 'TypeAlias'}
 MEMBER_LABELS = {'Method', 'Function', 'Field', 'Variable'}
 
-RE_PKG = re.compile(r'^\s*package\s+([\w.]+)', re.M)
+# `package object name` (Scala) declares members of package `name`
+RE_PKG = re.compile(r'^\s*package\s+(?:object\s+)?([\w.]+)', re.M)
 RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re.M)
 RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
 RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)

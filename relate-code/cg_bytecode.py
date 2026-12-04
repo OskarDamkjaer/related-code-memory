@@ -56,7 +56,7 @@ def canon(n):
     n = n.replace('$', '.')
     while '..' in n:
         n = n.replace('..', '.')
-    return n.strip('.')
+    return n.strip('.').replace('.package.', '.')      # Scala package object members
 
 
 def source_names(name):
@@ -64,6 +64,8 @@ def source_names(name):
     forwarders, value-class mangling, encoded operators."""
     out = [name]
     n = name
+    if '$$' in n:                                      # Scala private member: a$b$C$$name
+        n = n.rsplit('$$', 1)[1] or n
     if '-' in n:                                       # Kotlin value classes: foo-WZ4Q5Ns
         n = n.split('-')[0]
     if '$' in n:
@@ -79,7 +81,7 @@ def source_names(name):
     return out
 
 
-SYNTHETIC = re.compile(r'^(copy|copy\$default\$\d+|unapply|unapplySeq|canEqual|productArity|'
+SYNTHETIC = re.compile(r'^(copy|.+\$default\$\d+|unapply|unapplySeq|canEqual|productArity|'
                        r'productElement|productPrefix|productIterator|productElementName|'
                        r'productElementNames|component\d+|\$init\$|invokeSuspend|'
                        r'\$values|values|valueOf|readResolve|writeReplace|andThen|compose|'
@@ -353,13 +355,26 @@ def merge(ex, classes):
     N, kind, parent, fqn = ex.nodes, ex.kind, ex.parent, ex.fqn
     st = ex.stats
     t0 = time.time()
+    def jvm_rank(nid):
+        """Kotlin multiplatform declares the same name once per platform: class files
+        come from the JVM source set, then from the shared ones."""
+        path = '/' + (N[nid][3] or '')
+        if '/jvm/' in path or '/jvmMain/' in path:
+            return 0
+        if re.search(r'/(js|native|posix|nix|darwin|windows|linux|apple|wasm\w*|ios)(Main)?/',
+                     path):
+            return 2
+        return 1
+
+    ordered = sorted(kind, key=lambda nid: (jvm_rank(nid), nid if isinstance(nid, int) else 0))
     cls_by, obj_by = {}, {}              # canonical name -> type node (class / Scala object)
-    for nid, k in kind.items():
-        if k == 'type':
+    for nid in ordered:
+        if kind[nid] == 'type':
             (obj_by if fqn[nid].endswith('$') else cls_by).setdefault(canon(fqn[nid]), nid)
     methods_of, fields_of = defaultdict(dict), defaultdict(dict)
     top_methods, top_fields = {}, {}     # package-level functions and properties, by fqn
-    for nid, k in kind.items():
+    for nid in ordered:
+        k = kind[nid]
         p = parent.get(nid)
         if k == 'method':
             if p is not None and kind.get(p) == 'type':
@@ -409,6 +424,8 @@ def merge(ex, classes):
             node_of[n] = t
         elif c['src'].endswith('.kt') and '$' not in n.rsplit('.', 1)[-1]:
             facade[n] = n.rsplit('.', 1)[0] if '.' in n else ''   # FooKt: top-level code
+        elif n.endswith(('.package', '.package$')):
+            facade[n] = n.rsplit('.', 1)[0]                       # Scala package object
     st['bytecode_classes'] = len(classes)
     st['bytecode_classes_matched_to_types'] = len(node_of)
     st['bytecode_kotlin_file_facades'] = len(facade)
@@ -439,8 +456,11 @@ def merge(ex, classes):
                 base = mname.split('-')[0].split('$')[0]
                 if re.match(r'^get[A-Z]', base) and ms[0]['desc'].startswith('()'):
                     names.setdefault(base[3].lower() + base[4:], ms[0].get('line') or 0)
+                elif re.match(r'^is[A-Z]', base) and ms[0]['desc'] == '()Z' \
+                        and base not in methods_of[t]:
+                    names.setdefault(base, ms[0].get('line') or 0)
         for name, line in names.items():
-            if name in fields_of[t] or name in methods_of[t]:
+            if name in fields_of[t] or (lang == 'scala' and name in methods_of[t]):
                 continue
             for mname in (name, 'get' + name[:1].upper() + name[1:]):
                 for m in c['methods'].get(mname, ()):
@@ -680,6 +700,14 @@ def merge(ex, classes):
                         continue
                     st[f'bytecode_{lang}_calls'] += 1
                     callee, op = find_member(d, rn)
+                    if op is None:                                # mixin forwarder: look up
+                        seen, todo = {d}, list(supers.get(d, ()))
+                        while todo and op is None:
+                            sc = todo.pop(0)
+                            if sc not in seen:
+                                seen.add(sc)
+                                callee, op = find_member(sc, rn)
+                                todo += supers.get(sc, ())
                     if op == 'INVOKES':
                         put('INVOKES', src, callee, line, readable(rd, rn))
                     elif op is not None:                          # property accessor
@@ -687,6 +715,8 @@ def merge(ex, classes):
                             put(op, src, callee)
                     elif rn == 'apply' and d.endswith('$') and cls_by.get(canon(d)) is not None:
                         put('CREATES', src, cls_by[canon(d)], line)   # Scala case class Foo(...)
+                    elif cls_by.get(canon(d + '.' + rn)) is not None:
+                        put('CREATES', src, cls_by[canon(d + '.' + rn)], line)  # implicit class
                     elif SYNTHETIC.match(rn) or d not in node_of and d not in facade:
                         st[f'bytecode_{lang}_calls_compiler_generated'] += 1
                         continue
