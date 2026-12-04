@@ -34,7 +34,7 @@ it's good at: the actual edits and refactorings. The graph tells the agent
 where to look and what is affected.
 
 When you're done with the agent, the graph is still there. You can query it
-yourself, draw it, or write rules against it: "the kernel must not depend on
+yourself or write rules against it: "the kernel must not depend on
 the procedure API", "nothing outside this package calls that internal
 class". That's the jQAssistant idea, and the old architecture-documentation
 work could pick up again on top of it.
@@ -217,6 +217,58 @@ Upstream's own benchmarks (`docs/BENCHMARK.md`, `docs/EVALUATION_PLAN.md`)
 are not reused as they are: they exercise tools on small repositories
 without independent ground truth, and give the graph agent per-question
 tool hints. Here all setups get the same prompt.
+
+## Next round
+
+*Added after the first evaluation. The first round showed that an agent with
+a shell answers most structural questions about source code as well as the
+graph does. So the next round goes where grep cannot follow, and fixes what
+would make the tool annoying in daily use.*
+
+**Bytecode in the graph.** The accuracy check against bytecode showed how
+much the compiler knows that a source-level indexer does not: every call
+resolved, overloads kept apart, calls made by generated code, what
+frameworks and libraries are actually invoked. A text search cannot see any
+of that. Bring it into the graph, something like this:
+
+- When compiled classes or jars are available for the indexed commit, read
+  them and add what they say: exact call, field-access and inheritance
+  edges, one node per overload with its real signature, and the library and
+  JDK types the code touches.
+- Join it with the source graph instead of replacing it: the same `Type`
+  and `Method` nodes, edges marked with where they come from, so a query can
+  ask for "calls the compiler confirmed" or "calls only the indexer saw".
+  Source keeps what bytecode has lost (line ranges, comments, unresolved
+  code that does not compile yet).
+- It must stay optional. A repository that has not been built gets the
+  graph it gets today.
+- Then show questions it answers that neither grep nor the source graph
+  can: which overload is called, what reaches a library API, what a lambda
+  or generated accessor calls, where the source graph was wrong.
+
+**Staleness.** A graph that silently describes last week's code is worse
+than no graph. The tool should know how old its picture is and deal with
+it, something like this:
+
+- Every answer can say when it may be out of date: indexed commit against
+  HEAD, and which files have changed since, including uncommitted edits by
+  the agent itself.
+- Catching up should not need to be remembered. After a pull, a checkout or
+  a batch of edits the graph refreshes on its own or with one obvious
+  command, without blocking whoever is querying the old one.
+- If a full rebuild stays the mechanism, it has to be cheap enough to run
+  often. If not, update only what changed. Which of the two is for the
+  builder to find out; say what a refresh costs on neo4j.
+
+**Kotlin and Scala for real.** So far only Java has been checked. Pick one
+well-known open-source codebase that is mostly Kotlin and one that is
+mostly Scala, index them, and measure the graph the same way Java was
+measured: against bytecode where the names can be matched, against source
+text where they cannot. Report what works, what does not, and fix what is
+cheap. The Scala parts of neo4j itself count, and matter most to the
+colleague.
+
+Not in this round: drawing the graph. Serving it to Neo4j Browser is enough.
 
 ## Things we already know to watch
 
