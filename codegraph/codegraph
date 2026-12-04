@@ -135,6 +135,31 @@ def need_store(repo):
 
 
 # ---------------------------------------------------------------------- index
+# The indexer puts a Unix socket in its runtime directory, and socket paths are
+# short (108 bytes on Linux, 104 on macOS, including the indexer's own suffix).
+# Measured on Linux: a runtime directory longer than 68 characters fails with
+# "secure CLI coordination could not be created (endpoint)". So the directory
+# goes under ~/.cache when that is short enough and under /tmp otherwise.
+RUNTIME_DIR_MAX = 60
+
+
+def runtime_dir(base):
+    import hashlib
+    key = hashlib.sha1(base.encode()).hexdigest()[:10]
+    rt = os.path.join(os.path.expanduser('~/.cache/codegraph/rt'), key)
+    if len(rt) > RUNTIME_DIR_MAX:
+        parent = f'/tmp/codegraph-{os.getuid()}'
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        st = os.lstat(parent)
+        import stat
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            sys.exit(f'{parent} is not a private directory of this user; '
+                     'remove it and run again')
+        rt = os.path.join(parent, key)
+    os.makedirs(rt, mode=0o700, exist_ok=True)
+    return rt
+
+
 def cmd_index(argv):
     import argparse
     ap = argparse.ArgumentParser(prog='codegraph index')
@@ -176,10 +201,7 @@ def cmd_index(argv):
     log(f'indexing {repo}')
     # own cache AND own daemon rendezvous: the indexer allows one cache directory per
     # rendezvous, and a colleague's regular codebase-memory-mcp must keep working
-    import hashlib
-    rt = os.path.join(os.path.expanduser('~/.cache/codegraph/rt'),
-                      hashlib.sha1(p['base'].encode()).hexdigest()[:10])
-    os.makedirs(rt, mode=0o700, exist_ok=True)
+    rt = runtime_dir(p['base'])
     env = dict(ENV, CBM_CACHE_DIR=p['cbm'], CBM_RUNTIME_DIR=rt)
     # the indexer only re-reads changed files, so a rebuilt indexer would keep serving
     # what the old one resolved: start from an empty cache when the binary changed

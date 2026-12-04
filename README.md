@@ -39,9 +39,7 @@ than the install.
 Needs `python3` (3.9+, standard library only), `git`, a C and C++ compiler
 with `make` for the build, and two binaries (below). For bytecode, which is
 recommended, also a JDK (`javap`) and the build tool of the repository you
-index (Maven or Gradle). Linux and macOS; tested on Linux only. Your home
-directory path must be shorter than about 36 characters (see
-[Known limits](#known-limits)).
+index (Maven or Gradle). Linux and macOS; tested on Linux only.
 
 ```bash
 # 1. Relate, a single binary downloaded into ~/.local/bin
@@ -267,7 +265,7 @@ All optional.
 - No reflection or dependency injection. Without bytecode also no generated
   code, and library/JDK types are not nodes.
 - `INVOKES.line` is the first call site per caller/callee pair.
-- The indexer keeps a socket under `~/.cache/codegraph/rt/`. If the path to
-  your home directory is longer than about 36 characters (measured on Linux),
-  the socket path is too long and `codegraph index` fails with
-  `secure CLI coordination could not be created (endpoint)`.
+- The indexer keeps a socket under `~/.cache/codegraph/rt/`, or under
+  `/tmp/codegraph-<uid>/` when your home directory path is too long for a
+  socket path. That directory must belong to you and be private (mode 700);
+  if it is not, `codegraph index` stops and says so.
