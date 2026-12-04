@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""codegraph - a code graph of a (JVM) repository in Relate.
+
+  codegraph index [REPO]        build / refresh the graph        (.codegraph/ in the repo)
+  codegraph mcp [REPO]          MCP server on stdio for coding agents
+  codegraph query [REPO] CYPHER run one read-only Cypher statement
+  codegraph shell [REPO]        interactive read-only Cypher shell
+  codegraph serve [REPO]        Bolt + HTTP for Neo4j Browser / drivers (read-only)
+  codegraph check [REPO]        run architecture rules (.codegraph/rules/*.cypher)
+  codegraph install [REPO]      register the MCP server with Claude Code (.mcp.json)
+  codegraph status [REPO]       what is indexed, and is it stale
+
+Everything opens the store read-only, so the agent's MCP server, your shell and
+Neo4j Browser can all use the same graph at the same time. `index` builds a new
+store next to the old one and swaps it in; running MCP servers pick it up.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+
+STORE_DIR = '.codegraph'
+ENV = dict(os.environ, RELATE_TELEMETRY='0')
+
+INDEXES = [
+    'CREATE INDEX type_fqn IF NOT EXISTS FOR (t:Type) ON (t.fqn)',
+    'CREATE INDEX type_name IF NOT EXISTS FOR (t:Type) ON (t.name)',
+    'CREATE INDEX method_name IF NOT EXISTS FOR (m:Method) ON (m.name)',
+    'CREATE INDEX method_fqn IF NOT EXISTS FOR (m:Method) ON (m.fqn)',
+    'CREATE INDEX field_name IF NOT EXISTS FOR (f:Field) ON (f.name)',
+    'CREATE INDEX field_fqn IF NOT EXISTS FOR (f:Field) ON (f.fqn)',
+    'CREATE INDEX file_path IF NOT EXISTS FOR (f:File) ON (f.path)',
+    'CREATE INDEX commit_sha IF NOT EXISTS FOR (c:Commit) ON (c.sha)',
+    'CREATE INDEX person_email IF NOT EXISTS FOR (p:Person) ON (p.email)',
+    'CREATE INDEX package_fqn IF NOT EXISTS FOR (p:Package) ON (p.fqn)',
+    'CREATE FULLTEXT INDEX code_names IF NOT EXISTS FOR (n:Type|Method|Field) '
+    'ON EACH [n.name, n.fqn, n.doc]',
+    'CREATE FULLTEXT INDEX commit_subject IF NOT EXISTS FOR (c:Commit) ON EACH [c.subject]',
+]
+
+NODE_TAGS = {'types': 'Type', 'methods': 'Method', 'fields': 'Field',
+             'directories': 'Directory', 'packages': 'Package', 'artifacts': 'Artifact',
+             'commits': 'Commit', 'persons': 'Person', 'files': 'File'}
+
+
+def die(msg, code=1):
+    print(f'codegraph: {msg}', file=sys.stderr)
+    sys.exit(code)
+
+
+def log(msg):
+    print(f'[codegraph] {msg}', file=sys.stderr, flush=True)
+
+
+def find_relate():
+    p = os.environ.get('CODEGRAPH_RELATE') or shutil.which('relate') or \
+        os.path.expanduser('~/.local/bin/relate')
+    if not p or not os.path.exists(p):
+        die('the `relate` binary was not found. Install it:\n'
+            '  curl -sSfL https://relatedb.ai/install.sh | bash')
+    return p
+
+
+def find_cbm():
+    cands = [os.environ.get('CODEGRAPH_INDEXER'),
+             os.path.join(HERE, 'bin', 'codebase-memory-mcp'),
+             os.path.join(HERE, '..', 'build', 'c', 'codebase-memory-mcp'),
+             shutil.which('codebase-memory-mcp')]
+    for c in cands:
+        if c and os.path.exists(c):
+            return os.path.abspath(c)
+    die('the indexer binary (codebase-memory-mcp) was not found. Build it with\n'
+        '  make -f Makefile.cbm cbm\nor install the upstream release and put it on PATH.')
+
+
+def repo_root(path):
+    path = os.path.abspath(path or '.')
+    try:
+        out = subprocess.run(['git', '-C', path, 'rev-parse', '--show-toplevel'],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        return out or path
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return path
+
+
+def paths(repo):
+    base = os.environ.get('CODEGRAPH_HOME') or os.path.join(repo, STORE_DIR)
+    return {'base': base, 'graph': os.path.join(base, 'graph'),
+            'meta': os.path.join(base, 'meta.json'), 'cbm': os.path.join(base, 'indexer'),
+            'csv': os.path.join(base, 'csv'), 'rules': os.path.join(base, 'rules')}
+
+
+def read_meta(repo):
+    try:
+        with open(paths(repo)['meta']) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def head_sha(repo):
+    try:
+        return subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True,
+                              text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return ''
+
+
+def need_store(repo):
+    p = paths(repo)
+    if not os.path.isdir(p['graph']):
+        die(f'no graph for {repo} yet. Run: codegraph index {repo}')
+    return p
+
+
+# ---------------------------------------------------------------------- index
+def cmd_index(argv):
+    import argparse
+    ap = argparse.ArgumentParser(prog='codegraph index')
+    ap.add_argument('repo', nargs='?', default='.')
+    ap.add_argument('--no-git', action='store_true', help='skip git history')
+    ap.add_argument('--max-commits', type=int, default=0, help='newest N commits only')
+    ap.add_argument('--min-cochange', type=int, default=2,
+                    help='keep CO_CHANGED pairs seen at least N times (default 2)')
+    ap.add_argument('--mode', default='full', choices=['full', 'moderate', 'fast'],
+                    help='indexer mode (default full)')
+    ap.add_argument('--keep-csv', action='store_true')
+    ap.add_argument('--reuse-index', action='store_true',
+                    help='skip the indexer run and re-export the existing index')
+    a = ap.parse_args(argv)
+    repo = repo_root(a.repo)
+    p = paths(repo)
+    relate, cbm = find_relate(), find_cbm()
+    os.makedirs(p['base'], exist_ok=True)
+    ignore = os.path.join(p['base'], '.gitignore')
+    if not os.path.exists(ignore):
+        with open(ignore, 'w') as f:
+            f.write('*\n!rules/\n!rules/**\n')
+    timings = {}
+    t0 = time.time()
+    log(f'indexing {repo}')
+    env = dict(ENV, CBM_CACHE_DIR=p['cbm'])
+    os.makedirs(p['cbm'], exist_ok=True)
+    if not a.reuse_index:
+        r = subprocess.run([cbm, 'cli', '--quiet', 'index_repository', '--repo-path', repo,
+                            '--mode', a.mode], env=env, capture_output=True, text=True)
+        if r.returncode != 0:
+            die('indexer failed:\n' + (r.stderr or r.stdout)[-2000:])
+    dbs = [f for f in os.listdir(p['cbm']) if f.endswith('.db') and not f.startswith('_')
+           and f != 'activity.db']
+    if not dbs:
+        die('indexer produced no database in ' + p['cbm'])
+    db = max((os.path.join(p['cbm'], f) for f in dbs), key=os.path.getmtime)
+    timings['index_s'] = round(time.time() - t0, 1)
+    log(f'indexed in {timings["index_s"]}s')
+
+    import cg_export
+    t1 = time.time()
+    shutil.rmtree(p['csv'], ignore_errors=True)
+    ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
+                            max_commits=a.max_commits, min_cochange=a.min_cochange).run()
+    timings['export_s'] = round(time.time() - t1, 1)
+
+    t2 = time.time()
+    new = p['graph'] + '.new'
+    shutil.rmtree(new, ignore_errors=True)
+    args = [relate, 'import', '--database', new, '--json']
+    for tag, path in ex.node_files:
+        if os.path.getsize(path) and sum(1 for _ in open(path, encoding='utf-8')) > 1:
+            args += ['--nodes', f'{tag}={path}']
+    for typ, path in ex.rel_files:
+        args += ['--relationships', f'{typ}={path}']
+    r = subprocess.run(args, env=ENV, capture_output=True, text=True)
+    if r.returncode != 0:
+        die('relate import failed:\n' + (r.stdout + r.stderr)[-3000:])
+    report = json.loads(r.stdout)
+    r = subprocess.run([relate, '-d', new, '--json', '; '.join(INDEXES)], env=ENV,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        die('creating indexes failed:\n' + (r.stdout + r.stderr)[-2000:])
+    timings['import_s'] = round(time.time() - t2, 1)
+    old = p['graph'] + '.old'
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(p['graph']):
+        os.rename(p['graph'], old)
+    os.rename(new, p['graph'])
+    shutil.rmtree(old, ignore_errors=True)
+    if not a.keep_csv:
+        shutil.rmtree(p['csv'], ignore_errors=True)
+    meta = {'repo': repo, 'indexed_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+            'commit': head_sha(repo), 'nodes': report.get('nodes'),
+            'relationships': report.get('relationships'),
+            'nodes_by_label': report.get('nodes_by_label'),
+            'relationships_by_type': report.get('relationships_by_type'),
+            'timings': timings, 'export_stats': dict(ex.stats), 'git': not a.no_git}
+    with open(p['meta'], 'w') as f:
+        json.dump(meta, f, indent=1)
+    os.makedirs(p['rules'], exist_ok=True)
+    log(f'done in {time.time()-t0:.0f}s: {meta["nodes"]} nodes, {meta["relationships"]} '
+        f'relationships in {p["graph"]}')
+    print(json.dumps({k: meta[k] for k in ('repo', 'commit', 'nodes', 'relationships',
+                                           'timings')}, indent=1))
+
+
+# ------------------------------------------------------------ query / shell
+def split_repo_arg(argv):
+    """[REPO] ARGS...: the first argument is a repo if it is a directory."""
+    if argv and os.path.isdir(argv[0]):
+        return repo_root(argv[0]), argv[1:]
+    return repo_root('.'), argv
+
+
+def cmd_query(argv):
+    repo, rest = split_repo_arg(argv)
+    p = need_store(repo)
+    if not rest:
+        die('usage: codegraph query [REPO] "MATCH ..." [relate flags, e.g. --json --param n=v]')
+    os.execve(find_relate(), ['relate', '-d', p['graph'], '--read-only', '--max-rows', '0']
+              + rest, ENV)
+
+
+def cmd_shell(argv):
+    repo, rest = split_repo_arg(argv)
+    p = need_store(repo)
+    os.execve(find_relate(), ['relate', 'query', '-d', p['graph'], '--read-only'] + rest, ENV)
+
+
+def cmd_serve(argv):
+    repo, rest = split_repo_arg(argv)
+    p = need_store(repo)
+    if not rest:
+        rest = ['--bolt', '7687', '--http', '7474']
+    log('read-only server; connect Neo4j Browser / cypher-shell to bolt://localhost:7687 '
+        '(the token is printed below)')
+    os.execve(find_relate(), ['relate', 'serve', '-d', p['graph'], '--read-only'] + rest, ENV)
+
+
+def cmd_status(argv):
+    repo, _ = split_repo_arg(argv)
+    meta = read_meta(repo)
+    if not meta:
+        die(f'no graph for {repo} yet. Run: codegraph index')
+    head = head_sha(repo)
+    meta['head'] = head
+    meta['stale'] = bool(head and head != meta.get('commit'))
+    meta.pop('nodes_by_label', None)
+    meta.pop('relationships_by_type', None)
+    meta.pop('export_stats', None)
+    print(json.dumps(meta, indent=1))
+
+
+# ---------------------------------------------------------------------- rules
+def cmd_check(argv):
+    """Each rules/*.cypher file is one constraint: a query returning the violations.
+    Leading `//` comment lines describe it. No rows = rule holds."""
+    repo, rest = split_repo_arg(argv)
+    p = need_store(repo)
+    rule_files = rest or sorted(
+        os.path.join(p['rules'], f) for f in os.listdir(p['rules']) if f.endswith('.cypher')) \
+        if os.path.isdir(p['rules']) or rest else []
+    if not rule_files:
+        die(f'no rules found. Put *.cypher files in {p["rules"]} (a query that returns the '
+            'violating rows).', 2)
+    relate = find_relate()
+    failed = 0
+    for rf in rule_files:
+        with open(rf) as f:
+            text = f.read()
+        desc = ' '.join(l.lstrip('/ ').strip() for l in text.splitlines()
+                        if l.startswith('//'))[:200]
+        r = subprocess.run([relate, '-d', p['graph'], '--read-only', '--jsonl', '--max-rows',
+                            '0', text], env=ENV, capture_output=True, text=True)
+        rows = [l for l in r.stdout.splitlines() if l.strip()]
+        name = os.path.basename(rf)
+        if r.returncode != 0:
+            failed += 1
+            print(f'ERROR {name}: {(r.stdout + r.stderr).strip()[:400]}')
+        elif rows:
+            failed += 1
+            print(f'FAIL  {name}: {len(rows)} violation(s)  {desc}')
+            for l in rows[:20]:
+                print('      ' + l[:300])
+            if len(rows) > 20:
+                print(f'      ... {len(rows)-20} more')
+        else:
+            print(f'ok    {name}  {desc}')
+    sys.exit(1 if failed else 0)
+
+
+# -------------------------------------------------------------------- install
+def cmd_install(argv):
+    repo, _ = split_repo_arg(argv)
+    me = os.path.join(HERE, 'codegraph')
+    cfg_path = os.path.join(repo, '.mcp.json')
+    cfg = {}
+    if os.path.exists(cfg_path):
+        try:
+            with open(cfg_path) as f:
+                cfg = json.load(f)
+        except ValueError:
+            die(f'{cfg_path} is not valid JSON; add the server by hand')
+    cfg.setdefault('mcpServers', {})['codegraph'] = {'command': me, 'args': ['mcp', repo]}
+    with open(cfg_path, 'w') as f:
+        json.dump(cfg, f, indent=2)
+        f.write('\n')
+    print(f'wrote {cfg_path} (Claude Code picks it up on next start).\n'
+          f'Other MCP clients: command `{me}`, args ["mcp", "{repo}"].')
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help', 'help'):
+        print(__doc__)
+        return
+    cmd, argv = sys.argv[1], sys.argv[2:]
+    if cmd == 'mcp':
+        import cg_mcp
+        repo, _ = split_repo_arg(argv)
+        cg_mcp.serve(repo, paths(repo), find_relate())
+        return
+    fn = {'index': cmd_index, 'query': cmd_query, 'shell': cmd_shell, 'serve': cmd_serve,
+          'check': cmd_check, 'install': cmd_install, 'status': cmd_status}.get(cmd)
+    if not fn:
+        die(f'unknown command {cmd!r}. Try: codegraph --help', 2)
+    fn(argv)
+
+
+if __name__ == '__main__':
+    main()

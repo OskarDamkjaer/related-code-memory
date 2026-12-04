@@ -1,0 +1,504 @@
+"""MCP server (stdio) for the code graph: full Cypher plus a few shortcuts.
+
+It keeps one `relate serve --read-only --mcp stdio` child process warm and talks
+JSON-RPC to it. Read-only opens take no lease, so a person can query the same
+store from a shell or Neo4j Browser at the same time. When `codegraph index`
+swaps in a new store, the child is restarted on the next call.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+
+SCHEMA = """\
+Code graph schema (Relate, full Cypher; read-only).
+
+Nodes
+  (:Type)      + one of :Class :Interface :Enum :TypeAlias, + :Java|:Scala|:Kotlin, + :Object (Scala object)
+               name, fqn (real JVM name, e.g. org.neo4j.kernel.api.KernelTransaction; nested: Outer.Inner),
+               path, startLine, endLine, package, artifact (Maven module), language, isTest, doc, superTypes (as written)
+  (:Method)    + :Constructor | :Function.  name, fqn (<type fqn>.<name>), signature, returnType,
+               path, startLine, endLine, lines, complexity, isTest, doc
+  (:Field)     + :Variable (enum constants, locals at type level).  name, fqn, type, path, startLine
+  (:File)      path (repo relative; the join key to git), name, extension, package, artifact, language, isTest,
+               present (false = only known from git history, e.g. deleted/renamed)
+  (:Directory) path, name      (:Package) fqn, name      (:Artifact) name, path, group   (a Maven/Gradle module)
+  (:Commit)    sha, subject, authored_at (datetime), files_changed      (:Person) email, name
+  (:Annotation) name   (annotations not defined in this repo, e.g. Override, Test)
+
+Relationships
+  (:File)-[:DECLARES]->(:Type)                 every type in the file, nested ones too
+  (:Type)-[:DECLARES]->(:Method|:Field|:Type)  members and nested types
+  (:Type)-[:EXTENDS]->(:Type)   (:Type)-[:IMPLEMENTS]->(:Type)   (:Method)-[:OVERRIDES]->(:Method)
+  (:Method)-[:INVOKES {line, confidence, strategy}]->(:Method)
+        confidence >= 0.8: resolved with type information. Lower: matched by name (all Scala calls are).
+  (:Method)-[:CREATES {line}]->(:Type)         constructor call / instantiation
+  (:Method)-[:USES]->(:Type)                   type mentioned in the body or signature
+  (:Method)-[:READS|WRITES]->(:Field)          (:Method)-[:REFERENCES]->(:Method)  method reference, no call
+  (:Method|:Type|:Field)-[:ANNOTATED_BY {text}]->(:Type|:Annotation)
+  (:Method)-[:THROWS]->(:Type)                 (:Method)-[:TESTS]->(:Method)
+  (:File)-[:IMPORTS]->(:Type)                  from the import statements
+  (:Type)-[:DEPENDS_ON {weight}]->(:Type)      any of the above, lifted to the enclosing types
+  (:Package)-[:CONTAINS]->(:Package|:Type)     (:Artifact)-[:CONTAINS]->(:Artifact|:File|:Type)
+  (:Directory)-[:CONTAINS]->(:Directory|:File)
+  (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)
+  (:File)-[:CO_CHANGED {count}]-(:File)        changed in the same commit `count` times; stored once per pair, match undirected
+  Code in field initializers / static blocks is attributed to the enclosing top-level type (source is a :Type).
+
+Known gaps: overloaded methods are one :Method node (signature of one overload); calls through
+reflection, DI or generated code are missing; types from libraries/JDK are not nodes.
+
+Examples
+  // who calls a method (type-resolved only), with call sites
+  MATCH (c:Method)-[r:INVOKES]->(m:Method {fqn:'org.neo4j.io.pagecache.PageCache.map'})
+  WHERE r.confidence >= 0.8 RETURN c.fqn, c.path, r.line
+  // all implementations of an interface, across modules
+  MATCH (i:Type {name:'StorageEngine'})<-[:IMPLEMENTS|EXTENDS]-+(t:Type) RETURN t.fqn, t.artifact
+  // does module A depend on module B, and through which types
+  MATCH (a:Type {artifact:'neo4j-kernel'})-[d:DEPENDS_ON]->(b:Type {artifact:'neo4j-bolt'})
+  RETURN a.fqn, b.fqn, d.weight ORDER BY d.weight DESC
+  // files that change together with a class but have no static dependency on it
+  MATCH (f:File)-[:DECLARES]->(t:Type {name:'CheckPointerImpl'}), (f)-[cc:CO_CHANGED]-(o:File)-[:DECLARES]->(ot:Type)
+  WHERE NOT (ot)-[:DEPENDS_ON]-(t) RETURN o.path, cc.count ORDER BY cc.count DESC LIMIT 20
+  // who knows this file
+  MATCH (p:Person)-[:AUTHORED]->(c:Commit)-[:TOUCHED]->(:File {path:$path})
+  RETURN p.name, count(c) AS commits, max(c.authored_at) AS last ORDER BY commits DESC
+  // full-text over names and docs
+  CALL db.index.fulltext.queryNodes('code_names', 'checkpoint AND lock') YIELD node, score
+  RETURN labels(node), node.fqn, score LIMIT 20
+"""
+
+INSTRUCTIONS = (
+    "A graph of this repository's code (types, methods, calls, inheritance, dependencies) "
+    "joined with its git history, queryable with full Cypher. Use it INSTEAD of grep/file reads "
+    "to find where things are and what a change affects: `find` to locate a symbol, `usages` "
+    "for callers/implementations/dependents, `cypher` for anything else (call `schema` once "
+    "first). Results give path:line so you can open exactly the right place. The graph is built "
+    "from source at index time; after larger edits it is stale until `codegraph index` is run.")
+
+TOOLS = [
+    {'name': 'schema',
+     'description': 'Node labels, properties, relationship types and example Cypher queries for '
+                    'the code graph, plus what is indexed. Call once before writing Cypher.',
+     'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'cypher',
+     'description': 'Run one read-only Cypher statement against the code graph (full Cypher: '
+                    'variable-length and quantified paths, aggregation, subqueries, full-text). '
+                    'Returns columns and rows. Prefer returning properties (n.fqn, n.path, '
+                    'n.startLine) over whole nodes.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'query': {'type': 'string', 'description': 'The Cypher statement.'},
+         'params': {'type': 'object', 'description': 'Query parameters ($name).'},
+         'max_rows': {'type': 'integer', 'description': 'Row cap (default 200).'}},
+         'required': ['query']}},
+    {'name': 'find',
+     'description': 'Locate types, methods or fields by name. Accepts a simple name '
+                    '("PageCache"), Type.member ("PageCache.map"), a fully qualified name, or '
+                    'free text (falls back to full-text search over names and docs). Returns '
+                    'kind, fqn, path:line, signature.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'name': {'type': 'string'},
+         'kind': {'type': 'string', 'enum': ['any', 'type', 'method', 'field'],
+                  'description': 'Restrict the kind (default any).'},
+         'limit': {'type': 'integer', 'description': 'Default 20.'}},
+         'required': ['name']}},
+    {'name': 'usages',
+     'description': 'Everything that uses a symbol, i.e. what is affected if it changes. For a '
+                    'method: callers with call-site lines (including calls made through the '
+                    'supertype methods it overrides) and its overriders. For a type: subtypes/'
+                    'implementors, and the types that depend on it with how (extends, creates, '
+                    'calls into, uses, imports). For a field: readers and writers. Give a fqn, '
+                    'or Type.member, or a simple name if it is unambiguous.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'symbol': {'type': 'string'},
+         'include_tests': {'type': 'boolean', 'description': 'Include test code (default true).'},
+         'limit': {'type': 'integer', 'description': 'Max rows per section (default 60).'}},
+         'required': ['symbol']}},
+    {'name': 'hierarchy',
+     'description': 'Type hierarchy of a class/interface: all supertypes (transitive) and all '
+                    'subtypes/implementations (transitive), with module and path.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'type': {'type': 'string', 'description': 'Type fqn or simple name.'},
+         'limit': {'type': 'integer', 'description': 'Max subtypes listed (default 100).'}},
+         'required': ['type']}},
+]
+
+
+class Relate:
+    """One warm read-only relate process, restarted when the store is replaced."""
+
+    def __init__(self, relate_bin, p):
+        self.bin = relate_bin
+        self.p = p
+        self.proc = None
+        self.stamp = None
+        self.lock = threading.Lock()
+        self.rid = 0
+
+    def _stamp(self):
+        try:
+            return os.stat(self.p['graph']).st_ino, os.stat(self.p['meta']).st_mtime
+        except OSError:
+            return None
+
+    def _start(self):
+        if self.proc is not None:
+            try:
+                self.proc.stdin.close()
+                self.proc.terminate()
+            except OSError:
+                pass
+        if not os.path.isdir(self.p['graph']):
+            raise RuntimeError('no graph yet; run `codegraph index` in the repository')
+        self.stamp = self._stamp()
+        self.proc = subprocess.Popen(
+            [self.bin, 'serve', '-d', self.p['graph'], '--read-only', '--mcp', 'stdio'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=dict(os.environ, RELATE_TELEMETRY='0'), text=True, bufsize=1)
+        self._rpc('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
+                                 'clientInfo': {'name': 'codegraph', 'version': '0'}})
+        self.proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        self.proc.stdin.flush()
+
+    def _rpc(self, method, params):
+        self.rid += 1
+        self.proc.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': self.rid, 'method': method,
+                                          'params': params}) + '\n')
+        self.proc.stdin.flush()
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError('relate exited unexpectedly')
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get('id') == self.rid:
+                return msg
+
+    def warm(self):
+        with self.lock:
+            try:
+                self._start()
+            except Exception:
+                self.proc = None
+
+    def query(self, statement, params=None, timeout=60):
+        """Returns (columns, rows as lists, elapsed_ms). Raises RuntimeError on failure."""
+        with self.lock:
+            for attempt in (0, 1):
+                try:
+                    if self.proc is None or self.proc.poll() is not None or \
+                            self._stamp() != self.stamp:
+                        self._start()
+                    msg = self._rpc('tools/call', {'name': 'read_cypher', 'arguments': {
+                        'statement': statement, 'parameters': params or {},
+                        'timeout_seconds': timeout}})
+                    break
+                except (OSError, RuntimeError) as e:
+                    self.proc = None
+                    if attempt:
+                        raise RuntimeError(str(e))
+        if 'error' in msg:
+            raise RuntimeError(msg['error'].get('message', 'error'))
+        res = msg['result']
+        text = res['content'][0]['text'] if res.get('content') else ''
+        if res.get('isError'):
+            raise RuntimeError(text)
+        env = json.loads(text)
+        if env.get('error'):
+            raise RuntimeError(json.dumps(env['error']))
+        cols = env.get('columns', [])
+        rows = [[r.get(c) for c in cols] for r in env.get('rows', [])]
+        return cols, rows, env.get('elapsed_ms', 0)
+
+
+def compact(v):
+    """Shrink whole nodes/relationships to what an agent needs."""
+    if isinstance(v, dict):
+        if v.get('kind') == 'node' or ('labels' in v and 'properties' in v):
+            d = {'labels': v.get('labels')}
+            d.update(v.get('properties') or {})
+            return d
+        if v.get('kind') == 'relationship' or ('type' in v and 'start_node' in v):
+            d = {'type': v.get('type')}
+            d.update(v.get('properties') or {})
+            return d
+        return {k: compact(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [compact(x) for x in v]
+    return v
+
+
+def table(cols, rows, cap=200, total_note=True):
+    out = [' | '.join(cols)]
+    for r in rows[:cap]:
+        out.append(' | '.join('' if x is None else (x if isinstance(x, str) else
+                                                     json.dumps(compact(x), ensure_ascii=False,
+                                                                separators=(',', ':')))
+                              for x in r))
+    if len(rows) > cap:
+        out.append(f'... {len(rows) - cap} more rows not shown (raise max_rows/limit or '
+                   f'narrow the query)')
+    elif total_note:
+        out.append(f'({len(rows)} row{"s" if len(rows) != 1 else ""})')
+    return '\n'.join(out)
+
+
+class Tools:
+    def __init__(self, repo, p, db):
+        self.repo, self.p, self.db = repo, p, db
+
+    # -- helpers
+    def resolve(self, sym, kinds=('Type', 'Method', 'Field'), limit=25):
+        """Find candidate nodes for a user-given symbol. Returns rows
+        [labels, fqn, path, startLine, signature, isTest]."""
+        sym = sym.strip().replace('#', '.')
+        sym = sym.split('(')[0]
+        lab = '|'.join(kinds)
+        ret = ('RETURN labels(n) AS labels, n.fqn AS fqn, n.path AS path, n.startLine AS line, '
+               'coalesce(n.signature, "") AS signature, coalesce(n.isTest, false) AS isTest ')
+        order = 'ORDER BY isTest, size(fqn) LIMIT $limit'
+        steps = [f'MATCH (n:{lab}) WHERE n.fqn = $s {ret}{order}']
+        if '.' not in sym:
+            steps.append(f'MATCH (n:{lab}) WHERE n.name = $s {ret}{order}')
+        else:
+            steps.append(f'MATCH (n:{lab}) WHERE n.name = $last AND n.fqn ENDS WITH $dots '
+                         f'{ret}{order}')
+        for st in steps:
+            cols, rows, _ = self.db.query(st, {'s': sym, 'last': sym.rsplit('.', 1)[-1],
+                                               'dots': '.' + sym, 'limit': limit})
+            if rows:
+                return rows
+        return []
+
+    @staticmethod
+    def kind_of(labels):
+        for k in ('Constructor', 'Method', 'Field', 'Interface', 'Enum', 'Class', 'TypeAlias',
+                  'Type'):
+            if k in labels:
+                return k.lower()
+        return (labels or ['?'])[0].lower()
+
+    def fmt_candidates(self, rows):
+        return '\n'.join(f'{self.kind_of(r[0])} {r[1]}{r[4] if "Method" in r[0] else ""}  '
+                         f'{r[2]}:{r[3]}' for r in rows)
+
+    def pick(self, sym, kinds):
+        rows = self.resolve(sym, kinds)
+        if not rows:
+            return None, f'No symbol matches {sym!r}. Try `find` with part of the name.'
+        if len(rows) > 1:
+            exact = [r for r in rows if r[1] == sym]
+            nontest = [r for r in rows if not r[5]]
+            if len(exact) == 1:
+                rows = exact
+            elif len(nontest) == 1:
+                rows = nontest
+            else:
+                return None, (f'{sym!r} is ambiguous ({len(rows)} matches). Call again with '
+                              f'one of these fqns:\n' + self.fmt_candidates(rows))
+        return rows[0], None
+
+    # -- tools
+    def schema(self, a):
+        out = [SCHEMA]
+        try:
+            with open(self.p['meta']) as f:
+                meta = json.load(f)
+            out.append(f"Indexed: {meta.get('repo')} at commit {str(meta.get('commit'))[:12]} "
+                       f"({meta.get('indexed_at')}); {meta.get('nodes')} nodes, "
+                       f"{meta.get('relationships')} relationships.")
+            nl = meta.get('nodes_by_label') or {}
+            out.append('Node counts: ' + ', '.join(f'{k} {v}' for k, v in sorted(
+                nl.items(), key=lambda kv: -kv[1])[:18]))
+            rl = meta.get('relationships_by_type') or {}
+            out.append('Relationship counts: ' + ', '.join(f'{k} {v}' for k, v in sorted(
+                rl.items(), key=lambda kv: -kv[1])[:22]))
+        except (OSError, ValueError):
+            pass
+        return '\n'.join(out)
+
+    def cypher(self, a):
+        q = a.get('query') or a.get('statement') or ''
+        cols, rows, ms = self.db.query(q, a.get('params') or a.get('parameters') or {})
+        return table(cols, rows, int(a.get('max_rows') or 200))
+
+    def find(self, a):
+        name = (a.get('name') or '').strip()
+        kind = a.get('kind') or 'any'
+        limit = int(a.get('limit') or 20)
+        kinds = {'type': ('Type',), 'method': ('Method',), 'field': ('Field',)}.get(
+            kind, ('Type', 'Method', 'Field'))
+        rows = self.resolve(name, kinds, limit) if ' ' not in name else []
+        how = 'exact'
+        if not rows and ' ' not in name:
+            lab = '|'.join(kinds)
+            cols, rows, _ = self.db.query(
+                f'MATCH (n:{lab}) WHERE toLower(n.name) CONTAINS toLower($s) '
+                'RETURN labels(n), n.fqn, n.path, n.startLine, coalesce(n.signature, ""), '
+                'coalesce(n.isTest, false) AS t ORDER BY t, size(n.name), n.fqn LIMIT $limit',
+                {'s': name.rsplit('.', 1)[-1], 'limit': limit})
+            how = 'name contains'
+        if not rows:
+            q = ' '.join(w for w in name.replace('.', ' ').split())
+            cols, rows, _ = self.db.query(
+                "CALL db.index.fulltext.queryNodes('code_names', $q) YIELD node, score "
+                'WHERE any(l IN labels(node) WHERE l IN $kinds) '
+                'RETURN labels(node), node.fqn, node.path, node.startLine, '
+                'coalesce(node.signature, ""), coalesce(node.isTest, false) LIMIT $limit',
+                {'q': q, 'kinds': list(kinds), 'limit': limit})
+            how = 'full-text'
+        if not rows:
+            return f'Nothing found for {name!r}.'
+        return f'{len(rows)} match(es) ({how}):\n' + self.fmt_candidates(rows)
+
+    def usages(self, a):
+        sym = a.get('symbol') or a.get('name') or ''
+        limit = int(a.get('limit') or 60)
+        tests = a.get('include_tests', True)
+        row, err = self.pick(sym, ('Type', 'Method', 'Field'))
+        if err:
+            return err
+        labels, fqn, path, line, sig, _ = row
+        tf = '' if tests else 'AND NOT coalesce(c.isTest, false) AND NOT c.path CONTAINS "/test/" '
+        out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {path}:{line}']
+        P = {'f': fqn, 'limit': limit + 1}
+
+        def section(title, q, cols_note=''):
+            cols, rows, _ = self.db.query(q, P)
+            if rows:
+                out.append(f'\n{title} ({len(rows) if len(rows) <= limit else str(limit) + "+"})'
+                           f'{cols_note}:')
+                out.append(table(cols, rows, limit, total_note=False))
+            return len(rows)
+
+        if 'Method' in labels:
+            n = section('Callers', f'''
+                MATCH (c)-[r:INVOKES]->(m:Method {{fqn:$f}}) WHERE true {tf}
+                WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf
+                RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, calls,
+                       CASE WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how
+                ORDER BY how DESC, caller LIMIT $limit''')
+            section('Callers through an overridden supertype method (dynamic dispatch may land here)',
+                    f'''MATCH (m:Method {{fqn:$f}})-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
+                WHERE r.confidence >= 0.8 {tf}
+                WITH c, s, min(r.line) AS line
+                RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, s.fqn AS via
+                ORDER BY caller LIMIT $limit''')
+            section('Overridden by', '''MATCH (o:Method)-[:OVERRIDES]->+(m:Method {fqn:$f})
+                RETURN o.fqn AS method, o.path + ':' + toString(o.startLine) AS at
+                ORDER BY method LIMIT $limit''')
+            section('Overrides', '''MATCH (m:Method {fqn:$f})-[:OVERRIDES]->(s:Method)
+                RETURN s.fqn AS method, s.path + ':' + toString(s.startLine) AS at LIMIT $limit''')
+            section('Referenced (method reference / not a direct call) by', f'''
+                MATCH (c)-[:REFERENCES]->(m:Method {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at LIMIT $limit''')
+            section('Tested by', '''MATCH (t:Method)-[:TESTS]->(m:Method {fqn:$f})
+                RETURN t.fqn AS test, t.path + ':' + toString(t.startLine) AS at LIMIT $limit''')
+            if n == 0:
+                out.append('\nNo callers found in the graph (reflection/DI/generated code and '
+                           'overload-specific calls are not visible).')
+        elif 'Type' in labels:
+            section('Subtypes / implementations (transitive)', '''
+                MATCH (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-+(s:Type)
+                RETURN DISTINCT s.fqn AS type, s.artifact AS module,
+                       s.path + ':' + toString(s.startLine) AS at ORDER BY type LIMIT $limit''')
+            section('Dependent types', f'''
+                MATCH (c:Type)-[d:DEPENDS_ON]->(t:Type {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS type, c.artifact AS module, d.weight AS refs, c.path AS path
+                ORDER BY refs DESC, type LIMIT $limit''',
+                    '  [refs = number of references; ask `cypher` for the exact members]')
+            section('Instantiated in', f'''
+                MATCH (c)-[r:CREATES]->(t:Type {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site
+                ORDER BY by LIMIT $limit''')
+            section('Dependent modules', '''
+                MATCH (c:Type)-[:DEPENDS_ON]->(t:Type {fqn:$f}) WHERE c.artifact <> t.artifact
+                RETURN c.artifact AS module, count(c) AS types ORDER BY types DESC LIMIT $limit''')
+        else:
+            section('Read by', f'''MATCH (c)-[:READS]->(x:Field {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at
+                ORDER BY by LIMIT $limit''')
+            section('Written by', f'''MATCH (c)-[:WRITES]->(x:Field {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at
+                ORDER BY by LIMIT $limit''')
+        return '\n'.join(out)
+
+    def hierarchy(self, a):
+        limit = int(a.get('limit') or 100)
+        row, err = self.pick(a.get('type') or a.get('name') or '', ('Type',))
+        if err:
+            return err
+        labels, fqn, path, line, _, _ = row
+        out = [f'{self.kind_of(labels)} {fqn}  {path}:{line}']
+        cols, rows, _ = self.db.query('MATCH (t:Type {fqn:$f}) RETURN t.superTypes', {'f': fqn})
+        if rows and rows[0][0]:
+            out.append(f'declared supertypes (as written, includes library types): {rows[0][0]}')
+        cols, rows, _ = self.db.query('''
+            MATCH p = (t:Type {fqn:$f})-[:EXTENDS|IMPLEMENTS]->+(s:Type)
+            RETURN DISTINCT s.fqn AS supertype, min(length(p)) AS depth, s.artifact AS module,
+                   s.path + ':' + toString(s.startLine) AS at ORDER BY depth, supertype''',
+                                      {'f': fqn})
+        out.append(f'\nSupertypes in this repo ({len(rows)}):')
+        if rows:
+            out.append(table(cols, rows, 200, total_note=False))
+        cols, rows, _ = self.db.query('''
+            MATCH p = (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-+(s:Type)
+            RETURN DISTINCT s.fqn AS subtype, min(length(p)) AS depth, s.artifact AS module,
+                   s.path + ':' + toString(s.startLine) AS at
+            ORDER BY depth, subtype LIMIT $limit''', {'f': fqn, 'limit': limit + 1})
+        out.append(f'\nSubtypes / implementations ({len(rows) if len(rows) <= limit else str(limit) + "+"}):')
+        if rows:
+            out.append(table(cols, rows, limit, total_note=False))
+        return '\n'.join(out)
+
+
+def serve(repo, p, relate_bin):
+    db = Relate(relate_bin, p)
+    tools = Tools(repo, p, db)
+    threading.Thread(target=db.warm, daemon=True).start()
+    out = sys.stdout
+
+    def send(obj):
+        out.write(json.dumps(obj, ensure_ascii=False) + '\n')
+        out.flush()
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        mid, method = msg.get('id'), msg.get('method')
+        if method == 'initialize':
+            send({'jsonrpc': '2.0', 'id': mid, 'result': {
+                'protocolVersion': (msg.get('params') or {}).get('protocolVersion',
+                                                                '2024-11-05'),
+                'capabilities': {'tools': {}},
+                'serverInfo': {'name': 'codegraph', 'version': '0.1'},
+                'instructions': INSTRUCTIONS}})
+        elif method == 'ping':
+            send({'jsonrpc': '2.0', 'id': mid, 'result': {}})
+        elif method == 'tools/list':
+            send({'jsonrpc': '2.0', 'id': mid, 'result': {'tools': TOOLS}})
+        elif method == 'tools/call':
+            params = msg.get('params') or {}
+            name, args = params.get('name'), params.get('arguments') or {}
+            fn = getattr(tools, name, None) if name in {t['name'] for t in TOOLS} else None
+            if fn is None:
+                send({'jsonrpc': '2.0', 'id': mid,
+                      'error': {'code': -32602, 'message': f'unknown tool {name}'}})
+                continue
+            try:
+                text, is_err = fn(args), False
+            except Exception as e:  # noqa: BLE001 - report every failure to the agent
+                text, is_err = f'Error: {e}', True
+            send({'jsonrpc': '2.0', 'id': mid,
+                  'result': {'content': [{'type': 'text', 'text': text}], 'isError': is_err}})
+        elif mid is not None:
+            send({'jsonrpc': '2.0', 'id': mid,
+                  'error': {'code': -32601, 'message': f'method not found: {method}'}})

@@ -1,0 +1,1046 @@
+"""Export a codebase-memory-mcp SQLite index into CSV files for `relate import`.
+
+The indexer's raw graph is not copied 1:1. This module
+  * maps labels / edge types onto a jQAssistant-like schema,
+  * derives real JVM fully qualified names (the indexer's are path based),
+  * re-derives imports from the source text (the indexer's IMPORTS edges
+    point at arbitrary files of the imported package),
+  * drops or rebinds name-matched edges that the source's imports contradict,
+  * derives Package / Artifact nodes and Type-level DEPENDS_ON,
+  * adds git history (Person / Commit / TOUCHED / CO_CHANGED) keyed on File.path,
+    with the same shape Relate's own git-to-graph importer writes.
+
+Stdlib only, on purpose.
+"""
+import csv
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from collections import defaultdict, Counter
+
+JVM_EXT = {'.java': 'Java', '.kt': 'Kotlin', '.kts': 'Kotlin', '.scala': 'Scala',
+           '.groovy': 'Groovy'}
+TYPE_LABELS = {'Class': 'Class', 'Interface': 'Interface', 'Enum': 'Enum', 'Type': 'TypeAlias'}
+MEMBER_LABELS = {'Method', 'Function', 'Field', 'Variable'}
+
+RE_PKG = re.compile(r'^\s*package\s+([\w.]+)', re.M)
+RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re.M)
+RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
+RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
+RE_WS = re.compile(r'\s+')
+
+
+def log(msg):
+    print(f'[codegraph] {msg}', file=sys.stderr, flush=True)
+
+
+class FileInfo:
+    __slots__ = ('id', 'path', 'ext', 'lang', 'package', 'imports', 'wild', 'static_imports',
+                 'modqn', 'stem', 'artifact', 'is_test')
+
+    def __init__(self):
+        self.imports = {}        # simple name -> fqn (explicit imports)
+        self.wild = []           # wildcard-imported packages / types
+        self.static_imports = {}  # member name -> owner fqn
+        self.package = ''
+        self.artifact = ''
+
+
+def parse_scala_imports(text, fi):
+    for m in RE_SCALA_IMPORT.finditer(text):
+        clause = m.group(1).split('//')[0].strip()
+        for part in split_top(clause):
+            part = part.strip()
+            if '{' in part:
+                base, _, sel = part.partition('{')
+                base = base.rstrip('.').strip()
+                for s in sel.rstrip('}').split(','):
+                    s = s.strip()
+                    if not s:
+                        continue
+                    if s in ('_', '*'):
+                        fi.wild.append(base)
+                    else:
+                        name = re.split(r'\s*(?:=>|\bas\b)\s*', s)
+                        orig, local = name[0], name[-1]
+                        if local not in ('_',):
+                            fi.imports[local] = base + '.' + orig
+            elif part.endswith('._') or part.endswith('.*'):
+                fi.wild.append(part[:-2])
+            elif re.fullmatch(r'[\w.]+', part):
+                fi.imports[part.rsplit('.', 1)[-1]] = part
+
+
+def split_top(s):
+    out, depth, cur = [], 0, ''
+    for ch in s:
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur)
+    return out
+
+
+def parse_source(repo, fi):
+    try:
+        with open(os.path.join(repo, fi.path), 'r', encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    except OSError:
+        return
+    if fi.lang == 'Scala':
+        fi.package = '.'.join(m.group(1) for m in RE_PKG.finditer(text[:20000]))
+        parse_scala_imports(text, fi)
+        return
+    m = RE_PKG.search(text[:20000])
+    if m:
+        fi.package = m.group(1)
+    if fi.lang == 'Java' or fi.lang == 'Groovy':
+        for m in RE_JAVA_IMPORT.finditer(text):
+            static, name, wild = m.groups()
+            if static:
+                if wild:
+                    fi.wild.append(name)
+                else:
+                    owner, _, member = name.rpartition('.')
+                    fi.static_imports[member] = owner
+            elif wild:
+                fi.wild.append(name)
+            else:
+                fi.imports[name.rsplit('.', 1)[-1]] = name
+    else:  # Kotlin
+        for m in RE_KT_IMPORT.finditer(text):
+            name, wild, alias = m.groups()
+            if wild:
+                fi.wild.append(name)
+            else:
+                fi.imports[alias or name.rsplit('.', 1)[-1]] = name
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', repo, '-c', 'core.quotepath=off', '-c',
+                           'log.showSignature=false', '--no-pager', *args],
+                          capture_output=True, check=True).stdout.decode('utf-8', 'replace')
+
+
+class Exporter:
+    def __init__(self, db_path, repo, out_dir, with_git=True, max_changeset=50,
+                 min_cochange=2, max_commits=0):
+        self.db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+        self.repo = os.path.abspath(repo)
+        self.out = out_dir
+        self.with_git = with_git
+        self.max_changeset = max_changeset
+        self.min_cochange = min_cochange
+        self.max_commits = max_commits
+        os.makedirs(out_dir, exist_ok=True)
+        self.stats = Counter()
+        self.node_files = []   # (tag, path)
+        self.rel_rows = defaultdict(list)  # type -> rows (start, end, props dict)
+        self.rel_keys = {}     # type -> ordered property names
+
+    # ------------------------------------------------------------------ load
+    def load(self):
+        t = time.time()
+        names = [r[0] for r in self.db.execute('select name from projects')]
+        self.project = sorted(names, key=lambda n: ('::' in n, len(n)))[0]
+        plen = len(self.project) + 1
+        self.nodes = {}
+        self.files = {}          # path -> FileInfo
+        files_by_id = {}
+        for nid, label, name, qn, path, sl, el, props in self.db.execute(
+                'select id,label,name,qualified_name,file_path,start_line,end_line,properties '
+                'from nodes where project=?', (self.project,)):
+            try:
+                p = json.loads(props) if props and props != '{}' else {}
+            except ValueError:
+                p = {}
+            self.nodes[nid] = [label, name, qn, path or '', sl, el, p]
+            if label == 'File':
+                fi = FileInfo()
+                fi.id = nid
+                fi.path = path
+                fi.ext = os.path.splitext(path)[1].lower()
+                fi.lang = JVM_EXT.get(fi.ext)
+                fi.stem = os.path.splitext(os.path.basename(path))[0]
+                # "<proj>.<dotted path>.<ext>.__file__" -> module qn without extension
+                mq = qn[:-len('.__file__')] if qn.endswith('.__file__') else qn
+                if fi.ext and mq.endswith(fi.ext):
+                    mq = mq[:-len(fi.ext)]
+                fi.modqn = mq
+                fi.package = p.get('package', '') or ''
+                fi.is_test = bool(re.search(r'(^|/)(src/)?(test|tests|it|integration-test)/', path))
+                self.files[path] = fi
+                files_by_id[nid] = fi
+        self.files_by_id = files_by_id
+        self.plen = plen
+        log(f'loaded {len(self.nodes)} nodes, {len(self.files)} files in {time.time()-t:.1f}s')
+        t = time.time()
+        n = 0
+        for fi in self.files.values():
+            if fi.lang:
+                parse_source(self.repo, fi)
+                n += 1
+        log(f'parsed package/imports of {n} JVM source files in {time.time()-t:.1f}s')
+        self.assign_artifacts()
+
+    def assign_artifacts(self):
+        """Nearest ancestor directory holding a build file = the artifact (Maven module)."""
+        arts = {}
+        for path in self.files:
+            base = os.path.basename(path)
+            if base in ('pom.xml', 'build.gradle', 'build.gradle.kts', 'build.sbt'):
+                d = os.path.dirname(path)
+                name = os.path.basename(d) or os.path.basename(self.repo)
+                group = ''
+                if base == 'pom.xml':
+                    try:
+                        with open(os.path.join(self.repo, path), encoding='utf-8',
+                                  errors='replace') as f:
+                            xml = f.read()
+                        body = re.sub(r'<parent>.*?</parent>', '', xml, flags=re.S)
+                        body = re.sub(r'<(dependencies|build|dependencyManagement|profiles)>.*',
+                                      '', body, flags=re.S)
+                        m = re.search(r'<artifactId>\s*([^<\s]+)', body)
+                        if m:
+                            name = m.group(1)
+                        m = re.search(r'<groupId>\s*([^<\s]+)', xml)
+                        if m:
+                            group = m.group(1)
+                    except OSError:
+                        pass
+                arts[d] = (name, group)
+        self.artifacts = arts
+        cache = {}
+
+        def find(d):
+            if d in cache:
+                return cache[d]
+            cur = d
+            while True:
+                if cur in arts:
+                    cache[d] = cur
+                    return cur
+                if not cur:
+                    cache[d] = None
+                    return None
+                cur = os.path.dirname(cur)
+        for fi in self.files.values():
+            a = find(os.path.dirname(fi.path))
+            fi.artifact = a if a is not None else None
+
+    # ------------------------------------------------------------------ fqn
+    def compute_fqns(self):
+        """fqn per code node; parent links; lookup tables."""
+        self.fqn = {}
+        self.kind = {}           # id -> 'type' | 'method' | 'field' | 'other'
+        self.parent = {}         # member/nested type id -> enclosing type id
+        self.type_by_fqn = {}
+        self.types_by_name = defaultdict(list)
+        self.types_by_pkg = defaultdict(dict)   # package -> simple name -> id (top-level)
+        self.primary_type = {}   # file path -> id of the type named like the file
+        by_qn = {}
+        for nid, (label, name, qn, path, sl, el, p) in self.nodes.items():
+            by_qn[qn] = nid
+        self.by_qn = by_qn
+        for nid, (label, name, qn, path, sl, el, p) in self.nodes.items():
+            if label in TYPE_LABELS:
+                self.kind[nid] = 'type'
+            elif label in ('Method', 'Function'):
+                self.kind[nid] = 'method'
+            elif label in ('Field', 'Variable'):
+                self.kind[nid] = 'field'
+            else:
+                continue
+            fi = self.files.get(path)
+            local = None
+            if fi is not None and fi.lang:
+                if qn == fi.modqn:
+                    local = fi.stem
+                elif qn.startswith(fi.modqn + '.'):
+                    rest = qn[len(fi.modqn) + 1:]
+                    # Java names the top-level type like the file: modqn == type qn.
+                    # Scala/Kotlin put declarations *under* the file module.
+                    local = fi.stem + '.' + rest if fi.lang in ('Java', 'Groovy') else rest
+                else:
+                    # a second top-level type in a file named after another one
+                    dirqn = fi.modqn.rsplit('.', 1)[0]
+                    if qn.startswith(dirqn + '.'):
+                        local = qn[len(dirqn) + 1:]
+            if local is not None:
+                local = local.replace('#object', '$')
+                self.fqn[nid] = (fi.package + '.' + local) if fi.package else local
+            else:
+                self.fqn[nid] = qn[self.plen:] if qn.startswith(self.project + '.') else qn
+        # parents: nearest enclosing type by qualified-name prefix
+        for nid, k in self.kind.items():
+            qn = self.nodes[nid][2]
+            cur = qn
+            while '.' in cur:
+                cur = cur.rsplit('.', 1)[0]
+                pid = by_qn.get(cur)
+                if pid is not None and self.kind.get(pid) == 'type' and \
+                        self.nodes[pid][3] == self.nodes[nid][3]:
+                    self.parent[nid] = pid
+                    break
+        for nid, k in self.kind.items():
+            if k != 'type':
+                continue
+            label, name, qn, path, sl, el, p = self.nodes[nid]
+            f = self.fqn[nid]
+            self.type_by_fqn.setdefault(f, nid)
+            self.types_by_name[name].append(nid)
+            fi = self.files.get(path)
+            if fi is not None and fi.lang:
+                if nid not in self.parent:
+                    self.types_by_pkg[fi.package].setdefault(name, nid)
+                    if name == fi.stem and path not in self.primary_type:
+                        self.primary_type[path] = nid
+        # nested types of each type, by simple name
+        self.nested = defaultdict(dict)
+        for nid, pid in self.parent.items():
+            if self.kind[nid] == 'type':
+                self.nested[pid][self.nodes[nid][1]] = nid
+
+    def top_type(self, nid):
+        seen = 0
+        while nid in self.parent and seen < 20:
+            nid = self.parent[nid]
+            seen += 1
+        return nid
+
+    def enclosing_type(self, nid):
+        k = self.kind.get(nid)
+        if k == 'type':
+            return nid
+        return self.parent.get(nid)
+
+    # ------------------------------------------------------ name resolution
+    def resolve_type_name(self, fi, name, ctx_type=None):
+        """Resolve a simple (or Outer.Inner) type name as seen from file `fi`.
+        Returns (node id | None, 'external' | 'unknown' | 'ok')."""
+        head, _, tail = name.partition('.')
+        nid = None
+        status = 'unknown'
+        # nested / enclosing types in scope
+        t = ctx_type
+        hops = 0
+        while t is not None and hops < 20:
+            if self.nodes[t][1] == head:
+                nid = t
+                break
+            if head in self.nested.get(t, ()):
+                nid = self.nested[t][head]
+                break
+            t = self.parent.get(t)
+            hops += 1
+        if nid is None and head in fi.imports:
+            nid = self.type_by_fqn.get(fi.imports[head])
+            if nid is None:
+                return None, 'external'
+        if nid is None:
+            nid = self.types_by_pkg.get(fi.package, {}).get(head)
+        if nid is None:
+            for w in fi.wild:
+                nid = self.types_by_pkg.get(w, {}).get(head)
+                if nid is None:
+                    owner = self.type_by_fqn.get(w)
+                    if owner is not None:
+                        nid = self.nested.get(owner, {}).get(head)
+                if nid is not None:
+                    break
+        if nid is None:
+            return None, status
+        while tail:
+            head, _, tail = tail.partition('.')
+            nxt = self.nested.get(nid, {}).get(head)
+            if nxt is None:
+                break
+            nid = nxt
+        return nid, 'ok'
+
+    # ------------------------------------------------------------- edges
+    def add_rel(self, typ, s, t, **props):
+        self.rel_rows[typ].append((s, t, props))
+
+    def src_of(self, sid):
+        """Map an edge source to an exported node: methods/types as is; file- or
+        module-level code is attributed to the file's primary type, else the File."""
+        label = self.nodes[sid][0]
+        if sid in self.kind:
+            return sid
+        if label in ('File', 'Module'):
+            path = self.nodes[sid][3]
+            pt = self.primary_type.get(path)
+            if pt is not None:
+                return pt
+            fi = self.files.get(path)
+            return fi.id if fi is not None else None
+        return sid
+
+    def supertypes_closure(self):
+        sup = defaultdict(set)
+        for s, t, _ in self.rel_rows['EXTENDS'] + self.rel_rows['IMPLEMENTS']:
+            sup[s].add(t)
+        memo = {}
+
+        def closure(t, depth=0):
+            if t in memo:
+                return memo[t]
+            memo[t] = set()
+            out = set()
+            for s in sup.get(t, ()):
+                out.add(s)
+                if depth < 30:
+                    out |= closure(s, depth + 1)
+            memo[t] = out
+            return out
+        self.super_closure = closure
+
+    def map_edges(self):
+        N = self.nodes
+        kind = self.kind
+        st = self.stats
+        handled_raw = set()
+        # pass 1: structure + inheritance (needed for field visibility)
+        cur = self.db.execute("select source_id,target_id,type from edges where type in "
+                              "('INHERITS','IMPLEMENTS','OVERRIDE')")
+        for s, t, typ in cur:
+            if s not in N or t not in N:
+                continue
+            if typ == 'OVERRIDE':
+                self.add_rel('OVERRIDES', s, t)
+            elif typ == 'INHERITS' or (N[s][0] == 'Interface' and N[t][0] == 'Interface'):
+                self.add_rel('EXTENDS', s, t)
+            else:
+                self.add_rel('IMPLEMENTS', s, t)
+        self.resolve_missing_supertypes()
+        self.supertypes_closure()
+        for nid, pid in self.parent.items():
+            self.add_rel('DECLARES', pid, nid)
+        for nid, k in kind.items():
+            if k == 'type':
+                fi = self.files.get(N[nid][3])
+                if fi is not None:
+                    self.add_rel('DECLARES', fi.id, nid)
+            elif nid not in self.parent:
+                fi = self.files.get(N[nid][3])
+                if fi is not None:   # top-level functions / scala module-level defs
+                    self.add_rel('DECLARES', fi.id, nid)
+
+        def jvm_file(nid):
+            fi = self.files.get(N[nid][3])
+            return fi if fi is not None and fi.lang else None
+
+        def last_ident(callee):
+            if not callee:
+                return ''
+            m = re.findall(r'[A-Za-z_$][\w$]*', callee.split('(')[0])
+            return m[-1] if m else ''
+
+        def check_type_ref(s, t, callee):
+            """Validate / rebind a reference from code node s to type t named `callee`."""
+            fi = jvm_file(s)
+            if fi is None or fi.lang == 'Scala':
+                return t
+            name = callee or N[t][1]
+            got, status = self.resolve_type_name(fi, name, self.enclosing_type(s))
+            if got is not None:
+                if got != t:
+                    st['rebound_by_import'] += 1
+                return got
+            if status == 'external':
+                st['dropped_external_import'] += 1
+                return None
+            tf = self.files.get(N[t][3])
+            if tf is not None and tf is fi:
+                return t
+            # inherited member types and fully qualified references
+            enc = self.enclosing_type(s)
+            if enc is not None:
+                for sup in self.super_closure(enc):
+                    if N[t][1] in self.nested.get(sup, ()):
+                        return self.nested[sup][N[t][1]]
+            if len(self.types_by_name.get(N[t][1], ())) == 1 and name[:1].isupper() \
+                    and not is_java_lang(name):
+                st['kept_unique_name'] += 1
+                return t
+            st['dropped_not_visible'] += 1
+            return None
+
+        def member_visible(s, t):
+            """Is member t (field/method) plausibly what code in s refers to by name?"""
+            fi = jvm_file(s)
+            if fi is None or fi.lang == 'Scala':
+                return True
+            owner = self.parent.get(t)
+            if owner is None:
+                return True
+            enc = self.enclosing_type(s)
+            if enc is not None:
+                if N[owner][3] == N[enc][3]:
+                    return True
+                if owner in self.super_closure(enc):
+                    return True
+                e2 = self.parent.get(enc)
+                while e2 is not None:
+                    if owner == e2 or owner in self.super_closure(e2):
+                        return True
+                    e2 = self.parent.get(e2)
+            oname = N[self.top_type(owner)][1]
+            ofqn = self.fqn.get(self.top_type(owner), '')
+            if fi.imports.get(oname) == ofqn:
+                return True
+            if fi.static_imports.get(N[t][1]) in (self.fqn.get(owner), ofqn):
+                return True
+            of = self.files.get(N[owner][3])
+            if of is not None and of.package == fi.package:
+                return True
+            for w in fi.wild:
+                if w == (of.package if of else None) or w == self.fqn.get(owner):
+                    return True
+            return False
+
+        cur = self.db.execute("select source_id,target_id,type,properties from edges where type "
+                              "not in ('INHERITS','IMPLEMENTS','OVERRIDE','DEFINES',"
+                              "'DEFINES_METHOD','IMPORTS','CONTAINS_FILE','CONTAINS_FOLDER')")
+        seen = set()
+        for s0, t, typ, props in cur:
+            if s0 not in N or t not in N:
+                continue
+            try:
+                p = json.loads(props) if props and props != '{}' else {}
+            except ValueError:
+                p = {}
+            s = self.src_of(s0)
+            if s is None:
+                continue
+            tl = N[t][0]
+            tk = kind.get(t)
+            sfi = jvm_file(s)
+            if sfi is not None and tk is not None and jvm_file(t) is None:
+                st['dropped_jvm_to_nonjvm'] += 1
+                continue
+            callee = p.get('callee') or ''
+            li = last_ident(callee)
+            out = None
+            if typ == 'CALLS':
+                conf = round(float(p.get('confidence') or 0), 2)
+                extra = dict(line=p.get('line'), confidence=conf, strategy=p.get('strategy'))
+                if tk == 'method':
+                    if li and li != N[t][1] and not (N[t][1] == 'apply' or li in ('this', 'super')):
+                        owner = self.parent.get(t)
+                        if owner is None or N[owner][1] != li:
+                            st['dropped_call_name_mismatch'] += 1
+                            continue
+                    if conf < 0.8 and not member_visible(s, t):
+                        st['dropped_call_low_conf_not_visible'] += 1
+                        continue
+                    out = ('INVOKES', s, t, extra)
+                elif tk == 'type':
+                    if li and li != N[t][1]:
+                        st['dropped_call_name_mismatch'] += 1
+                        continue
+                    t2 = check_type_ref(s, t, li) if conf < 0.9 or p.get('strategy') in (
+                        'import_map', 'unique_name', 'suffix_match') else t
+                    if t2 is None:
+                        continue
+                    out = ('CREATES', s, t2, extra)
+                elif tk == 'field':
+                    continue
+                else:
+                    out = (typ, s, t, extra)
+            elif typ == 'USAGE':
+                if tl == 'Decorator':
+                    continue
+                if li and li != N[t][1]:
+                    st['dropped_usage_name_mismatch'] += 1
+                    continue
+                if tk == 'type':
+                    t2 = check_type_ref(s, t, li)
+                    if t2 is None:
+                        continue
+                    out = ('USES', s, t2, {})
+                elif tk == 'field':
+                    if not member_visible(s, t):
+                        st['dropped_field_not_visible'] += 1
+                        continue
+                    out = ('READS', s, t, {})
+                elif tk == 'method':
+                    if not member_visible(s, t):
+                        st['dropped_methodref_not_visible'] += 1
+                        continue
+                    out = ('REFERENCES', s, t, {})
+                else:
+                    out = ('USES', s, t, {})
+            elif typ == 'CALL_REFERENCE':
+                if tk == 'method':
+                    out = ('REFERENCES', s, t, {})
+            elif typ == 'WRITES':
+                if tk == 'field':
+                    if not member_visible(s, t):
+                        st['dropped_field_not_visible'] += 1
+                        continue
+                    out = ('WRITES', s, t, {})
+                else:
+                    continue
+            elif typ == 'DECORATES':
+                dec = p.get('decorator') or ''
+                m = re.match(r'@\s*([\w.]+)', dec)
+                dname = m.group(1).rsplit('.', 1)[-1] if m else ''
+                if tl == 'Decorator':
+                    out = ('ANNOTATED_BY', s, t, {'text': dec[:200]})
+                elif tk == 'type':
+                    if dname and dname != N[t][1]:
+                        st['dropped_annotation_name_mismatch'] += 1
+                        continue
+                    t2 = check_type_ref(s, t, dname)
+                    if t2 is None:
+                        continue
+                    out = ('ANNOTATED_BY', s, t2, {'text': dec[:200]})
+                else:
+                    st['dropped_annotation_bad_target'] += 1
+                    continue
+            elif typ in ('THROWS', 'RAISES'):
+                if tk == 'type':
+                    t2 = check_type_ref(s, t, '')
+                    if t2 is None:
+                        continue
+                    out = ('THROWS', s, t2, {})
+                else:
+                    continue
+            elif typ == 'TESTS':
+                out = ('TESTS', s, t, {})
+            elif typ == 'FILE_CHANGES_WITH':
+                continue  # replaced by git CO_CHANGED
+            else:
+                # everything else (routes, docs, infra, similarity ...) passes through as is
+                keep = {k: v for k, v in p.items() if isinstance(v, (str, int, float, bool))}
+                self.raw_rel_types.add(typ)
+                out = (typ, s, t, keep)
+            if out is None:
+                continue
+            typ2, s2, t2, extra = out
+            if typ2 not in ('INVOKES', 'CREATES'):
+                key = (typ2, s2, t2)
+                if key in seen:
+                    continue
+                seen.add(key)
+            elif (typ2, s2, t2, extra.get('line')) in seen:
+                continue
+            else:
+                seen.add((typ2, s2, t2, extra.get('line')))
+            self.add_rel(typ2, s2, t2, **extra)
+
+    def resolve_missing_supertypes(self):
+        """The indexer stores declared supertypes by name (base_classes) but only links
+        some of them. Link the rest when the name resolves through imports/package."""
+        N = self.nodes
+        have = defaultdict(set)
+        for typ in ('EXTENDS', 'IMPLEMENTS'):
+            for s, t, _ in self.rel_rows[typ]:
+                have[s].add(N[t][1])
+        added = 0
+        for nid, k in self.kind.items():
+            if k != 'type':
+                continue
+            bases = N[nid][6].get('base_classes')
+            if not bases:
+                continue
+            fi = self.files.get(N[nid][3])
+            if fi is None or not fi.lang:
+                continue
+            for b in dict.fromkeys(bases):
+                b = re.sub(r'<.*', '', b).strip()
+                simple = b.rsplit('.', 1)[-1]
+                if not simple or simple in have[nid]:
+                    continue
+                t = self.type_by_fqn.get(b)
+                if t is None:
+                    t, _ = self.resolve_type_name(fi, b, self.parent.get(nid))
+                if t is None or t == nid:
+                    continue
+                sl, tl = N[nid][0], N[t][0]
+                if tl == 'Interface' and sl != 'Interface':
+                    self.add_rel('IMPLEMENTS', nid, t)
+                else:
+                    self.add_rel('EXTENDS', nid, t)
+                have[nid].add(simple)
+                added += 1
+        self.stats['supertypes_linked_by_exporter'] = added
+
+    def import_edges(self):
+        n = 0
+        for fi in self.files.values():
+            if not fi.lang:
+                continue
+            seen = set()
+            for local, fqn in fi.imports.items():
+                t = self.type_by_fqn.get(fqn)
+                if t is None and fi.lang == 'Scala':
+                    t = self.type_by_fqn.get(fqn + '$')
+                if t is not None and t not in seen:
+                    seen.add(t)
+                    self.add_rel('IMPORTS', fi.id, t)
+                    n += 1
+            for member, owner in fi.static_imports.items():
+                t = self.type_by_fqn.get(owner)
+                if t is not None and t not in seen:
+                    seen.add(t)
+                    self.add_rel('IMPORTS', fi.id, t)
+                    n += 1
+        self.stats['imports_from_source'] = n
+
+    def depends_on(self):
+        w = Counter()
+        enc = self.enclosing_type
+        for typ in ('EXTENDS', 'IMPLEMENTS', 'INVOKES', 'CREATES', 'USES', 'READS', 'WRITES',
+                    'REFERENCES', 'THROWS', 'ANNOTATED_BY'):
+            for s, t, _ in self.rel_rows[typ]:
+                a, b = enc(s), enc(t)
+                if a is None or b is None or a == b:
+                    continue
+                w[(a, b)] += 1
+        for s, t, _ in self.rel_rows['IMPORTS']:
+            fi = self.files_by_id.get(s)
+            a = self.primary_type.get(fi.path) if fi else None
+            if a is not None and a != t and (a, t) not in w:
+                w[(a, t)] = 1
+        for (a, b), c in w.items():
+            self.add_rel('DEPENDS_ON', a, b, weight=c)
+
+    # -------------------------------------------------------------- writing
+    def write_nodes(self):
+        N = self.nodes
+        out = self.out
+
+        def w(name, header):
+            path = os.path.join(out, name)
+            f = open(path, 'w', newline='', encoding='utf-8')
+            wr = csv.writer(f)
+            wr.writerow(header)
+            return f, wr, path
+
+        def clean(s, limit=0):
+            if s is None:
+                return ''
+            s = RE_WS.sub(' ', str(s)).strip()
+            return s[:limit] if limit else s
+
+        # --- types
+        f, wr, path = w('types.csv', [':ID', ':LABEL', 'name', 'fqn', 'path', 'startLine:int',
+                                      'endLine:int', 'package', 'artifact', 'language',
+                                      'isTest:boolean', 'doc', 'superTypes'])
+        for nid, k in self.kind.items():
+            if k != 'type':
+                continue
+            label, name, qn, fp, sl, el, p = N[nid]
+            fi = self.files.get(fp)
+            labels = [TYPE_LABELS[label]]
+            if fi is not None and fi.lang:
+                labels.append(fi.lang)
+            if name.endswith('#object') or self.fqn[nid].endswith('$'):
+                labels.append('Object')
+            art = self.artifacts.get(fi.artifact, ('', ''))[0] if fi and fi.artifact is not None \
+                else ''
+            wr.writerow([nid, ';'.join(labels), name.replace('#object', ''), self.fqn[nid], fp,
+                         sl, el, fi.package if fi else '', art, (fi.lang or '') if fi else '',
+                         'true' if (p.get('is_test') or (fi and fi.is_test)) else 'false',
+                         clean(p.get('docstring'), 400),
+                         clean(', '.join(dict.fromkeys(p.get('base_classes') or [])), 400)])
+        f.close()
+        self.node_files.append(('Type', path))
+        # --- methods
+        f, wr, path = w('methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'signature', 'returnType',
+                                        'path', 'startLine:int', 'endLine:int', 'lines:int',
+                                        'complexity:int', 'isTest:boolean', 'doc'])
+        for nid, k in self.kind.items():
+            if k != 'method':
+                continue
+            label, name, qn, fp, sl, el, p = N[nid]
+            labels = []
+            par = self.parent.get(nid)
+            if par is not None and N[par][1].replace('#object', '') == name:
+                labels.append('Constructor')
+            if label == 'Function':
+                labels.append('Function')
+            wr.writerow([nid, ';'.join(labels), name, self.fqn[nid], clean(p.get('signature'), 600),
+                         clean(p.get('return_type'), 200), fp, sl, el, p.get('lines') or 0,
+                         p.get('complexity') or 0,
+                         'true' if p.get('is_test') else 'false', clean(p.get('docstring'), 400)])
+        f.close()
+        self.node_files.append(('Method', path))
+        # --- fields
+        f, wr, path = w('fields.csv', [':ID', ':LABEL', 'name', 'fqn', 'type', 'path',
+                                       'startLine:int'])
+        for nid, k in self.kind.items():
+            if k != 'field':
+                continue
+            label, name, qn, fp, sl, el, p = N[nid]
+            wr.writerow([nid, 'Variable' if label == 'Variable' else '', name, self.fqn[nid],
+                         clean(p.get('return_type'), 200), fp, sl])
+        f.close()
+        self.node_files.append(('Field', path))
+        # --- files (index + git-only paths are added by write_git)
+        self.file_rows = {}
+        for fi in self.files.values():
+            art = self.artifacts.get(fi.artifact, ('', ''))[0] if fi.artifact is not None else ''
+            self.file_rows[fi.path] = [fi.id, '', fi.path, os.path.basename(fi.path),
+                                       fi.ext, fi.package, art, fi.lang or '',
+                                       'true' if fi.is_test else 'false', 'true']
+        # --- directories
+        f, wr, path = w('directories.csv', [':ID', 'path', 'name'])
+        dir_ids = {}
+        for nid, (label, name, qn, fp, sl, el, p) in N.items():
+            if label == 'Folder':
+                wr.writerow([nid, fp, name])
+                dir_ids[fp] = nid
+        f.close()
+        self.node_files.append(('Directory', path))
+        for fi in self.files.values():
+            d = os.path.dirname(fi.path)
+            if d in dir_ids:
+                self.add_rel('CONTAINS', dir_ids[d], fi.id)
+        for d, nid in dir_ids.items():
+            pd = os.path.dirname(d)
+            if d and pd in dir_ids:
+                self.add_rel('CONTAINS', dir_ids[pd], nid)
+        # --- packages
+        f, wr, path = w('packages.csv', [':ID', 'fqn', 'name'])
+        pkgs = set()
+        for fi in self.files.values():
+            if fi.lang and fi.package:
+                parts = fi.package.split('.')
+                for i in range(1, len(parts) + 1):
+                    pkgs.add('.'.join(parts[:i]))
+        for pk in sorted(pkgs):
+            wr.writerow(['pkg:' + pk, pk, pk.rsplit('.', 1)[-1]])
+            if '.' in pk:
+                self.add_rel('CONTAINS', 'pkg:' + pk.rsplit('.', 1)[0], 'pkg:' + pk)
+        f.close()
+        self.node_files.append(('Package', path))
+        for nid, k in self.kind.items():
+            if k == 'type' and nid not in self.parent:
+                fi = self.files.get(N[nid][3])
+                if fi is not None and fi.lang and fi.package:
+                    self.add_rel('CONTAINS', 'pkg:' + fi.package, nid)
+        # --- artifacts
+        f, wr, path = w('artifacts.csv', [':ID', 'name', 'path', 'group'])
+        for d, (name, group) in sorted(self.artifacts.items()):
+            wr.writerow(['art:' + d, name, d, group])
+            pd = os.path.dirname(d)
+            while d:
+                if pd in self.artifacts:
+                    self.add_rel('CONTAINS', 'art:' + pd, 'art:' + d)
+                    break
+                if not pd:
+                    break
+                pd = os.path.dirname(pd)
+        f.close()
+        self.node_files.append(('Artifact', path))
+        for fi in self.files.values():
+            if fi.artifact is not None:
+                self.add_rel('CONTAINS', 'art:' + fi.artifact, fi.id)
+        for nid, k in self.kind.items():
+            if k == 'type' and nid not in self.parent:
+                fi = self.files.get(N[nid][3])
+                if fi is not None and fi.artifact is not None:
+                    self.add_rel('CONTAINS', 'art:' + fi.artifact, nid)
+        # --- everything else the indexer knows (routes, doc sections, decorators ...)
+        skip = set(TYPE_LABELS) | MEMBER_LABELS | {'File', 'Folder', 'Module', 'Project', 'Branch'}
+        others = defaultdict(list)
+        for nid, (label, name, qn, fp, sl, el, p) in N.items():
+            if label not in skip:
+                others['Annotation' if label == 'Decorator' else label].append(
+                    [nid, name, qn[self.plen:] if qn.startswith(self.project + '.') else qn,
+                     fp, sl])
+        for label, rows in others.items():
+            f, wr, path = w(f'other_{label}.csv', [':ID', 'name', 'qualifiedName', 'path',
+                                                   'startLine:int'])
+            wr.writerows(rows)
+            f.close()
+            self.node_files.append((label, path))
+        self._stringify_ids()
+        self.exported_ids = set(self.kind) | {fi.id for fi in self.files.values()} | \
+            set(dir_ids.values()) | {r[0] for rows in others.values() for r in rows}
+
+    def _stringify_ids(self):
+        """relate import infers the id column type per file; make every id a string."""
+        for tag, path in self.node_files:
+            tmp = path + '.tmp'
+            with open(path, newline='', encoding='utf-8') as fin, \
+                    open(tmp, 'w', newline='', encoding='utf-8') as fout:
+                rd, wr = csv.reader(fin), csv.writer(fout)
+                wr.writerow(next(rd))
+                for row in rd:
+                    if row[0].isdigit():
+                        row[0] = 'n' + row[0]
+                    wr.writerow(row)
+            os.replace(tmp, path)
+
+    def write_git(self):
+        if not self.with_git:
+            return
+        t0 = time.time()
+        try:
+            args = ['log', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
+                    '--name-only', '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s']
+            if self.max_commits:
+                args.append(f'--max-count={self.max_commits}')
+            raw = git(self.repo, *args)
+        except (subprocess.CalledProcessError, FileNotFoundError) as e:
+            log(f'git history skipped: {e}')
+            return
+        persons = {}
+        pairs = Counter()
+        touched = []
+        fc = open(os.path.join(self.out, 'commits.csv'), 'w', newline='', encoding='utf-8')
+        wc = csv.writer(fc)
+        wc.writerow([':ID', 'sha', 'subject', 'authored_at:datetime', 'files_changed:int'])
+        ncommits = 0
+        for rec in raw.split('\x1e')[1:]:
+            head, _, body = rec.partition('\n')
+            parts = head.split('\x1f')
+            if len(parts) < 5:
+                continue
+            sha, an, ae, ad, subj = parts[0], parts[1], parts[2], parts[3], parts[4]
+            paths = [p for p in body.split('\n') if p.strip()]
+            ae = ae or an or 'unknown'
+            if ae not in persons:
+                persons[ae] = an   # newest first: keeps the newest name
+            wc.writerow(['commit:' + sha, sha, subj, ad, len(paths)])
+            self.add_rel('AUTHORED', 'person:' + ae, 'commit:' + sha)
+            ncommits += 1
+            for p in paths:
+                touched.append((sha, p))
+            if 1 < len(paths) <= self.max_changeset:
+                sp = sorted(set(paths))
+                for i in range(len(sp)):
+                    for j in range(i + 1, len(sp)):
+                        pairs[(sp[i], sp[j])] += 1
+        fc.close()
+        self.node_files.append(('Commit', fc.name))
+        with open(os.path.join(self.out, 'persons.csv'), 'w', newline='', encoding='utf-8') as f:
+            wr = csv.writer(f)
+            wr.writerow([':ID', 'email', 'name'])
+            for e, n in persons.items():
+                wr.writerow(['person:' + e, e, n])
+            self.node_files.append(('Person', f.name))
+
+        def fid(path):
+            row = self.file_rows.get(path)
+            if row is None:
+                row = ['gitfile:' + path, '', path, os.path.basename(path),
+                       os.path.splitext(path)[1].lower(), '', '', '', 'false', 'false']
+                self.file_rows[path] = row
+            return row[0]
+        for sha, p in touched:
+            self.add_rel('TOUCHED', 'commit:' + sha, fid(p))
+        kept = 0
+        for (a, b), c in pairs.items():
+            if c >= self.min_cochange:
+                self.add_rel('CO_CHANGED', fid(a), fid(b), count=c)
+                kept += 1
+        self.stats['commits'] = ncommits
+        self.stats['co_changed_pairs'] = kept
+        log(f'git: {ncommits} commits, {len(touched)} touches, {kept} co-change pairs '
+            f'(of {len(pairs)}) in {time.time()-t0:.1f}s')
+
+    def write_files_csv(self):
+        path = os.path.join(self.out, 'files.csv')
+        with open(path, 'w', newline='', encoding='utf-8') as f:
+            wr = csv.writer(f)
+            wr.writerow([':ID', ':LABEL', 'path', 'name', 'extension', 'package', 'artifact',
+                         'language', 'isTest:boolean', 'present:boolean'])
+            for row in self.file_rows.values():
+                wr.writerow([('n%d' % row[0]) if isinstance(row[0], int) else row[0]] + row[1:])
+        self.node_files.append(('File', path))
+
+    def write_rels(self):
+        self.rel_files = []
+        valid = self.exported_ids
+        for typ, rows in self.rel_rows.items():
+            keys = []
+            for _, _, p in rows[:2000]:
+                for k in p:
+                    if k not in keys:
+                        keys.append(k)
+            header = [':START_ID', ':END_ID']
+            for k in keys:
+                sample = next((p[k] for _, _, p in rows[:2000] if p.get(k) is not None), '')
+                if isinstance(sample, bool):
+                    header.append(k + ':boolean')
+                elif isinstance(sample, int):
+                    header.append(k + ':int')
+                elif isinstance(sample, float):
+                    header.append(k + ':float')
+                else:
+                    header.append(k)
+            safe = re.sub(r'\W', '_', typ)
+            path = os.path.join(self.out, f'rel_{safe}.csv')
+            n = 0
+            with open(path, 'w', newline='', encoding='utf-8') as f:
+                wr = csv.writer(f)
+                wr.writerow(header)
+                for s, t, p in rows:
+                    if isinstance(s, int) and s not in valid:
+                        continue
+                    if isinstance(t, int) and t not in valid:
+                        continue
+                    row = ['n%d' % s if isinstance(s, int) else s,
+                           'n%d' % t if isinstance(t, int) else t]
+                    for k in keys:
+                        v = p.get(k)
+                        if v is None:
+                            v = ''
+                        elif isinstance(v, bool):
+                            v = 'true' if v else 'false'
+                        elif isinstance(v, str):
+                            v = RE_WS.sub(' ', v)
+                        row.append(v)
+                    wr.writerow(row)
+                    n += 1
+            self.stats['rel_' + typ] = n
+            if n:
+                self.rel_files.append((typ, path))
+
+    def run(self):
+        self.raw_rel_types = set()
+        self.load()
+        self.compute_fqns()
+        t = time.time()
+        self.map_edges()
+        self.import_edges()
+        self.depends_on()
+        log(f'mapped edges in {time.time()-t:.1f}s')
+        self.write_nodes()
+        self.write_git()
+        self.write_files_csv()
+        self.write_rels()
+        return self
+
+
+JAVA_LANG = set('''Object String Integer Long Double Float Boolean Byte Short Character Math
+System Thread Runnable Exception RuntimeException Error Throwable Class Enum Iterable Comparable
+StringBuilder Number Void Override Deprecated SuppressWarnings FunctionalInterface AutoCloseable
+IllegalArgumentException IllegalStateException NullPointerException UnsupportedOperationException
+InterruptedException CloneNotSupportedException ArithmeticException IndexOutOfBoundsException
+ClassCastException AssertionError StackOverflowError OutOfMemoryError Record Process
+ThreadLocal CharSequence Cloneable SafeVarargs Module Package Runtime StackTraceElement
+NumberFormatException ArrayIndexOutOfBoundsException ClassNotFoundException SecurityException
+NoSuchFieldException NoSuchMethodException ReflectiveOperationException Appendable Readable
+StringBuffer ClassLoader InheritableThreadLocal ThreadGroup Character Compiler'''.split())
+
+
+def is_java_lang(name):
+    return name in JAVA_LANG
