@@ -881,6 +881,40 @@ the merge now keeps every line the compiler recorded in `INVOKES.lines`
 831,081 sites, so about 690k call sites were not visible before. Without
 bytecode nothing changes: the indexer keeps one edge per pair.
 
+### Accuracy per resolution strategy (2026-12-04)
+
+Every index with bytecode records, per language and `INVOKES.strategy`,
+the share of source call edges out of compiled code that the compiler
+confirms (`meta.json: strategy_accuracy`). neo4j, one run:
+
+| Java strategy | edges | confirmed |
+| --- | --- | --- |
+| lsp_type_dispatch | 140,381 | 99% |
+| lsp_inherited_dispatch / lsp_static_call / lsp_static_import | 21,576 / 20,380 / 10,650 | 100% |
+| lsp_constructor | 12,145 | 98% |
+| suffix_match | 10,876 | 60% |
+| unique_name | 2,850 | 92% |
+| lsp_static_import_text | 2,977 | 0% (now fixed, see below) |
+
+| Scala strategy | edges | confirmed |
+| --- | --- | --- |
+| suffix_match | 24,065 | 40% |
+| unique_name | 18,201 | 57% |
+| import_map | 8,017 | 87% |
+| scala_apply | 1,444 | 96% |
+
+`lsp_static_import_text` linked a statically imported library method to any
+project method of the same name (`mock(...)` from Mockito to
+`QueryStateHelper.mock`, `assertThrows` to a test helper). It was exempt from
+the static-import check because its name starts with `lsp_`. Now the target
+must be declared by the class the static import names (explicit or `.*`):
+2,978 edges dropped, the 2 left are right, Java calls 96% -> 97% confirmed.
+This matters most without bytecode, where those edges stayed.
+
+`lsp_constructor_synth` shows 0% on 121 edges, but the samples are right
+(`new Environment(` to the constructor `Environment.Environment`); the merge
+does not confirm them for a reason not looked into.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

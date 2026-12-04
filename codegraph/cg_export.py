@@ -665,7 +665,18 @@ class Exporter:
                             st['dropped_call_name_mismatch'] += 1; self.debug_drop('dropped_call_name_mismatch', s, t, p)
                             continue
                     strategy = p.get('strategy') or ''
-                    if not strategy.startswith('lsp_'):
+                    if strategy == 'lsp_static_import_text':
+                        # matched by the name in a static import, not by type: the target
+                        # must be declared by the class that import names (on neo4j every
+                        # such edge was wrong without this: `mock` from Mockito linked to
+                        # a project method called mock)
+                        jf = jvm_file(s)
+                        owner_fqn = self.fqn.get(self.parent.get(t))
+                        if jf is not None and owner_fqn != jf.static_imports.get(li) \
+                                and owner_fqn not in jf.wild:
+                            st['dropped_call_other_static_import'] += 1; self.debug_drop('dropped_call_other_static_import', s, t, p)
+                            continue
+                    elif not strategy.startswith('lsp_'):
                         # not type-resolved: believe it only if the source's imports and
                         # the enclosing hierarchy make the target a plausible referent
                         jf = jvm_file(s)

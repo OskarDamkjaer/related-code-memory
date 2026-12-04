@@ -928,8 +928,23 @@ def merge(ex, classes):
                 if p.get('origin') == 'bytecode' or not p.get('line'):
                     p['line'] = ls[0]
 
-    ex.source_accuracy = source_accuracy(
-        idx, dropped, lambda nid: SRC_LANG.get(os.path.splitext(N[nid][3] or '')[1].lower()))
+    lang_of_node = lambda nid: SRC_LANG.get(os.path.splitext(N[nid][3] or '')[1].lower())
+    ex.source_accuracy = source_accuracy(idx, dropped, lang_of_node)
+    # how often each resolution strategy of the source graph is right, per language
+    by_strat = defaultdict(lambda: [0, 0])
+    for (s_, t_), p in idx['INVOKES'].items():
+        o = p.get('origin')
+        if isinstance(s_, int) and isinstance(t_, int) and o in ('both', 'source') \
+                and p.get('strategy') != 'bytecode':
+            by_strat[(lang_of_node(s_), p.get('strategy'))][0 if o == 'both' else 1] += 1
+    for (s_, t_) in dropped:
+        if isinstance(s_, int) and isinstance(t_, int):
+            by_strat[(lang_of_node(s_), idx['INVOKES'][(s_, t_)].get('strategy'))][1] += 1
+    ex.strategy_accuracy = {}
+    for (lang, strat), (ok, bad) in sorted(by_strat.items(), key=lambda kv: str(kv[0])):
+        if lang and strat:
+            ex.strategy_accuracy.setdefault(lang, {})[strat] = {
+                'edges': ok + bad, 'confirmed': round(ok / (ok + bad), 3)}
     for lang, gs in ex.source_accuracy.items():
         log(f'source graph against the compiler, {lang}: ' + ', '.join(
             f"{g} {v['found']:.0%} found, {v['confirmed']:.0%} confirmed" for g, v in gs.items()))

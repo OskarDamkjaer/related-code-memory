@@ -43,16 +43,14 @@ shaded classes). Scala: calls 36 / 55, reads and writes 0; supertypes were
 
 ### Name guesses without bytecode
 
-README limit: `suffix_match` calls are 30 to 60% right. With class files the
-unconfirmed ones are dropped; without them every guess stays in the graph
-with the same `INVOKES` label as a type-resolved call. In a round-two sample
-10 of 10 `unique_name` edges were wrong (`a && b` linked to an unrelated
-`&&` method).
+Measured per strategy now (`meta.json: strategy_accuracy`, see FINDINGS):
+Java name guesses are better than the README says (`unique_name` 92%,
+`suffix_match` 60% confirmed), Scala's are worse (57%, 40%). `usages`
+already lists guesses last, marked `name-match`. Leaving `unique_name` out
+by default would be wrong for Java.
 
-First step: on neo4j without bytecode, count how many answers of `usages`
-and `path` rest on a name guess. Then try either leaving `unique_name` out
-by default, or keeping the guesses but having the tools list them apart
-("possibly also: ...") so an agent knows which callers to check.
+First step: for Scala without bytecode, try dropping `suffix_match` (40%)
+and see what a `usages` answer loses on neo4j's Cypher code.
 
 ### Every call site without bytecode
 

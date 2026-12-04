@@ -105,3 +105,13 @@ Read this first after a context compaction.
   (Relate array, `;`-separated); `usages` shows `path:4,5`. neo4j: 26% of
   call edges have several sites, ~690k sites were hidden. Source-only needs
   an indexer patch (IDEAS).
+
+## 10. Accuracy per strategy; static import bug: done
+
+- `meta.json: strategy_accuracy` (per language and INVOKES.strategy).
+- Found `lsp_static_import_text` 0% on 2,977 Java edges: static imports of
+  library methods linked to same-named project methods. Fixed in
+  `map_edges`. Java calls 97% confirmed.
+- Java `unique_name` is 92% right: do not drop guesses by default.
+- Open, small: `lsp_constructor_synth` INVOKES (121) not confirmed though
+  correct.

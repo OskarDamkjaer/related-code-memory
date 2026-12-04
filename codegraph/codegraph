@@ -355,7 +355,8 @@ def cmd_index(argv):
             'timings': dict(timings, total_s=round(time.time() - t0, 1)),
             'export_stats': dict(ex.stats), 'git': not a.no_git,
             'bytecode_stale_files': getattr(ex, 'bytecode_stale_files', []),
-            'source_accuracy': getattr(ex, 'source_accuracy', {})}
+            'source_accuracy': getattr(ex, 'source_accuracy', {}),
+            'strategy_accuracy': getattr(ex, 'strategy_accuracy', {})}
     with open(p['meta'], 'w') as f:
         json.dump(meta, f, indent=1)
     os.makedirs(p['rules'], exist_ok=True)
