@@ -41,6 +41,52 @@ FINDINGS (calls 94 / 96-98; scope differs: that one left out generated and
 shaded classes). Scala: calls 36 / 55, reads and writes 0; supertypes were
 1 / 99 and are now 68 / 97 (see FINDINGS, "Scala supertypes from source").
 
+### Name guesses without bytecode
+
+README limit: `suffix_match` calls are 30 to 60% right. With class files the
+unconfirmed ones are dropped; without them every guess stays in the graph
+with the same `INVOKES` label as a type-resolved call. In a round-two sample
+10 of 10 `unique_name` edges were wrong (`a && b` linked to an unrelated
+`&&` method).
+
+First step: on neo4j without bytecode, count how many answers of `usages`
+and `path` rest on a name guess. Then try either leaving `unique_name` out
+by default, or keeping the guesses but having the tools list them apart
+("possibly also: ...") so an agent knows which callers to check.
+
+### Every call site, not only the first
+
+README limit: `INVOKES.line` is the first call site per caller/callee pair.
+`impact`, `path` and an agent about to change a signature want all of them;
+today they have to read the caller to find the others.
+
+First step: keep the sorted list of lines (`INVOKES.lines`), from source
+and from the bytecode line tables, and show them in `usages` and `path`.
+Check the size cost on neo4j (relationship count stays the same).
+
+### Dependency injection and service loading
+
+README limit: no reflection or dependency injection, so a call through an
+interface that is wired at runtime ends at the interface. `OVERRIDDEN_BY`
+covers the "any implementation" case; what is missing is which
+implementation is actually bound.
+
+First step: the cheap, declarative part. `META-INF/services/<interface>`
+files (neo4j uses ServiceLoader widely) give `(:Type)-[:PROVIDES]->(:Type)`
+edges directly. Count them on neo4j and see whether `path` can use them.
+Spring/Guice bindings only if a test repository uses them.
+
+### Library types without bytecode
+
+README limit: without class files, JDK and library types are not nodes, and
+code generated at build time is missing. `--bytecode` already accepts jars.
+
+First step: when the repository is a Maven or Gradle build, ask it for the
+dependency classpath (`mvn dependency:build-classpath`, a Gradle init
+script) and read those jars for types only (no call edges), so `hierarchy`
+and `usages` of a library type work without building the project. Index
+`target/generated-sources` when it exists.
+
 ### One node per overload
 
 Overloaded methods are one `:Method` node. With bytecode, `overloads` on the
@@ -65,6 +111,21 @@ NEW_IDEAS: SemanticDB).
 About half of the calls (ktor: 52% found, 71% right). Needs real type
 resolution in the indexer's Kotlin resolver. Lower priority than Scala until
 a Kotlin user shows up.
+
+## Git history
+
+### File history across renames
+
+README limit: commit counts per file can differ from `git log -- <path>`.
+The bigger gap behind it: `TOUCHED` is per path, so a file that was moved
+(neo4j moves packages often) has its history split between two `File`
+nodes, and "who changed this" or "what changes with this" stops at the
+move.
+
+First step: read the log with `--name-status -M` and add
+`(:File)-[:RENAMED_FROM]->(:File)` or merge the old path's commits into the
+current file. Check on neo4j how many current files have history under
+another path.
 
 ## Usefulness
 
