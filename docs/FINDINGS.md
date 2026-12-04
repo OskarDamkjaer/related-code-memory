@@ -957,6 +957,23 @@ in the background after a pull is cheap. It is not cheap enough to run
 after every edit, which is why uncommitted edits are reported per answer
 instead of triggering a rebuild.
 
+## Memory and query speed (2026-12-04)
+
+Each MCP server used to keep its own `relate serve` with the whole graph:
+1.86 GB for neo4j with bytecode. Now all MCP servers of a repository share
+one read-only `relate serve --http` (`SharedRelate` in `cg_mcp.py`): the first
+starts it detached, whoever sees a swapped store restarts it under a file
+lock, the last to exit stops it. Three concurrent sessions on neo4j, one
+run: 2.0 GB in one process instead of 5.7 GB in three, identical answers. A
+reindex during a session is picked up on the next call (checked on a small
+repository). `CODEGRAPH_SHARED=0` restores one process per session.
+
+`path` from `CheckPointerImpl.forceCheckPoint` to `FileChannel.force` takes
+3.2 s on the current graph (6 calls, 1,766 methods looked at); the 13 s
+measured in round three was on a machine running the indexer test suite.
+The first call of a session waits for the store to open (6 s on neo4j), or
+not at all when the shared server is already up.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens

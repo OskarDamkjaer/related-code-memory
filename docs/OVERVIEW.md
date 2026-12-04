@@ -36,7 +36,8 @@ is open to a person at the same time, through a shell or Neo4j Browser.
 ## Where it is weak
 
 - **Refresh** is a full rebuild, about 2 minutes on neo4j.
-- **Memory:** each open process holds the whole graph, about 1.2 GB for neo4j.
+- **Memory:** the graph process holds the whole graph, about 2 GB for neo4j
+  with bytecode; agent sessions share one.
 - **Accuracy from source:** Java misses about 6% of calls; Kotlin has about
   half, Scala calls are matched by name only. Overloads share one node.
 - **Usefulness** is shown only on questions. On code changes agents did not

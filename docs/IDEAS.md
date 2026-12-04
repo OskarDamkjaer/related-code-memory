@@ -152,23 +152,3 @@ Shapes worth comparing, from cheap to hard:
 First step: read how FalkorDB's code-graph tooling (Auryn, which `impact`
 and `stats` borrow from) updates its graph, write down which of the shapes
 it is, then try incremental git history as the cheap win.
-
-## Performance
-
-### Memory: one graph process per session
-
-Each MCP server keeps its own warm `relate serve` with the whole graph,
-1.2 GB for neo4j, 1.5 GB with bytecode. Three agent sessions and a shell on
-one repository is 5 to 6 GB.
-
-First step: one shared server per repository, started by the first session
-and reached by the others over a local socket; measure memory with three
-sessions.
-
-### `path` speed
-
-13 s on neo4j with bytecode for a 7-call chain. Fine for an agent, slow for
-a person.
-
-First step: time it per phase; try a search from both ends, or a bounded
-Cypher path query, and compare.

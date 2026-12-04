@@ -152,8 +152,10 @@ codegraph stats        # what agents called: calls, errors, time, answer size pe
 Everything opens the store read-only (Relate takes no lease for read-only
 opens), so the agent's MCP server, your shell and Neo4j Browser do not block
 each other. `codegraph index` builds a new store next to the old one and swaps
-it in; a running MCP server notices and reopens it on its next call. Each open
-process holds the graph in memory (about 1.2 GB for neo4j/neo4j).
+it in; a running MCP server notices and reopens it on its next call. All MCP
+servers of a repository share one graph process (about 2 GB for neo4j/neo4j with
+bytecode), started by the first and stopped when the last one exits; your
+shell and Neo4j Browser open their own.
 
 ## The graph
 
@@ -251,6 +253,7 @@ All optional.
 | `CODEGRAPH_AUTO_REFRESH` | `commit` | when the MCP server rebuilds by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
 | `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
+| `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository |
 
 ## Known limits
 

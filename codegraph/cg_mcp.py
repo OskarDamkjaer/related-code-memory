@@ -369,6 +369,147 @@ def _cli_query(self, statement, params, timeout):
 Relate._cli_query = _cli_query
 
 
+class SharedRelate:
+    """One read-only `relate serve --http` per store, shared by every MCP server of the
+    repository (CODEGRAPH_SHARED=1). Each server process holds the whole graph in memory
+    (about 1.9 GB for neo4j with bytecode), so N agent sessions cost N times that with
+    `Relate`, once with this. The first session to need it starts it detached; whoever
+    sees a swapped store restarts it; the last session to exit stops it."""
+
+    def __init__(self, relate_bin, p):
+        self.bin, self.p = relate_bin, p
+        self.state_file = os.path.join(p['base'], 'server.json')
+        self.lock_file = os.path.join(p['base'], 'server.lock')
+        self.clients = os.path.join(p['base'], 'clients')
+        self.state = None
+        os.makedirs(self.clients, exist_ok=True)
+        open(os.path.join(self.clients, str(os.getpid())), 'w').close()
+        import atexit
+        atexit.register(self.leave)
+
+    _stamp = Relate._stamp
+
+    @staticmethod
+    def _alive(pid):
+        try:
+            os.kill(pid, 0)
+            return True
+        except (OSError, TypeError):
+            return False
+
+    def _read_state(self):
+        try:
+            with open(self.state_file) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _usable(self, st):
+        return bool(st) and self._alive(st.get('pid')) and \
+            tuple(st.get('stamp') or ()) == tuple(self._stamp() or ())
+
+    def _ensure(self):
+        st = self._read_state()
+        if self._usable(st):
+            self.state = st
+            return
+        import fcntl
+        with open(self.lock_file, 'w') as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            st = self._read_state()                  # someone else may have just started it
+            if self._usable(st):
+                self.state = st
+                return
+            if st and self._alive(st.get('pid')):
+                try:
+                    os.kill(st['pid'], 15)            # serving a store that was swapped out
+                except OSError:
+                    pass
+            if not os.path.isdir(self.p['graph']):
+                raise RuntimeError('no graph yet; run `codegraph index` in the repository')
+            import socket
+            with socket.socket() as so:
+                so.bind(('127.0.0.1', 0))
+                port = so.getsockname()[1]
+            stamp = self._stamp()
+            log = open(os.path.join(self.p['base'], 'server.log'), 'w')
+            proc = subprocess.Popen(
+                [self.bin, 'serve', '-d', self.p['graph'], '--read-only', '--host', '127.0.0.1',
+                 '--http', str(port), '--query-timeout-secs', '60'],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                env=dict(os.environ, RELATE_TELEMETRY='0'), preexec_fn=_limit_memory)
+            token_file = self.p['graph'] + '.auth-token'
+            for _ in range(600):                     # the store opens in a few seconds
+                if proc.poll() is not None:
+                    raise RuntimeError('the graph server did not start: see ' + log.name)
+                try:
+                    import urllib.request
+                    urllib.request.urlopen(f'http://127.0.0.1:{port}/', timeout=1).read()
+                    if os.path.exists(token_file):
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.1)
+            st = {'pid': proc.pid, 'port': port, 'stamp': list(stamp or ()),
+                  'token_file': token_file}
+            with open(self.state_file + '.tmp', 'w') as f:
+                json.dump(st, f)
+            os.replace(self.state_file + '.tmp', self.state_file)
+            self.state = st
+
+    def warm(self):
+        try:
+            self._ensure()
+        except Exception:  # noqa: BLE001 - the first query reports it
+            pass
+
+    def _post(self, statement, params, timeout):
+        import base64
+        import urllib.error
+        import urllib.request
+        with open(self.state['token_file']) as f:
+            cred = base64.b64encode(f.read().strip().encode()).decode()
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.state['port']}/db/neo4j/query/v2",
+            data=json.dumps({'statement': statement, 'parameters': params}).encode(),
+            headers={'Content-Type': 'application/json', 'Authorization': 'Basic ' + cred})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout + 10) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return json.loads(e.read() or b'{}')
+
+    def query(self, statement, params=None, timeout=60):
+        for attempt in (0, 1):
+            try:
+                self._ensure()
+                doc = self._post(statement, params or {}, timeout)
+                break
+            except (OSError, ValueError) as e:
+                if attempt:
+                    raise RuntimeError(
+                        f'the graph server failed on this statement ({e}), most likely out of '
+                        f'memory (limit {_mem_gb():g} GB, CODEGRAPH_QUERY_MEM_GB). Bound '
+                        'variable-length paths: -[:T]->{1,6}, and filter the start node.')
+                self.state = None
+        if doc.get('errors'):
+            raise RuntimeError('; '.join(x.get('message', '') for x in doc['errors']))
+        data = doc.get('data') or {}
+        cols = data.get('fields', [])
+        return cols, data.get('values', []), (doc.get('timings') or {}).get('elapsed_ms', 0)
+
+    def leave(self):
+        """Stop the server when this was its last live session."""
+        try:
+            os.remove(os.path.join(self.clients, str(os.getpid())))
+            live = [c for c in os.listdir(self.clients) if c.isdigit() and self._alive(int(c))]
+            st = self._read_state()
+            if not live and st and self._alive(st.get('pid')):
+                os.kill(st['pid'], 15)
+        except OSError:
+            pass
+
+
 def compact(v):
     """Shrink whole nodes/relationships to what an agent needs."""
     if isinstance(v, dict):
@@ -979,7 +1120,7 @@ class Tools:
 
 
 def serve(repo, p, relate_bin):
-    db = Relate(relate_bin, p)
+    db = (Relate if os.environ.get('CODEGRAPH_SHARED') == '0' else SharedRelate)(relate_bin, p)
     tools = Tools(repo, p, db)
     threading.Thread(target=db.warm, daemon=True).start()
     out = sys.stdout

@@ -115,3 +115,10 @@ Read this first after a context compaction.
 - Java `unique_name` is 92% right: do not drop guesses by default.
 - Open, small: `lsp_constructor_synth` INVOKES (121) not confirmed though
   correct.
+
+## 11. Memory: shared graph server: done (default on)
+
+- `SharedRelate`: one `relate serve --read-only --http` per store,
+  server.json + flock + clients/<pid>. neo4j, 3 sessions: 2.0 GB vs 5.7 GB.
+  Swap during a session picked up. `CODEGRAPH_SHARED=0` for the old mode.
+- `path` speed: 3.2 s now; the 13 s was a loaded machine. Idea closed.
