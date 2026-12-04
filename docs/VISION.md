@@ -158,5 +158,5 @@ The results are in [FINDINGS.md](FINDINGS.md), the current state in
 - **Round three: steering and graph quality.** `codegraph install` writes
   instructions into CLAUDE.md; two indexer bugs fixed (Java calls 88% → 94%),
   field reads and writes improved, `path` added. One-run smoke tests only.
-- **Parked:** delta refresh, Kotlin type resolution, one node per overload.
-  They wait for the first outside user.
+- **Open:** delta refresh, accuracy from source, harder tasks, memory. See
+  [IDEAS.md](IDEAS.md).

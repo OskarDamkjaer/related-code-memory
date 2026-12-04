@@ -103,9 +103,8 @@ In short:
   and the best score on the one open-ended walkthrough question. That is a
   cost and convenience result, not a correctness result.
 
-Recommendation: hand it to the colleague as it is and treat their use as the
-real test. Do not expect it to make an agent more correct on tasks of this
-size; expect it to be a faster way to ask structural questions, and a store a
+Reading after round one: do not expect it to make an agent more correct on
+tasks of this size; expect it to be a faster way to ask structural questions, and a store a
 person can query and write rules against, which grep is not.
 
 ### Setup

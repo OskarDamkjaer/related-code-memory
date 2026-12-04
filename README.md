@@ -9,7 +9,8 @@ overrides, type hierarchies, what reaches a JDK method, what changes together.
 
 It is a prototype with one user so far. Where it stands and what was learned:
 [docs/OVERVIEW.md](docs/OVERVIEW.md). The measurements behind that:
-[docs/FINDINGS.md](docs/FINDINGS.md). The original goals:
+[docs/FINDINGS.md](docs/FINDINGS.md). What could come next:
+[docs/IDEAS.md](docs/IDEAS.md). The original goals:
 [docs/VISION.md](docs/VISION.md).
 
 The source parser is a fork of
@@ -22,7 +23,7 @@ not merge from upstream. What differs is listed in
 | --- | --- |
 | `codegraph/` | the tool: CLI, graph export, bytecode reader, MCP server, unit tests |
 | `codegraph/eval/` | the evaluation harness and its results (see its README) |
-| `docs/` | overview, findings, goals, indexer patches |
+| `docs/` | overview, findings, ideas, goals, indexer patches |
 | `Makefile.cbm`, `src/`, `internal/`, `vendored/`, `tests/` | the indexer (C), built into `build/c/`; `.clang-format`, `.clang-tidy` and `.cppcheck` are its lint configs from upstream |
 | `LICENSE`, `THIRD_PARTY.md` | upstream's licence and the vendored components' licences |
 
@@ -203,6 +204,8 @@ gets what source parsing cannot give and grep cannot find:
   the compiler instead of by name.
 
 The class files must come from the indexed commit; codegraph does not check.
+Older class files give wrong edges that are marked as certain (a known bug,
+see [docs/IDEAS.md](docs/IDEAS.md)).
 
 ## Staleness
 
