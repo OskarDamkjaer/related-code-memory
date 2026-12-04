@@ -96,18 +96,24 @@ process-tree and deadline tests that failed before the patches too. The other
 41 were not attributed; part of that run happened on a full disk.
 
 A full run takes about 45 minutes. One suite: `CBM_TEST_ONLY=<suite>` or
-`CBM_TEST_ONLY=<suite>:<test>` with the test runner.
+`CBM_TEST_ONLY=<suite>:<test>` with the test runner
+(`make -f Makefile.cbm build/c/test-runner`, about 20 minutes on four cores).
+
+After the cut, the suites that cover the patches were run again and pass:
+`extraction` 592, `java_type_scope` 87, `doc_mentions_jvm` 44,
+`kotlin_typed_calls` 1. The full suite was not rerun.
 
 Removing upstream's packaging and scripts breaks a few upstream tests that
 read those files from the checkout, by design. They test upstream's release
-contract, not the indexer:
+contract, not the indexer (checked after the cut: these 5 are the only
+failures in `cli`, `diagnostics` and `security`):
 
 - `tests/test_cli.c`: the supported-agent list must appear in `README.md`,
   `pkg/npm/README.md`, `docs/index.html` and `docs/llms.txt`.
 - `tests/test_diagnostics.c` `diagnostics_soak_discovers_daemon_emitted_paths`:
   reads `scripts/soak-test.sh`.
-- `tests/test_security.c`: reads `scripts/vendored-checksums.txt` and
-  `scripts/security-vendored.sh`.
+- `tests/test_security.c`, 3 tests: read or copy `scripts/vendored-checksums.txt`
+  and `scripts/security-vendored.sh`.
 
 The shell and Python scripts in `tests/` (contract checks, coverage and soak
 helpers) were run by upstream's CI, which is gone. They are kept as they were
