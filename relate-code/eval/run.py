@@ -125,6 +125,16 @@ def prepare(task, setups):
             log(f'{task["id"]}: maven prebuild rc={r.returncode} {time.time()-t0:.0f}s')
 
 
+def collect_patch(d):
+    """Write the agent's change (staged or not, e.g. after `git rm`) as patch.diff."""
+    sh(['git', '-C', d['wt'], 'add', '-A', '-N', '.'], check=False)
+    diff = sh(['git', '-C', d['wt'], 'diff', 'HEAD', '--', '.', ':(exclude)**/target/**'],
+              check=False).stdout
+    with open(os.path.join(d['out'], 'patch.diff'), 'w') as f:
+        f.write(diff)
+    return sh(['git', '-C', d['wt'], 'diff', 'HEAD', '--name-only'], check=False).stdout.split()
+
+
 def run_one(task, setup, max_turns, force=False):
     d = dirs(task, setup)
     os.makedirs(d['out'], exist_ok=True)
@@ -183,13 +193,7 @@ def run_one(task, setup, max_turns, force=False):
         'terminal': result.get('subtype') or result.get('terminal_reason'),
         'is_error': result.get('is_error'), 'answer': answer}
     if task['type'] == 'change':
-        sh(['git', '-C', d['wt'], 'add', '-A', '-N', '.'], check=False)
-        diff = sh(['git', '-C', d['wt'], 'diff', '--', '.', ':(exclude)**/target/**'],
-                  check=False).stdout
-        with open(os.path.join(d['out'], 'patch.diff'), 'w') as f:
-            f.write(diff)
-        summary['files_changed'] = sh(['git', '-C', d['wt'], 'diff', '--name-only'],
-                                      check=False).stdout.split()
+        summary['files_changed'] = collect_patch(d)
     with open(res_path, 'w') as f:
         json.dump(summary, f, indent=1)
     log(f'{task["id"]}/{setup}: done rc={rc} turns={summary["turns"]} '
@@ -198,7 +202,7 @@ def run_one(task, setup, max_turns, force=False):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=['prepare', 'run', 'all'])
+    ap.add_argument('cmd', choices=['prepare', 'run', 'all', 'repatch'])
     ap.add_argument('--tasks', default='')
     ap.add_argument('--setups', default=','.join(SETUPS))
     ap.add_argument('--max-turns', type=int, default=120)
@@ -212,6 +216,14 @@ def main():
     setups = a.setups.split(',')
     for task in tasks:
         try:
+            if a.cmd == 'repatch':   # recompute patch.diff / files_changed from the worktrees
+                for s in setups:
+                    d = dirs(task, s)
+                    rp = os.path.join(d['out'], 'result.json')
+                    if task['type'] == 'change' and os.path.exists(rp):
+                        res = json.load(open(rp))
+                        res['files_changed'] = collect_patch(d)
+                        json.dump(res, open(rp, 'w'), indent=1)
             if a.cmd in ('prepare', 'all'):
                 prepare(task, setups)
             if a.cmd in ('run', 'all'):

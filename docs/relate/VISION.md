@@ -167,6 +167,57 @@ setup doesn't clearly win on a codebase this size, that's worth knowing too.
 Beyond what can be measured here, the real test is whether our colleague
 reaches for it without being told to. That one is his to answer.
 
+## Extended validation
+
+*Added after the first evaluation round. The first batch of questions mostly
+tied across the three setups because grep handles them, so the comparison
+above needs two more legs before the verdict means much.*
+
+**Check the graph against bytecode.** Compiled classes are exact ground
+truth for a JVM codebase: the compiler has already resolved every call,
+supertype and field access, and this is what jQAssistant reads. Build some
+neo4j modules, extract those facts with `javap`, and compare them with the
+graph built at the same commit:
+
+- Precision and recall for type coverage, `EXTENDS`/`IMPLEMENTS`, `INVOKES`
+  and `CREATES`, for Java at least. Break `INVOKES` down by how the indexer
+  resolved the call, so it is visible which kinds of edges can be trusted.
+- Say what the comparison cannot see (lambdas, anonymous classes, overloads
+  collapsed into one node, Scala name mangling) instead of counting those
+  as errors or silently dropping them.
+- Use the result: fix what is cheap to fix in the export, and list the rest
+  as known gaps with their size. The numbers answer "how far is this from a
+  jQAssistant-grade graph", which is what bets 1 and 3 rest on.
+
+This needs no agent runs, so it should be a script that can be repeated
+after every change to the indexer or the export.
+
+**A second batch of harder questions.** Upstream's evaluation plan sorts
+developer questions by the Sillito et al. taxonomy: finding a starting
+point, building on it (callers, implementors), understanding a subgraph,
+and questions across subgraphs. The first batch sits mostly in the second
+group. Add four to six neo4j questions from the last two groups, the kind
+where one grep is not enough: multi-hop reachability ("which public entry
+points can reach X"), architecture ("which modules depend on the internals
+of Y"), code joined with history. Same rules as before: answers checkable
+against ground truth that does not come from the graph (bytecode, source
+text, git), questions fixed before any run, all results kept. Mark this
+batch as chosen after seeing the first one.
+
+**Know which change tasks can discriminate.** For each change task, run the
+real commit's tests both on the untouched parent and on the real commit. A
+task whose tests pass on the parent cannot tell a correct change from no
+change; report it, and judge those tasks on files changed and compilation
+only.
+
+**Report quality, speed and cost separately,** per task and setup. A cheaper
+run with the same answer is a cost result, not a correctness result.
+
+Upstream's own benchmarks (`docs/BENCHMARK.md`, `docs/EVALUATION_PLAN.md`)
+are not reused as they are: they exercise tools on small repositories
+without independent ground truth, and give the graph agent per-question
+tool hints. Here all setups get the same prompt.
+
 ## Things we already know to watch
 
 - Scala calls are matched by name only. codebase-memory-mcp has no Scala type
