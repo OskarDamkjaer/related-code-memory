@@ -200,3 +200,7 @@ Read this first after a context compaction.
   not) 19 errors. Limit: untouched dependent modules are not compiled.
 - Running TESTS_OK=1, graph vs hook, 2 runs each (scratchpad/comp.sh,
   log /home/user/work/light/comp-run.log).
+- (item 15 cont.) Constructor calls: `new X()` resolved to the class gave
+  CREATES only; export now adds INVOKES to the constructor (ctor_of_new:*).
+  +3,727 found (90.5 -> 91.9%), new edges 96-98% confirmed. Lambdas on the
+  line: only 840, dropped.

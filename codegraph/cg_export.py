@@ -634,6 +634,11 @@ class Exporter:
         cur = self.db.execute("select source_id,target_id,type,properties from edges where type "
                               "not in ('INHERITS','IMPLEMENTS','OVERRIDE','DEFINES',"
                               "'DEFINES_METHOD','IMPORTS','CONTAINS_FILE','CONTAINS_FOLDER')")
+        ctor_of = {}                   # type id -> its constructor node (overloads share it)
+        for nid, k in self.kind.items():
+            pid = self.parent.get(nid)
+            if k == 'method' and pid is not None and N[nid][1] == N[pid][1]:
+                ctor_of.setdefault(pid, nid)
         seen = set()
         for s0, t, typ, props in cur:
             if s0 not in N or t not in N:
@@ -712,6 +717,17 @@ class Exporter:
                     if t2 is None:
                         continue
                     out = ('CREATES', s, t2, extra)
+                    # `new X(...)` resolved to the class: the compiler also calls X's
+                    # constructor, and `usages` of a constructor lists INVOKES. All
+                    # overloads share one node, so the class's constructor node is it.
+                    ctor = ctor_of.get(t2)
+                    if ctor is not None and ctor != s:
+                        key = ('INVOKES', s, ctor, extra.get('line'))
+                        if key not in seen:
+                            seen.add(key)
+                            self.add_rel('INVOKES', s, ctor, **dict(
+                                extra, strategy='ctor_of_new:' + (extra.get('strategy') or '')))
+                            st['invokes_ctor_of_new'] += 1
                 elif tk == 'field':
                     continue
                 else:

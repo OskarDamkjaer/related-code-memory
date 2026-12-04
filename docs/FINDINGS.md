@@ -439,6 +439,22 @@ is unexplained; its own gain is therefore not trusted. From the run before
 the Mockito change to the run after the pattern change, both normal: Java
 calls found 225,017 -> 226,854 (+1,837), confirmed 97.6% -> 97.8%.
 
+### Constructor calls from `new` (2026-12-04)
+
+The largest single group of Java calls source missed on neo4j was plain
+`new X(...)`: 2,733 of the 25,519 missing caller/callee pairs. The indexer
+resolves most `new X(...)` to the class X (strategies `same_module`,
+`suffix_match`), and the export turned that into `CREATES` only; the
+compiler records a call to X's constructor too, and `usages` of a
+constructor reads INVOKES. The export now also writes INVOKES to the class's
+constructor node (overloads share it) for those, strategy
+`ctor_of_new:<original>`.
+
+neo4j with bytecode, export only (`--reuse-index`), one run: Java calls found
+226,854 -> 230,581 (+3,727; 90.5% -> 91.9%), confirmed 97.8% unchanged. The
+new edges are confirmed 98% (`same_module`, 2,385), 97% (`suffix_match`,
+1,193) and 96% (`qualified_suffix`, 251).
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code
