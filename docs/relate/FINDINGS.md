@@ -27,9 +27,10 @@ raw results in [`relate-code/eval/`](../../relate-code/eval/).
   the graph is stale, and Kotlin and Scala were measured. With bytecode the
   call graph is the compiler's: receiver types, overloads, calls into the
   JDK, Scala and Kotlin calls. Without it the graph has 52% of Kotlin calls
-  and 28 to 48% of Scala calls, and many of those are wrong. Whether an
-  agent does better with this has not been measured yet; a question batch
-  for it is prepared.
+  and 28 to 48% of Scala calls, and many of those are wrong. For an
+  agent with a shell this bought speed, not correctness: on five questions
+  picked for it, the bytecode graph gave the same answers at about half the
+  cost and time (batch 3).
 - **What the graph did buy:** fewer tokens and tool calls on hierarchy and
   usage questions (Q3: 1 graph call and $0.05 against 5 calls and $0.13),
   and the best score on the one open-ended walkthrough question. That is a
@@ -502,14 +503,16 @@ files within 3 calls, in about 1 s. The idea is from FalkorDB's Auryn, as is
 took and how large the answers were (no arguments or answers are stored).
 `impact` has not been through the agent evaluation.
 
-A rebuild is a full rebuild: on neo4j (4 cores) 58 s indexing, 49 s export,
-18 s import, about 2 minutes, plus about 40 s for the bytecode merge when
-class files are used (javap output is cached per jar, so only rebuilt jars
-are read again). I kept the full rebuild instead of patching the store per
-file: cross-file edges are resolved globally in the export, and two minutes
-in the background after a pull is cheap. It is not cheap enough to run after
-every edit, which is why uncommitted edits are reported per answer instead
-of triggering a rebuild.
+A rebuild is a full rebuild of export and import. Measured on neo4j with
+bytecode (4 cores, javap output cached): 1 min 44 s, of which 5 s for the
+indexer (it re-parses only changed files), 75 s for the export (22 s of
+that git history, 8 s the bytecode merge) and 22 s for the import. A first
+index from nothing adds about a minute of parsing and 4 to 5 minutes of
+javap. I kept the full rebuild instead of patching the store per file:
+cross-file edges are resolved globally in the export, and under two minutes
+in the background after a pull is cheap. It is not cheap enough to run
+after every edit, which is why uncommitted edits are reported per answer
+instead of triggering a rebuild.
 
 ## Relate: what was found
 
@@ -523,8 +526,14 @@ Issues, in order of how much they cost:
    "Only MATCH queries are allowed for read-query", although they only read
    and the CLI runs them. Agents write such queries. Worked around in
    `cg_mcp.py` by falling back to the CLI for that error.
-2. **Memory per reader.** Each process holds the whole graph (1.2 GB for
-   neo4j). Fine for one agent and one person, not for many.
+2. **Memory per reader, and no ceiling on a query.** Each process holds the
+   whole graph (1.2 GB for neo4j, 1.5 GB with bytecode). One statement an
+   agent wrote, `(i:Type)-[:IMPLEMENTS|EXTENDS*1..]-(t:Type)` with no
+   direction and no upper bound, grew the process to 11 GB until the kernel
+   killed it. Relate has no memory limit per query and the 60 s timeout
+   came too late. `cg_mcp.py` now caps the address space of its Relate
+   child (half of physical memory by default, `CODEGRAPH_QUERY_MEM_GB`),
+   restarts it, and answers with how to bound the path.
 3. **Cold open takes 4 to 9 s** per CLI call, so the MCP server keeps a warm
    `relate serve` child process.
 4. `relate import` only creates new stores (no incremental update), needs

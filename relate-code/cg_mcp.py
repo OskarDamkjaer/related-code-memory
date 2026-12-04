@@ -195,6 +195,29 @@ TOOLS = [
 ]
 
 
+def _mem_gb():
+    """Address-space cap for the graph process, so that one runaway statement cannot take the
+    machine down. Default: half of physical memory, at least 4 GB."""
+    try:
+        return float(os.environ['CODEGRAPH_QUERY_MEM_GB'])
+    except (KeyError, ValueError):
+        pass
+    try:
+        return max(4.0, os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') / 2 ** 31)
+    except (ValueError, OSError):
+        return 4.0
+
+
+def _limit_memory():
+    try:
+        import resource
+        n = int(_mem_gb() * 2 ** 30)
+        if n > 0:
+            resource.setrlimit(resource.RLIMIT_AS, (n, n))
+    except Exception:  # noqa: BLE001 - not available on this platform: run without the cap
+        pass
+
+
 class Relate:
     """One warm read-only relate process, restarted when the store is replaced."""
 
@@ -225,7 +248,8 @@ class Relate:
         self.proc = subprocess.Popen(
             [self.bin, 'serve', '-d', self.p['graph'], '--read-only', '--mcp', 'stdio'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=dict(os.environ, RELATE_TELEMETRY='0'), text=True, bufsize=1)
+            env=dict(os.environ, RELATE_TELEMETRY='0'), text=True, bufsize=1,
+            preexec_fn=_limit_memory)
         self._rpc('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
                                  'clientInfo': {'name': 'codegraph', 'version': '0'}})
         self.proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
@@ -239,7 +263,11 @@ class Relate:
         while True:
             line = self.proc.stdout.readline()
             if not line:
-                raise RuntimeError('relate exited unexpectedly')
+                raise RuntimeError(
+                    'the graph process died on this statement, most likely out of memory '
+                    f'(limit {_mem_gb():g} GB, CODEGRAPH_QUERY_MEM_GB). Variable-length paths '
+                    'without a direction or an upper bound explode: write -[:T]->{1,6} or '
+                    '<-[:T]-+ instead of -[:T*]-, and filter the start node by fqn.')
             try:
                 msg = json.loads(line)
             except ValueError:

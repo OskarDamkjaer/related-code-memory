@@ -136,6 +136,10 @@ was dirty, so codegraph knows exactly which source files differ now.
   on neo4j without bytecode; javap adds to that only when class files changed,
   its output is cached per jar or class directory).
 
+A runaway query cannot take the machine down: the graph process is capped at
+half of physical memory (`CODEGRAPH_QUERY_MEM_GB` to change it) and restarted
+when a statement hits the cap.
+
 ## Architecture rules
 
 A rule is a Cypher file that returns the violations. Put rules in
