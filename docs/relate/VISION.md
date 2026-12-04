@@ -1,182 +1,112 @@
-# cbm-relate: a code graph for JVM projects, in Relate
+# A code graph in Relate: something like this
 
-*Working name. A vision sketch, not a plan.*
+*A sketch of where this could go. Everything below is "something like this",
+not a specification. The details are for whoever builds it to discover.*
 
-## The idea in one paragraph
+## The picture
 
-`cbm-relate` turns a Java, Kotlin or Scala repository into a property graph
-stored in [Relate](https://github.com/relatedb/relate), Neo4j's embedded
-Cypher database. It takes the source indexer from codebase-memory-mcp (CBM)
-and drops everything else: the SQLite store, the home-made Cypher-to-SQL
-engine, the web UI, the test-impact machinery and the daemon. The result is one
-binary that indexes code, keeps the graph fresh while you work, and gives
-agents and humans full Cypher 25 over it. The schema is close to
-jQAssistant's, so architecture rules written for jQAssistant carry over, and
-code joins with git history and documentation in the same graph.
+You open a large JVM codebase, say the public
+[neo4j/neo4j](https://github.com/neo4j/neo4j) repository. Next to it sits a
+graph of that code: packages, types, methods, who calls what, who extends
+what, which files change together, who touched them. The graph lives in
+[Relate](https://github.com/relatedb/relate), Neo4j's embedded Cypher
+database, so it's a file on disk, there's no server to run, and the full
+Cypher language is available against it.
 
-## What it feels like to use
+Your coding agent uses that graph the way you would use an IDE's "find
+usages" and "type hierarchy", except it can ask any question Cypher can
+express. "What breaks if I change this signature?" becomes one query instead
+of twenty greps and a pile of file reads. The IntelliJ MCP keeps doing what
+it's good at: the actual edits and refactorings. The graph tells the agent
+where to look and what is affected.
 
-```bash
-# macOS or Linux, one binary (Relate is linked in, nothing else to run)
-brew install cbm-relate            # or curl | bash
+When you're done with the agent, the graph is still there. You can query it
+yourself, draw it, or write rules against it: "the kernel must not depend on
+the procedure API", "nothing outside this package calls that internal
+class". That's the jQAssistant idea, and the old architecture-documentation
+work could pick up again on top of it.
 
-cd ~/src/my-service
-cbm-relate index                   # writes .cbm/graph.rl next to the repo
-cbm-relate query "MATCH (c:Class)-[:EXTENDS*]->(:Class {name:'AbstractController'}) RETURN c.fqn"
-cbm-relate check                   # runs the architecture rules in .cbm/rules/
-cbm-relate mcp                     # MCP server over stdio for Claude Code, Cursor, IntelliJ
-```
+## The bets
 
-In Claude Code you register it once (`claude mcp add cbm-relate -- cbm-relate
-mcp`). The agent then asks "who calls `OrderService.cancel` and which of those
-paths are untested?" and gets an answer from one Cypher query instead of
-twenty greps. The IntelliJ MCP stays responsible for edits and refactorings.
-cbm-relate tells the agent *where* and *what is affected*; IntelliJ does the
-change.
+These are the ideas worth testing. How each is realized is open.
 
-The store is an ordinary Relate store. Stop the server and you can open it with
-the `relate` CLI, the Python package or a notebook, and use `neo4j-viz` to draw it.
+1. **Reuse a good indexer, swap the database.** codebase-memory-mcp already
+   parses Java, Kotlin and Scala with tree-sitter and resolves Java and Kotlin
+   calls with type information. Its weak part, for this purpose, is that it
+   stores everything in SQLite and implements its own subset of Cypher.
+   Relate offers real Cypher, full-text and vector indexes, and a C API that
+   the C indexer could link against.
+2. **Small surface, full query language.** Instead of many special-purpose
+   tools, an agent gets Cypher plus a handful of shortcuts for the questions
+   it asks constantly. Which shortcuts those are should come from watching
+   agents work, not from guessing up front.
+3. **A familiar schema.** If the graph looks roughly like jQAssistant's, rules
+   and habits carry over.
+4. **Code joined with everything around it.** Relate already has importers for
+   git history and file trees. If code nodes share a key with those (the file
+   path is the obvious candidate), questions can span code, history and
+   documentation.
 
-## What is in the box
+## Schema ideas
 
-| Part | Where it comes from |
-|------|--------------------|
-| Tree-sitter parsing for Java, Kotlin, Scala (and the other languages CBM parses, at no extra cost) | CBM, unchanged |
-| Type-aware call resolution for Java and Kotlin (overloads, generics, lambdas, extension functions, companion objects) | CBM's "Hybrid LSP", unchanged |
-| Build-file awareness: Gradle, Maven, sbt modules become `:Module` nodes with `DEPENDS_ON` | CBM extraction, extended for sbt |
-| File watcher with incremental reindex (only changed files are rewritten) | CBM, rewired to Relate |
-| Storage, transactions, full-text and vector indexes, Cypher 25 | Relate via its C API |
-| MCP server | small, new; seven tools |
-| Architecture rules (`cbm-relate check`) | new; jQAssistant-style Cypher rules |
-| Git history and file tree in the same graph | Relate's `git-to-graph` and `fs-to-graph` importers |
-
-What is deliberately gone: the web UI, the per-test coverage and Smart CI work,
-the session daemon, the 46 agent installers (only Claude Code and a
-generic MCP config remain), and CBM's own vector code (Relate's vector index
-replaces it).
-
-## The graph
-
-The model is source-level, and its JVM part is shaped like jQAssistant's
-so that existing rules carry over with little or no change.
+Illustration only, to make the picture concrete:
 
 ```
-(:Module {name, buildTool})-[:CONTAINS]->(:Package {fqn})-[:CONTAINS]->(:Type)
+(:Package)-[:CONTAINS]->(:Type:Class)-[:DECLARES]->(:Method)
+(:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)
+(:Type)-[:DEPENDS_ON]->(:Type)
+(:Method)-[:INVOKES]->(:Method)
 (:File {path})-[:DECLARES]->(:Type)
 
-(:Type:Class | :Type:Interface | :Type:Enum | :Type:Annotation | :Type:Record
- | :Type:Object | :Type:Trait)
-   {fqn, name, visibility, abstract, final, firstLineNumber, lastLineNumber}
-
-(:Type)-[:DECLARES]->(:Method {signature, name, visibility, static, ...})
-(:Type)-[:DECLARES]->(:Field {name, signature, visibility, static, ...})
-(:Type)-[:EXTENDS]->(:Type)
-(:Type)-[:IMPLEMENTS]->(:Type)
-(:Type)-[:DEPENDS_ON {weight}]->(:Type)
-(:Method)-[:INVOKES {lineNumber}]->(:Method)
-(:Method)-[:OVERRIDES]->(:Method)
-(:Method)-[:READS|WRITES {lineNumber}]->(:Field)
-(:Method)-[:THROWS]->(:Type)
-(:Type|Method|Field)-[:ANNOTATED_BY]->(:Annotation)-[:OF_TYPE]->(:Type)
-(:Method)-[:TESTS]->(:Method)
-```
-
-Every code node also carries a language label (`:Java`, `:Kotlin` or `:Scala`)
-and a shared base label `:Code`. With `--jqa-compat`, all JVM nodes also get
-`:Java`, so jQAssistant rules that match `(:Java:Type)` run unchanged across
-Kotlin and Scala too.
-
-`(:File {path})` is the join point. Relate's `git-to-graph` uses the same key,
-so after `cbm-relate index --with-git` the store also holds
-
-```
+// from Relate's git importer, joined on File.path
 (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)
-(:File)-[:CO_CHANGED {count}]->(:File)
+(:File)-[:CO_CHANGED]->(:File)
 ```
 
-and ADRs or other Markdown docs become `(:Document)-[:MENTIONS]->(:Type|Method)`.
-
-Indexes created on every store: unique `fqn` per type and method, full-text
-over names, signatures and doc comments, a vector index over code embeddings,
-and a range index on `File.path`.
-
-## MCP tools
-
-Seven tools, down from CBM's 17. Two of them pass Cypher straight through; the
-rest are shortcuts for what agents ask most often.
-
-| Tool | What it does |
-|------|--------------|
-| `get_schema` | Labels, relationship types and properties, plus ten example queries for this schema |
-| `read_cypher` | Any read-only Cypher 25 query |
-| `search` | One box: full-text and vector search over names, signatures and doc comments |
-| `trace` | Callers or callees of a method, 1 to 15 hops, optionally across overrides and interfaces |
-| `get_source` | Source of a type or method by `fqn` (graph lookup, then a file read) |
-| `outline` | Declarations of one file or package |
-| `index` | Index or reindex a repository; reports what changed |
-
-The agent skill that ships with it is mostly Cypher recipes for this schema,
-not tool documentation.
-
-## Questions it answers
+The kind of question that becomes cheap:
 
 ```cypher
-// Who can reach this method, up to 6 hops, excluding tests?
-MATCH p = (caller:Method)-[:INVOKES]->{1,6}(m:Method {fqn: $fqn})
-WHERE NOT caller:Test
-RETURN p
-
-// Classes that change together with OrderService but have no static dependency on it
+// Files that change together with this class but have no static dependency on it
 MATCH (a:File)-[cc:CO_CHANGED]->(b:File)-[:DECLARES]->(t:Type),
-      (a)-[:DECLARES]->(:Type {name: 'OrderService'})
-WHERE cc.count > 5 AND NOT (t)-[:DEPENDS_ON]-(:Type {name: 'OrderService'})
+      (a)-[:DECLARES]->(target:Type {name: $name})
+WHERE NOT (t)-[:DEPENDS_ON]-(target)
 RETURN t.fqn, cc.count ORDER BY cc.count DESC
-
-// Hotspots: high fan-in, touched often, by many people
-MATCH (t:Type)<-[:DEPENDS_ON]-(d:Type)
-WITH t, count(d) AS fanIn
-MATCH (t)<-[:DECLARES]-(:File)<-[:TOUCHED]-(c:Commit)<-[:AUTHORED]-(p:Person)
-RETURN t.fqn, fanIn, count(DISTINCT c) AS commits, count(DISTINCT p) AS authors
-ORDER BY fanIn * commits DESC LIMIT 20
 ```
 
-## Architecture rules
+## How we find out whether it's worth it
 
-`.cbm/rules/` holds Cypher files in the jQAssistant style: *concepts* add
-labels (for example, mark everything under `..api..` as `:Api`), and
-*constraints* return violations. `cbm-relate check` runs them, prints the
-violations and exits non-zero, so the same rules run locally, in CI, and as an
-MCP tool the agent calls before it proposes a change.
+Compare two agents on the same codebase, neo4j/neo4j: one with access to the
+graph and one without, which only has the usual search and file reads. Give
+both the same tasks and measure:
 
-```cypher
-// constraint: domain must not depend on infrastructure
-MATCH (d:Type:Domain)-[:DEPENDS_ON]->(i:Type:Infrastructure)
-RETURN d.fqn AS violator, i.fqn AS dependency
-```
+- **Questions:** how long it takes, how many tool calls and tokens, and
+  whether the answer is right. For example: "who calls X?", "what implements
+  this interface across modules?", "what would a change to this signature
+  affect?", "how does a query get from parsing to execution?".
+- **Changes:** how long it takes to make a given change correctly. For
+  example: rename or change the signature of a widely used method, move a
+  class between modules, remove a dependency between two packages. Check the
+  result by building it and running the relevant tests.
 
-Because the rules are just Cypher over a jQAssistant-shaped schema, existing
-jQAssistant rule sets are a starting point rather than something to rewrite.
+If the agent with the graph isn't clearly faster or more correct on a
+codebase this size, that's the answer too. The tasks themselves are worth
+choosing with someone who knows the neo4j code well, so they reflect real work.
 
-## What it is not, and known gaps
+## Things we already know to watch
 
-- **Source-level, not bytecode.** jQAssistant reads compiled classes and sees
-  every resolved call. cbm-relate reads source: Java and Kotlin calls are
-  type-resolved, Scala calls are only name-based (CBM has no Scala type
-  resolver), and calls through reflection, DI containers or generated code
-  will be missing. A later option is an importer for jQAssistant's own bytecode
-  scan as a second source of truth.
-- **One process per store.** While the MCP server runs, it owns the store; other
-  tools query through it or wait.
-- **One repository per store.** Several repositories in one graph would need
-  a parent store or cross-store queries, which Relate does not have.
-- **Relate is young** (1.x). Expect gaps in Cypher coverage and speed that
-  still has to be measured on large codebases.
+- Scala calls are matched by name only. codebase-memory-mcp has no Scala type
+  resolver, so Scala parts of the graph will be less precise.
+- Source-level analysis misses calls made through reflection, dependency
+  injection or generated code. jQAssistant reads bytecode and doesn't have that
+  gap. Importing bytecode as well is one possible answer.
+- Only one process can have a Relate store open at a time. That shapes how
+  indexing, agents and humans share the graph.
+- Relate is young (1.x). We don't know yet how it performs on a codebase the size
+  of neo4j.
 
-## Open questions
+## Left open on purpose
 
-1. Is `--jqa-compat` (everything JVM is `:Java`) the right default, or should
-   compatibility be opt-in?
-2. Should the store live next to the repo (`.cbm/graph.rl`, easy to find and
-   delete) or in a cache directory (keeps the working tree clean)?
-3. Is a bytecode importer worth it early, given that it closes the Scala and
-   generated-code gaps?
+The name, the commands, the tools, the exact schema, where the store lives,
+how indexing stays fresh, how rules are written, and what gets cut from
+codebase-memory-mcp. All of that is for whoever builds it, ideally guided
+by what the evaluation shows.
