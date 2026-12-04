@@ -3,6 +3,19 @@
 *A sketch of where this could go. Everything below is "something like this",
 not a specification. The details are for whoever builds it to discover.*
 
+## What this is for
+
+A prototype to hand to one person: a colleague who uses codebase-memory-mcp
+together with the IntelliJ MCP today and asked whether the same thing could
+exist on Relate. The realistic outcomes are "tried it, kept using it" or
+"tried it, didn't like it", and both are fine. If he keeps using it, it gets
+rewritten into something maintainable afterwards.
+
+That means: working beats clean. Shortcuts, rough edges and drifting away
+from upstream are all acceptable, as long as he can install it, point it at
+a codebase and use it with his agent in a few minutes. Don't spend effort on
+maintainability, upstream mergeability or polish beyond that.
+
 ## The picture
 
 You open a large JVM codebase, say the public
@@ -30,22 +43,51 @@ work could pick up again on top of it.
 
 These are the ideas worth testing. How each is realized is open.
 
-1. **Reuse a good indexer, swap the database.** codebase-memory-mcp already
-   parses Java, Kotlin and Scala with tree-sitter and resolves Java and Kotlin
-   calls with type information. Its weak part, for this purpose, is that it
-   stores everything in SQLite and implements its own subset of Cypher.
-   Relate offers real Cypher, full-text and vector indexes, and a C API that
-   the C indexer could link against.
+1. **Reuse a good indexer, get the graph into Relate.** codebase-memory-mcp
+   already parses Java, Kotlin and Scala with tree-sitter and resolves Java
+   and Kotlin calls with type information. Its weak part, for this purpose,
+   is that it stores everything in SQLite and implements its own subset of
+   Cypher. Relate offers real Cypher, full-text and vector indexes, and a C
+   API. What matters is that the graph ends up in Relate and is queried
+   there. Whether the indexer writes to Relate directly or the existing
+   store is exported into it is open; take whichever works soonest.
 2. **Small surface, full query language.** Instead of many special-purpose
    tools, an agent gets Cypher plus a handful of shortcuts for the questions
    it asks constantly. Which shortcuts those are should come from watching
    agents work, not from guessing up front.
-3. **A familiar schema.** If the graph looks roughly like jQAssistant's, rules
-   and habits carry over.
+3. **A familiar schema.** If the graph looks roughly like jQAssistant's,
+   habits carry over. Only roughly: jQAssistant reads bytecode and this reads
+   source, so existing rules won't run unchanged. Where the two pull apart,
+   a graph the indexer can fill accurately wins over matching jQAssistant.
 4. **Code joined with everything around it.** Relate already has importers for
    git history and file trees. If code nodes share a key with those (the file
    path is the obvious candidate), questions can span code, history and
    documentation.
+
+If the bets conflict, the first one decides: a correct graph in Relate that
+an agent can query is the core, the rest builds on it.
+
+## Scope
+
+- **JVM first.** Java and Kotlin are what gets attention, Scala as far as the
+  indexer already takes it. The other languages the indexer supports stay in
+  and may keep working, but don't spend real work on them and don't let them
+  hold anything up.
+- **Nothing has to be removed.** The web UI and other extras can stay if they
+  don't get in the way. Cut only what blocks progress.
+- **The graph must be usable by a person as well as by the agent.** Only one
+  process can have a Relate store open at a time, so "the agent has it open"
+  and "I want to run a query myself" collide. That needs an answer, not just
+  a note.
+
+## Find out early
+
+Before building much, get the thinnest possible path working end to end on
+neo4j/neo4j: index it, get the graph into Relate, answer one real question
+with Cypher. Relate is young and nobody knows yet how it behaves at this
+size. If it can't hold the graph, or indexing and queries are too slow to be
+usable, stop and write down what was found. That is a valid result, and more
+useful than a polished tool on a toy codebase.
 
 ## Schema ideas
 
@@ -75,24 +117,55 @@ RETURN t.fqn, cc.count ORDER BY cc.count DESC
 
 ## We know the vision is fulfilled when
 
-Two agents get the same tasks on the same codebase, neo4j/neo4j. One has the
-graph; the other has only the usual search and file reads. The agent with the
-graph clearly wins:
+The same agent gets the same tasks on neo4j/neo4j in three setups:
+
+1. only the usual search and file reads,
+2. upstream codebase-memory-mcp as it is today,
+3. the Relate-backed graph.
+
+The second setup is the one that matters most. A code graph beating grep is
+already believed; the question is whether Relate adds something over what
+our colleague already uses.
+
+**The tasks come from the repository's own history.** Pick commits from the
+public neo4j/neo4j history that represent real work: a signature change to a
+widely used method, a class moved between modules, a dependency between two
+packages removed, a bug fixed across several files. For each, check out the
+parent commit, hand the agent the task as the commit describes it, and
+compare what it produces with what the commit actually did, plus building
+and running the relevant tests. Add a few pure questions with answers that
+can be checked against the code ("who calls X?", "what implements this
+interface across modules?", "how does a query get from parsing to
+execution?").
+
+Some care is needed for this to mean anything:
+
+- The graph must be built at the parent commit. The git history in the graph
+  must not contain the commit being redone or anything after it.
+- Choose the tasks before running them, and keep all of them in the results,
+  including the ones where the graph lost or made no difference.
+- A dozen or so tasks of mixed size is enough. Each should be small enough
+  that the relevant tests can actually be built and run.
+- If the public history turns out to be unsuitable (squashed dumps, commits
+  too large to redo), say so and fall back to tasks written by hand, clearly
+  marked as such.
+
+The vision is fulfilled when the third setup clearly beats the first and is
+at least as good as the second, with something the second can't do at all:
 
 - **Questions get answered faster and more correctly,** with fewer tool calls
-  and tokens. For example: "who calls X?", "what implements this interface
-  across modules?", "what would a change to this signature affect?", "how
-  does a query get from parsing to execution?".
-- **Changes are done sooner and are right the first time,** checked by
-  building and running the relevant tests. For example: change the signature
-  of a widely used method, move a class between modules, or remove a
-  dependency between two packages.
-- **People reach for it without being told to,** for questions and rules that
-  were too tedious to answer before.
+  and tokens.
+- **Changes are done sooner and are right the first time,** closer to what
+  the real commit did, with the build and tests passing.
+- **Some tasks only work with full Cypher,** for example ones that join code
+  with history, or that need a query the upstream Cypher subset can't
+  express.
 
-If the agent with the graph doesn't clearly win on a codebase this size,
-that's worth knowing too. The tasks are best chosen together with someone who
-knows the neo4j code well, so they reflect real work.
+Report the numbers per task and per setup, not just a verdict. If the Relate
+setup doesn't clearly win on a codebase this size, that's worth knowing too.
+
+Beyond what can be measured here, the real test is whether our colleague
+reaches for it without being told to. That one is his to answer.
 
 ## Things we already know to watch
 
@@ -101,14 +174,15 @@ knows the neo4j code well, so they reflect real work.
 - Source-level analysis misses calls made through reflection, dependency
   injection or generated code. jQAssistant reads bytecode and doesn't have that
   gap. Importing bytecode as well is one possible answer.
-- Only one process can have a Relate store open at a time. That shapes how
-  indexing, agents and humans share the graph.
-- Relate is young (1.x). We don't know yet how it performs on a codebase the size
-  of neo4j.
+- The agent being evaluated may know neo4j from its training. That affects
+  all three setups equally, but it makes old, famous commits poor tasks.
+- Building and testing neo4j is heavy. If the environment can't do it,
+  say so rather than quietly dropping the build-and-test part of the
+  evaluation.
 
 ## Left open on purpose
 
 The name, the commands, the tools, the exact schema, where the store lives,
-how indexing stays fresh, how rules are written, and what gets cut from
-codebase-memory-mcp. All of that is for whoever builds it, ideally guided
-by what the evaluation shows.
+how indexing stays fresh, how rules are written, how the graph gets into
+Relate, and how people and agents share the store. All of that is for
+whoever builds it, ideally guided by what the evaluation shows.
