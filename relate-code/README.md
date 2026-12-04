@@ -108,7 +108,7 @@ gets what source parsing cannot give and grep cannot find:
   carries `origin`: `both` (source and compiler agree), `bytecode` (only the
   compiler saw it), `source` (the compiler does not have it; rare, often a
   macro or an inlined call). Calls that were matched by method name alone and
-  that the compiler does not have are left out of the graph. On neo4j, calls from compiled Java go from 88% to 100% of what
+  that the compiler does not have are left out of the graph. On neo4j, calls from compiled Java go from 94% to 100% of what
   the compiler emitted.
 - **The JDK and libraries.** `(:Type:External)` and `(:Method:External)` nodes
   for what your code extends, implements, calls or instantiates. "Which of our
@@ -160,8 +160,8 @@ codegraph check        # exit code 1 if any rule returns rows
 ## Known limits
 
 - Checked against bytecode for the Java part of neo4j: inheritance is
-  essentially exact, `INVOKES` has about 88% of the calls at 96 to 98%
-  precision, `READS`/`WRITES` about 65% at 85%. Details in FINDINGS.md.
+  essentially exact, `INVOKES` has about 94% of the calls at 96 to 98%
+  precision, `READS`/`WRITES` about 80% at 90% or better. Details in FINDINGS.md.
 - `INVOKES.strategy` says how a call was resolved: `lsp_*` is type-resolved
   (99% right), `suffix_match` is a name guess (30 to 60% right).
 - Overloaded methods are one `:Method` node; calls to any overload point at it

@@ -145,8 +145,8 @@ Fixes made because of this comparison:
 3. Type-resolved calls are no longer checked against the call text.
 
 How far from a jQAssistant-grade graph: structure and inheritance are there.
-Calls are about 88% complete and 96 to 98% right for Java. Field access is
-the weak part. Scala was not checked (the indexer has no Scala resolver and
+Calls are about 94% complete and 96 to 98% right for Java (88% before round
+three). Field access is the weaker part, at about 80%. Scala was not checked (the indexer has no Scala resolver and
 bytecode names are mangled); expect it to be clearly worse.
 
 ## Evaluation: same agent, same tasks, three setups
