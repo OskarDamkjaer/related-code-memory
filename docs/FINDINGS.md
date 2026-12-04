@@ -417,7 +417,8 @@ Second step, same day: library generics that return their argument
 `doReturn(..).when(x)`, `Objects.requireNonNull`) now give the call on their
 result the argument's type (`java_identity_generic`). neo4j with bytecode,
 one run: Java calls found 89.7% -> 90.2%, confirmed 97.6% -> 97.8%;
-`lsp_type_dispatch` +1,891, `suffix_match` -734. (The compiler count moved
+`lsp_type_dispatch` +1,891, `suffix_match` -734 (but see below: that run
+is an outlier). (The compiler count moved
 from 250,771 to 251,592 with the same class files; the merge pairs a few
 edges differently, not a different input.)
 
@@ -427,8 +428,16 @@ name guesses to `lsp_type_dispatch` (+386, `suffix_match` -266). The found
 share rose 90.2% -> 90.5%, but only because the compiler count fell (251,592
 -> 250,751); found calls in absolute terms were flat (226,986 -> 226,854).
 So this improves precision a little, not coverage. Compare absolute found
-counts, not shares, from here on: the counts move about 1% between runs
-(see IDEAS, Bugs).
+counts, not shares.
+
+Is the indexer deterministic? Three more neo4j runs with the pattern binary
+gave identical merge counters, and two source-only runs gave identical
+INVOKES (289,481 edges, no difference). Only the Mockito run stood out
+(`java_calls_without_source_node` 131 against 664 and 670 in the runs
+before and after, and counters of strategies it does not touch moved), which
+is unexplained; its own gain is therefore not trusted. From the run before
+the Mockito change to the run after the pattern change, both normal: Java
+calls found 225,017 -> 226,854 (+1,837), confirmed 97.6% -> 97.8%.
 
 ### Post-edit hook (2026-12-04)
 

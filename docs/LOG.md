@@ -187,3 +187,6 @@ Read this first after a context compaction.
 - Pattern variables bound: +386 lsp edges, found flat in absolute terms
   (share moved only because the denominator moved). Found run-to-run noise
   of about 1% in edge counts: new bug in IDEAS. Next: that bug.
+- Not a bug after all: same binary gives identical output (3 bytecode runs,
+  2 source-only runs). The Mockito-build run alone is odd, unexplained.
+  Mockito + patterns together: +1,837 found calls (abs), 97.8% confirmed.
