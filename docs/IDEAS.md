@@ -41,15 +41,6 @@ FINDINGS (calls 94 / 96-98; scope differs: that one left out generated and
 shaded classes). Scala: calls 36 / 55, reads and writes 0; supertypes were
 1 / 99 and are now 68 / 97 (see FINDINGS, "Scala supertypes from source").
 
-### Every call site without bytecode
-
-With bytecode, `INVOKES.lines` has every call site (see FINDINGS). Without
-it the indexer keeps one edge per caller/callee pair with the first line
-only, so the other sites are lost before the export sees them.
-
-First step: a patch in the indexer's call extraction (C, `internal/cbm`) to
-keep the line list on the CALLS edge; check the size of the indexer DB.
-
 ### Dependency injection
 
 Service loading is done (`PROVIDED_BY`, see FINDINGS). Spring/Guice

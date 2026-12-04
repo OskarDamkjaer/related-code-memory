@@ -899,8 +899,19 @@ committed service files count. Not yet tried in an agent run.
 the merge now keeps every line the compiler recorded in `INVOKES.lines`
 (and `CREATES.lines`), and `usages` shows them (`Main.java:4,5`). On neo4j
 141,090 of 551,324 call edges with lines have more than one site; they hold
-831,081 sites, so about 690k call sites were not visible before. Without
-bytecode nothing changes: the indexer keeps one edge per pair.
+831,081 sites, so about 690k call sites were not visible before.
+
+Without bytecode the indexer now keeps them too: a repeat CALLS edge for the
+same pair adds its line to a sorted `sites` list on the kept edge (a set
+union, so worker merge order does not matter; at most 200), and the export
+writes it as `INVOKES.lines`. neo4j at 2994b43b, Java, source only against
+the bytecode graph of the same commit, one run: 40,446 of 229,829 call
+edges have more than one site (309,156 sites). On the 222,685 caller/callee
+pairs both graphs have, source finds 91% of the 322,851 sites the compiler
+recorded (69% with the first line only), and 2% of its sites are not in the
+bytecode, mostly a call spread over two lines (`new X(` on one line, the
+constructor call on the next). Indexer DB and graph size about the same
+(1.1 GB, 57 MB); index time 113 s.
 
 ### Accuracy per resolution strategy (2026-12-04)
 

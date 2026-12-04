@@ -150,3 +150,15 @@ Read this first after a context compaction.
 - light.py: SETUPS env, setup `hook`. Running cba485c223 hook once.
 - Scala suffix_match drop: decided no from stored numbers (FINDINGS).
 - README Scala numbers updated.
+
+## 14. Every call site without bytecode: done
+
+- Indexer patch (graph_buffer.c, cbm_gbuf_insert_edge): duplicate CALLS keep
+  a sorted `sites` list; export writes `INVOKES.lines`. Small project:
+  [4,5,7]. neo4j source only: 91% of compiler sites found (69% before), 2%
+  extra. Hook output uses lines too.
+- Hook run 1 (cba485c223): fired on every edit, showed nothing: agents edit
+  one parameter line, declaration not in old_string. Fixed (whole-file
+  compare), once per session, hook no longer stops the shared server.
+  Replay of run 1's edits: would have flagged TransactionLogFile (missed in
+  every run). Run 2 running.

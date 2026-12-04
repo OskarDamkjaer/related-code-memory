@@ -97,7 +97,8 @@ def report(tools, rel, names, seen=None):
                 continue
             _, callers, _ = q('''
                 MATCH (c)-[r:INVOKES]->(m:Method {fqn:$f}) WHERE c.path <> $p
-                WITH c.path AS path, collect(DISTINCT coalesce(r.line, 0)) AS ls,
+                WITH c.path AS path,
+                     reduce(a = [], x IN collect(coalesce(r.lines, [r.line])) | a + x) AS ls,
                      max(r.confidence) AS conf, coalesce(max(c.isTest), false) AS test
                 RETURN path, ls, conf, test OR path CONTAINS '/test/' AS test ORDER BY path
                 LIMIT 500''', {'f': fqn, 'p': rel})
@@ -115,7 +116,7 @@ def report(tools, rel, names, seen=None):
             for kind, ofqn, at in rel_m:
                 out.append(f'  {kind} {ofqn}  {at}')
             for path, ls, conf, _ in main[:MAX_ROWS]:
-                lines = ','.join(str(x) for x in sorted(ls) if x)
+                lines = ','.join(str(x) for x in sorted(set(x for x in ls if x)))
                 guess = '  (name match, may be wrong)' if (conf or 0) < 0.8 else ''
                 out.append(f'  called from {path}:{lines}{guess}')
             if len(main) > MAX_ROWS:
