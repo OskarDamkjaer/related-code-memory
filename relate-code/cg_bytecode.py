@@ -592,7 +592,7 @@ def merge(ex, classes):
 
     # index the rows the indexer produced
     idx = {}
-    for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS'):
+    for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         idx[typ] = {(s, t): p for s, t, p in ex.rel_rows[typ]}
     compiled_nodes = set(node_of.values())
     ext_types, ext_methods = {}, {}
@@ -658,6 +658,33 @@ def merge(ex, classes):
                         if 'ACC_SYNTHETIC' not in m['flags'] and 'ACC_BRIDGE' not in m['flags']:
                             overloads[mn].add(readable(m['desc'], N[mn][1]))
         lang = lang_of(c)
+        if t is not None:
+            # what each method overrides: the nearest supertype declaring the same
+            # name and descriptor (bridge methods carry the erased descriptor)
+            for name, ms in c['methods'].items():
+                if name in ('<init>', '<clinit>') or not supers[n]:
+                    continue
+                descs = {m['desc'] for m in ms if 'ACC_STATIC' not in m['flags']
+                         and 'ACC_PRIVATE' not in m['flags']}
+                if not descs:
+                    continue
+                mine, op = find_member(n, name)
+                if op != 'INVOKES':
+                    continue
+                seen, todo = {n}, list(supers[n])
+                while todo:
+                    sc = todo.pop(0)
+                    if sc in seen:
+                        continue
+                    seen.add(sc)
+                    if any(x['desc'] in descs and 'ACC_STATIC' not in x['flags']
+                           and 'ACC_PRIVATE' not in x['flags']
+                           for x in classes[sc]['methods'].get(name, ())):
+                        theirs, op2 = find_member(sc, name)
+                        if op2 == 'INVOKES':
+                            put('OVERRIDES', mine, theirs)
+                        continue
+                    todo += supers[sc]
         for name, ms in c['methods'].items():
             src = caller_node(n, name)
             if src is None:
@@ -749,7 +776,7 @@ def merge(ex, classes):
                         put('READS' if op == 'get' else 'WRITES', src, f)
 
     # indexer edges out of compiled code that the compiler did not confirm
-    for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS'):
+    for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         for (s, t), p in idx[typ].items():
             if p.get('origin') is None:
                 enc = ex.enclosing_type(s) if isinstance(s, int) else None

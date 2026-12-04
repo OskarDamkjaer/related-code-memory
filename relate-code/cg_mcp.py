@@ -33,6 +33,9 @@ Relationships
   (:File)-[:DECLARES]->(:Type)                 every type in the file, nested ones too
   (:Type)-[:DECLARES]->(:Method|:Field|:Type)  members and nested types
   (:Type)-[:EXTENDS]->(:Type)   (:Type)-[:IMPLEMENTS]->(:Type)   (:Method)-[:OVERRIDES]->(:Method)
+  (:Method)-[:OVERRIDDEN_BY]->(:Method)        OVERRIDES reversed: from an interface/base method to its
+        implementations. A call to an interface method may run any of them, so "can A reach B at
+        runtime" is a path over -[:INVOKES|OVERRIDDEN_BY]->
   (:Method)-[:INVOKES {line, confidence, strategy}]->(:Method)
         confidence >= 0.8: resolved with type information. Lower: matched by name (all Scala calls are).
         strategy starting with lsp_ is right 99% of the time; suffix_match is a name guess.
@@ -84,8 +87,12 @@ Examples
   // who knows this file
   MATCH (p:Person)-[:AUTHORED]->(c:Commit)-[:TOUCHED]->(:File {path:$path})
   RETURN p.name, count(c) AS commits, max(c.authored_at) AS last ORDER BY commits DESC
+  // can this method reach that one at runtime (calls + dynamic dispatch), and how
+  MATCH (a:Method {fqn:$from}), (b:Method {fqn:$to})
+  MATCH p = SHORTEST 1 (a)(()-[:INVOKES|OVERRIDDEN_BY]->()){1,15}(b) RETURN [n IN nodes(p) | n.fqn]
   // (bytecode) which of our methods end up in a JDK call, through any chain of calls
-  MATCH (m:Method)-[:INVOKES]->+(:Method {fqn:'java.lang.System.exit'}) RETURN DISTINCT m.fqn LIMIT 50
+  MATCH (m:Method)-[:INVOKES|OVERRIDDEN_BY]->+(:Method {fqn:'java.lang.System.exit'})
+  RETURN DISTINCT m.fqn LIMIT 50
   // (bytecode) callers of one specific overload
   MATCH (c)-[r:INVOKES]->(:Method {fqn:'org.neo4j.io.pagecache.PageCache.map'})
   WHERE r.overloads CONTAINS 'map(Path, String)' RETURN c.fqn, r.line

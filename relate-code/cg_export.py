@@ -1137,6 +1137,10 @@ class Exporter:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)
             cg_bytecode.merge(self, classes)
+        # the same edge the other way round, so one path pattern can follow a call into
+        # whatever implements the called method: -[:INVOKES|OVERRIDDEN_BY]->+
+        for s, t, _ in list(self.rel_rows['OVERRIDES']):
+            self.add_rel('OVERRIDDEN_BY', t, s)
         self.depends_on()
         log(f'mapped edges in {time.time()-t:.1f}s')
         self.write_nodes()
