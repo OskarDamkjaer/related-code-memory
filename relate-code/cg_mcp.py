@@ -33,6 +33,7 @@ Relationships
   (:Type)-[:EXTENDS]->(:Type)   (:Type)-[:IMPLEMENTS]->(:Type)   (:Method)-[:OVERRIDES]->(:Method)
   (:Method)-[:INVOKES {line, confidence, strategy}]->(:Method)
         confidence >= 0.8: resolved with type information. Lower: matched by name (all Scala calls are).
+        strategy starting with lsp_ is right 99% of the time; suffix_match is a name guess.
   (:Method)-[:CREATES {line}]->(:Type)         constructor call / instantiation
   (:Method)-[:USES]->(:Type)                   type mentioned in the body or signature
   (:Method)-[:READS|WRITES]->(:Field)          (:Method)-[:REFERENCES]->(:Method)  method reference, no call
@@ -43,6 +44,7 @@ Relationships
   (:Package)-[:CONTAINS]->(:Package|:Type)     (:Artifact)-[:CONTAINS]->(:Artifact|:File|:Type)
   (:Directory)-[:CONTAINS]->(:Directory|:File)
   (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)
+        every non-merge commit; counts can be slightly higher than `git log -- <path>`, which simplifies history
   (:File)-[:CO_CHANGED {count}]-(:File)        changed in the same commit `count` times; stored once per pair, match undirected
   Code in field initializers / static blocks is attributed to the enclosing top-level type (source is a :Type).
 
@@ -360,7 +362,9 @@ class Tools:
         return table(cols, rows, int(a.get('max_rows') or 200))
 
     def find(self, a):
-        name = (a.get('name') or '').strip()
+        name = (a.get('name') or a.get('query') or a.get('symbol') or '').strip()
+        if not name:
+            return 'Give `name`: a simple name, Type.member, fully qualified name or free text.'
         kind = a.get('kind') or 'any'
         limit = int(a.get('limit') or 20)
         kinds = {'type': ('Type',), 'method': ('Method',), 'field': ('Field',)}.get(

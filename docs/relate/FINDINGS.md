@@ -1,0 +1,360 @@
+# Findings: a code graph in Relate
+
+What was built and measured against [VISION.md](VISION.md). The tool is in
+[`relate-code/`](../../relate-code/README.md), the evaluation harness and all
+raw results in [`relate-code/eval/`](../../relate-code/eval/).
+
+## Verdict
+
+- **Relate holds the graph without trouble.** neo4j/neo4j (13k source files,
+  71k commits) becomes about 380k nodes and 2.7M relationships, indexed in
+  about 2 minutes, queried in milliseconds.
+- **The graph is accurate where the indexer resolves types, and weak where it
+  matches names.** Checked against bytecode for 7,074 Java types: inheritance
+  99.7% recall at 100% precision, calls 88% recall at 96% precision, field
+  reads and writes clearly worse.
+- **The vision's success criterion is not met.** On 19 tasks the Relate setup
+  did not clearly beat grep and did not beat upstream codebase-memory-mcp.
+  All three setups got almost everything right, at similar cost. On the 8
+  code-change tasks neither graph setup called a graph tool even once.
+- **Why:** the agent with only a shell is much stronger than the vision
+  assumed. It writes multi-step grep/awk/git scripts and gets transitive
+  hierarchies, co-change counts and an 8-hop call chain right in under a
+  minute. The tasks that fit "small enough to build and test" are also small
+  enough for that.
+- **What the graph did buy:** fewer tokens and tool calls on hierarchy and
+  usage questions (Q3: 1 graph call and $0.05 against 5 calls and $0.13),
+  and the best score on the one open-ended walkthrough question. That is a
+  cost and convenience result, not a correctness result.
+
+My recommendation: hand it to the colleague as it is and treat his use as the
+real test. Do not expect it to make an agent more correct on tasks of this
+size; expect it to be a faster way to ask structural questions, and a store a
+person can query and write rules against, which grep is not.
+
+## What was built
+
+`codegraph` (Python, standard library only) drives three steps:
+
+1. Run the existing codebase-memory-mcp indexer (unchanged, its own cache).
+2. Export its SQLite store to CSV with a jQAssistant-like schema, repairing
+   what the indexer gets wrong for JVM code (below), and add git history.
+3. `relate import` into a new store, create indexes, swap it in.
+
+The agent gets an MCP server with five tools: `schema`, `cypher` (any
+read-only statement), and three shortcuts `find`, `usages`, `hierarchy`.
+A person gets `codegraph query`, `shell`, `serve` (Bolt and HTTP, for Neo4j
+Browser), `check` (Cypher rule files that return violations) and `status`.
+
+Decisions the vision left open:
+
+| Question | Answer |
+|---|---|
+| Indexer writes to Relate, or export? | Export. Worked soonest, and the export step is where the JVM fixes live. |
+| How do person and agent share the store? | Everyone opens read-only (Relate takes no lease for that), so any number of readers coexist. Re-indexing builds a new store and swaps directories; a running MCP server notices and reopens. |
+| How does indexing stay fresh? | It does not. `codegraph status` says when the indexed commit differs from HEAD; a full rebuild takes 2 minutes. |
+| Schema | `Type` (+`Class`/`Interface`/`Enum`), `Method`, `Field`, `File`, `Package`, `Artifact`; `EXTENDS`, `IMPLEMENTS`, `DECLARES`, `INVOKES`, `CREATES`, `READS`, `WRITES`, `USES`, `IMPORTS`, `DEPENDS_ON`, `OVERRIDES`; git as `Person-AUTHORED->Commit-TOUCHED->File`, `CO_CHANGED`. Real JVM fully qualified names. |
+
+## Thin path numbers (neo4j/neo4j)
+
+| | |
+|---|---|
+| Indexer run | 60 to 80 s |
+| Export to CSV (incl. reading 71k commits) | about 45 s |
+| `relate import` + indexes | about 20 s |
+| Graph | about 380k nodes, 2.7M relationships, 58 MB on disk |
+| Memory per process that has it open | about 1.2 GB |
+| Cold open from the CLI | 4 to 9 s |
+| Warm query through the MCP server | under 100 ms for typical lookups |
+
+## How accurate is the graph: comparison with bytecode
+
+`eval/bytecode.py` compares the graph with what the compiler resolved,
+extracted with `javap` from 94 neo4j jars built at the indexed commit
+(`c91c0f6b`). Scope: the 7,074 named Java classes that have a source file in
+the repository (3,903 shaded or generated classes and 1,132 anonymous or
+local classes are left out). Names are compared without parameter types.
+Full output: `eval/results/bytecode.json`.
+
+| What | Recall | Precision | Notes |
+|---|---|---|---|
+| Types | 100% | no extras | every named class incl. nested ones |
+| Methods | 99.9% | | misses are annotation members |
+| Fields | 78% | | missing: record components (2,404), interface constants (646), 2,128 others |
+| `EXTENDS`/`IMPLEMENTS` | 99.7% | 100% | 13 misses: nested types inherited from an outer type's superclass |
+| `INVOKES` | 87.8% | 95.8% strict, 98.3% lenient | 58,589 caller/callee pairs in bytecode |
+| `CREATES` or constructor `INVOKES` | 97.4% | 94.7% | |
+| `READS` | 63% | 83% | was 59% / 64% before the fix below |
+| `WRITES` | 70% | 89% | was 53% / 67% before the fix below |
+
+"Lenient" counts a graph edge as right if the caller's class references that
+method anywhere (lambda, anonymous class, method reference, other overload),
+which bytecode cannot attribute to a single source method.
+
+Calls by how the indexer resolved them:
+
+| Strategy | Edges | Precision strict / lenient |
+|---|---|---|
+| `lsp_type_dispatch` | 35,916 | 99.0% / 99.9% |
+| `lsp_inherited_dispatch` | 7,444 | 99.2% / 99.4% |
+| `lsp_static_call` | 4,504 | 100% |
+| `lsp_static_import` | 1,763 | 100% |
+| `suffix_match` | 2,077 | 30% / 60% |
+| `unique_name` | 542 | 66% / 98% |
+| `field_type_hint` | 370 | 88% / 99.5% |
+
+So: trust `INVOKES` edges whose `strategy` starts with `lsp_` (93% of them);
+treat `suffix_match` as a guess.
+
+What is missing from `INVOKES` (7,175 pairs):
+
+- 5,897 have no edge for that method name at all. These are the indexer's
+  misses, not the export's. Samples: calls on the result of another call
+  (builder chains), compiler-generated `close()` from try-with-resources,
+  and some plain static calls into very large files.
+- 817 point at a different declaration in the same hierarchy (still useful).
+- 461 point at an unrelated type with the same method name (wrong).
+- Not counted: 946 self-calls (recursion, delegation to another overload).
+  The graph has none, because overloads are one node.
+
+The export's own filters are sound. Of the roughly 60k call and field edges
+it drops as implausible, between 0% and 15% per category were true according
+to bytecode. One category was all true (35 type-resolved chained calls
+dropped by a text check) and is now kept.
+
+Fixes made because of this comparison:
+
+1. Field reads and writes are bound to the field actually in scope (own type,
+   supertypes, outer types). The indexer links them to an arbitrary field
+   with the same name. This is what moved `READS` and `WRITES`.
+2. A nested type could end up extending itself when its supertype had the
+   same simple name (`CharReadable.Adapter extends SourceTraceability.Adapter`).
+3. Type-resolved calls are no longer checked against the call text.
+
+How far from a jQAssistant-grade graph: structure and inheritance are there.
+Calls are about 88% complete and 96 to 98% right for Java. Field access is
+the weak part. Scala was not checked (the indexer has no Scala resolver and
+bytecode names are mangled); expect it to be clearly worse.
+
+## Evaluation: same agent, same tasks, three setups
+
+- Agent: Claude Code headless (`claude -p`, model alias `sonnet`), one run per
+  task and setup, same prompt in all setups. The two graph setups get one
+  extra sentence saying a code-graph MCP server is connected.
+- Setups: `baseline` (shell, grep, file tools), `cbm` (plus upstream
+  codebase-memory-mcp), `codegraph` (plus the Relate graph).
+- Each task has its own worktree per setup at the parent commit, with the
+  graphs built at that commit, so no future history is visible.
+- Tasks were fixed in `eval/tasks.json` before running. All runs are kept in
+  `eval/results/runs/` (result, patch, compressed transcript).
+- One rerun: Q1/codegraph, after fixing the subquery problem described under
+  Relate issues. The first run is kept next to it; same score.
+
+### Batch 1: questions
+
+| Task | baseline | cbm | codegraph | Notes |
+|---|---|---|---|---|
+| Q1 files affected by a class move (133 files) | 0.99 / $0.14 / 53 s | 0.99 / $0.29 / 104 s | 0.99 / $0.22 / 66 s | cbm agent used no cbm tool |
+| Q2 callers of a method (22 files) | 1.0 / $0.04 / 15 s | 1.0 / $0.09 / 24 s | 1.0 / $0.04 / 17 s | |
+| Q3 transitive implementors (36 types) | 1.0 / $0.13 / 33 s | 0.97 / $0.11 / 26 s | 1.0 / $0.05 / 19 s | codegraph: one `hierarchy` call |
+| Q4 top authors over a type hierarchy | 1.0 / $0.08 / 30 s | 1.0 / $0.05 / 29 s | 0.5 / $0.04 / 13 s | see below |
+| Q5 walkthrough parse to execution (rubric, 12 points) | 8/12 / $0.12 / 34 s | 10/12 / $0.19 / 49 s | 11/12 / $0.16 / 55 s | graded by a model against a fixed rubric |
+| Q6 forbidden imports (8 files) | 1.0 / $0.05 / 18 s | 1.0 / $0.05 / 18 s | 1.0 / $0.05 / 15 s | |
+
+Cells are score / cost / wall time. Ground truth comes from source text and
+git only (`eval/truth.py`), not from either graph.
+
+Q4: the graph answered in one Cypher query with the right three people but
+counts of 64/63/26 against 62/58/24. Two real semantic differences, not
+noise: the graph counts every non-merge commit that touches a file, while
+`git log -- <path>` applies history simplification and hides some
+side-branch commits; and the graph identifies people by email, which merges
+names. The score stays as pre-registered. In the later H3 the graph agent
+noticed the same difference, cross-checked with `git log`, and paid for it
+in tool calls.
+
+### Batch 1: code changes from neo4j history
+
+Eight commits, redone from the commit message at the parent commit. "Hidden
+tests" are the real commit's test files, put on top of the agent's tree and
+run with Maven afterwards.
+
+| Task | baseline | cbm | codegraph | Can the tests discriminate? |
+|---|---|---|---|---|
+| C1 remove an unused interface method | pass | pass | pass | yes |
+| C2 remove a class | pass | pass | pass | no: tests also pass on the untouched parent |
+| C3 add consensus index to a log entry (9 files, 3 modules) | pass | pass | pass | yes |
+| C4 refactor store channels (7 files) | pass | pass | pass | yes |
+| C5 rename an option | pass | pass | pass | no: tests also pass on the parent |
+| C6 add a progress getter | compile error | 1 test fails | 1 test fails | yes, but the tests need an API name the commit message does not give |
+| C7 deterministic map serialization | 1 test fails | pass | 1 test fails | yes |
+| C8 separate file magic for split backups | compile error | compile error | compile error | yes, but again needs undisclosed names |
+| Total cost / wall time for all 8 | $0.71 / 467 s | $0.80 / 450 s | $0.69 / 367 s | |
+| Graph tool calls in all 8 | | 0 | 0 | |
+
+- Every setup changed the same main files as the real commit wherever the
+  real commit's file set was reachable from the message.
+- **Neither graph was used at all.** The agents located the code with one or
+  two greps and went straight to editing. On tasks this size the graph
+  cannot make a difference, in either direction.
+- C7 is the only task where setups differ on correctness, in favour of cbm,
+  without cbm tools being involved. With one run per cell that is noise.
+- C6 and C8 show a limit of "the real commit's tests as judge": tests for new
+  API fail on any implementation that picked different names.
+- Build and test is possible in this environment. Maven builds of the
+  affected modules take 25 s to 13 min per task, tests run offline after
+  that. Each setup had its own local Maven repository so parallel agents
+  could not see each other's builds.
+
+### Batch 2: harder questions
+
+Chosen after batch 1 had been scored, to test whether batch 1 tied only
+because it was easy. Ground truth from bytecode and git (`eval/truth2.py`),
+fixed before running. The graph for this batch includes the three export
+fixes listed above.
+
+| Task | baseline | cbm | codegraph |
+|---|---|---|---|
+| H1 subtypes of `Cursor` that declare `setTracer` themselves (8) | 1.0 / $0.07 / 24 s | 1.0 / $0.08 / 22 s | 1.0 / $0.05 / 19 s |
+| H2 signature-change impact for `MinimalIndexAccessor.drop()` (23 files) | 1.0 / $0.12 / 34 s | 1.0 / $0.13 / 34 s | 1.0 / $0.10 / 28 s |
+| H3 top 5 files co-changed with a type hierarchy | 1.0 / $0.12 / 64 s | 1.0 / $0.11 / 59 s | 1.0 / $0.15 / 79 s |
+| H4 call chain from `Recovery.performRecovery` to `IndexedIdGenerator.checkpoint` (7+ hops, 4 modules) | valid, 9 hops / $0.09 / 28 s | valid, 8 hops / $0.14 / 31 s | valid, 7 hops / $0.19 / 58 s |
+| H5 unreferenced methods of `IndexingService` (4) | 1.0 / $0.07 / 22 s | 1.0 / $0.09 / 24 s | 1.0 / $0.06 / 19 s |
+
+- Still ties. The shell-only agent solved every one of these, including the
+  call chain, which was checked hop by hop against bytecode.
+- H3 correction, made after seeing the answers: my first truth counted all
+  non-merge commits and included files deleted since. All three setups read
+  the question as `git log -- <paths>` over files that still exist, which the
+  wording allows. Both readings are now scored; under the first reading all
+  three had 3 of 5.
+- H4 is where the graph cost most: 16 graph calls, twice the tokens. The
+  agent tried a quantified path pattern with `OVERRIDES` hops inside, which
+  Cypher rejects (nested quantification), then walked the chain hop by hop.
+
+### Totals
+
+| Batch | Setup | Score sum | Cost | Wall time | Tool calls | Tokens |
+|---|---|---|---|---|---|---|
+| Q1-Q6 | baseline | 5.66 / 6 | $0.55 | 184 s | 23 | 0.81M |
+| | cbm | 5.80 / 6 | $0.79 | 251 s | 32 | 1.20M |
+| | codegraph | 5.41 / 6 | $0.56 | 185 s | 38 | 0.96M |
+| C1-C8 | baseline | 5 / 8 | $0.71 | 467 s | 46 | 1.51M |
+| | cbm | 6 / 8 | $0.80 | 450 s | 56 | 1.86M |
+| | codegraph | 5 / 8 | $0.69 | 367 s | 45 | 1.41M |
+| H1-H5 | baseline | 5 / 5 | $0.46 | 173 s | 27 | 0.86M |
+| | cbm | 5 / 5 | $0.55 | 170 s | 27 | 0.99M |
+| | codegraph | 5 / 5 | $0.55 | 203 s | 45 | 1.40M |
+
+Against the vision's three criteria:
+
+- *Questions answered faster and more correctly:* not shown. Equal
+  correctness. Against the shell-only setup codegraph was cheaper on Q3, Q4,
+  H1, H2 and H5, about equal on Q2 and Q6, and more expensive on Q1, Q5, H3
+  and H4 (the open-ended and multi-hop ones).
+- *Changes done sooner and right the first time:* not shown. No graph use.
+- *Some tasks only work with full Cypher:* not shown. Code joined with
+  history was one Cypher statement in the Relate setup and impossible in
+  upstream's Cypher subset, but the agents with `git` on the command line
+  got the same answers.
+
+Limits of this evaluation: one run per cell, one agent model, tasks small
+enough to build and test. It says nothing about a weaker or cheaper agent,
+about agents without a shell, about much larger tasks, or about a person
+using the graph.
+
+## What agents did with the tools
+
+Over all 19 tasks (`eval/results/tool-usage.txt`, queries in
+`graph-queries.txt`):
+
+| codegraph tool | Calls | |
+|---|---|---|
+| `cypher` | 28 | 3 errors, all Cypher syntax (UNION column names, nested quantification) |
+| `schema` | 8 | once per task that used the graph |
+| `find` | 7 | |
+| `usages` | 3 | |
+| `hierarchy` | 1 | |
+
+Upstream cbm in the same tasks: `trace_path` 6, `list_projects` 4,
+`search_graph` 3, `query_graph` 1.
+
+- Agents reach for `cypher` first and write correct queries after one look
+  at the schema. The shortcuts were used little. `hierarchy` and `usages`
+  could be dropped without loss; `find` earns its place as the way to get
+  from a name to a fully qualified name.
+- A shortcut that would have helped: a call-path search that follows
+  `INVOKES` and continues into overriding methods (H4). That is the one
+  thing agents wanted and Cypher made awkward.
+- Graph setups paid 11 extra `ToolSearch` calls because the harness loads
+  MCP tool definitions on demand.
+
+## Relate: what was found
+
+Works well: bulk import (20 s for 2.7M relationships), read-only opens
+without a lease, quantified path patterns, full-text index, Bolt and HTTP
+serving for Neo4j Browser, stable under 3 parallel agents.
+
+Issues, in order of how much they cost:
+
+1. **The MCP server's `read_cypher` rejects `CALL { ... }` subqueries** with
+   "Only MATCH queries are allowed for read-query", although they only read
+   and the CLI runs them. Agents write such queries. Worked around in
+   `cg_mcp.py` by falling back to the CLI for that error.
+2. **Memory per reader.** Each process holds the whole graph (1.2 GB for
+   neo4j). Fine for one agent and one person, not for many.
+3. **Cold open takes 4 to 9 s** per CLI call, so the MCP server keeps a warm
+   `relate serve` child process.
+4. `relate import` only creates new stores (no incremental update), needs
+   string ids, and rejects CSV files with a header but no rows.
+5. The `relate` binary does not trust the system CA bundle behind a TLS
+   proxy, so extension download fails there.
+
+## Indexer: what the export has to repair
+
+For JVM code, codebase-memory-mcp as it is today:
+
+- has path-based qualified names, not JVM ones;
+- collapses overloads into one node;
+- writes `IMPORTS` edges that are not usable (the export rebuilds them from
+  source);
+- links supertypes, field usage and unresolved calls by simple name, to
+  whichever same-named declaration it finds;
+- keeps one edge per caller/callee pair, with the line of the first call.
+
+The export fixes the first, third and fourth with package and import
+information parsed from source. The second and fifth remain.
+
+## Known gaps
+
+- Overloads are one `Method` node; self-calls and delegation between
+  overloads are invisible.
+- About 12% of Java calls are missing, mostly calls on intermediate results.
+- Field access is 63 to 70% complete. Record components and many constants
+  are not `Field` nodes.
+- Scala: name-matched calls, unchecked. Kotlin: untested on a real codebase.
+- No reflection, dependency injection or generated code. No library or JDK
+  types as nodes.
+- Git history in the graph differs from `git log -- <path>` (full history,
+  people by email). `CO_CHANGED` only covers changesets of at most 50 files
+  with at least 2 shared commits; exact counts need `TOUCHED`.
+- The cloud environment's setup script that installs Relate has not yet run
+  in a fresh session.
+
+## Reproducing
+
+```bash
+make -f Makefile.cbm cbm
+```
+
+```bash
+cd relate-code/eval && python3 run.py all && python3 validate.py && python3 score.py --tests --judge
+```
+
+```bash
+python3 bytecode.py JARS_DIR STORE_DIR/graph --repo REPO --out report.json
+```
+
+`run.py` expects a neo4j clone with full history (`NEO4J`), a scratch
+directory (`WORK`), Java 21 and Maven. `truth.py` and `truth2.py` regenerate
+the ground truth.

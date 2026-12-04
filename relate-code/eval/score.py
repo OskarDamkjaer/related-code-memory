@@ -77,11 +77,15 @@ def score_question(task, res, truth, judge):
                'names_right': round(best, 2), 'counts_right': exact}
     elif kind == 'top_files':
         got = [norm_path(x) for x in (parse_answer_json(ans) or []) if isinstance(x, str)][:5]
-        top = truth[task['id']]['top']
-        cut = top[4]['commits']                      # ties with rank 5 are acceptable
-        ok = {t['file'] for t in top if t['commits'] >= cut}
-        hit = len(set(got) & ok)
-        out = {'score': round(min(hit, 5) / 5, 3), 'right': hit, 'answered': len(got)}
+        hit, reading = 0, ''
+        for variant in ('top', 'top_path_limited_existing_files'):   # two defensible readings
+            top = truth[task['id']][variant]
+            cut = top[4]['commits']                  # ties with rank 5 are acceptable
+            ok = {t['file'] for t in top if t['commits'] >= cut}
+            if len(set(got) & ok) > hit:
+                hit, reading = len(set(got) & ok), variant
+        out = {'score': round(min(hit, 5) / 5, 3), 'right': hit, 'answered': len(got),
+               'reading': reading}
     elif kind == 'chain':
         got = parse_answer_json(ans)
         if not got:

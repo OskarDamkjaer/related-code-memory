@@ -1,0 +1,1 @@
+{"score": 0.667, "points": 8, "missing": ["MasterCompiler/CompilerLibrary compiler selection", "ANTLR parser (Cypher5/25 parser, AstParserFactory/Parse)", "SemanticAnalysis named explicitly (only 'semantically checks')", "AST rewriting (AstRewriting)"], "wrong": []}

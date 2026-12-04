@@ -1,0 +1,146 @@
+{
+ "C1": {
+  "base": {
+   "compiles": false,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 0,
+   "test_classes": "BufferingIdGeneratorFactoryTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 7,
+   "test_classes": "BufferingIdGeneratorFactoryTest"
+  }
+ },
+ "C2": {
+  "base": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 109,
+   "test_classes": "EscalatingLatchCrabbingCoordinationTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 109,
+   "test_classes": "EscalatingLatchCrabbingCoordinationTest"
+  }
+ },
+ "C3": {
+  "base": {
+   "compiles": true,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 21,
+   "test_classes": "AppendChunkPositionLocatorTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 55,
+   "test_classes": "AppendChunkPositionLocatorTest"
+  }
+ },
+ "C4": {
+  "base": {
+   "compiles": false,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 0,
+   "test_classes": "EnvelopeLogRangeFuzzerIT,EnvelopedConcurrentLogFilesBinarySearchIT,EnvelopedLogFilesTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 127,
+   "test_classes": "EnvelopeLogRangeFuzzerIT,EnvelopedConcurrentLogFilesBinarySearchIT,EnvelopedLogFilesTest"
+  }
+ },
+ "C5": {
+  "base": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 31,
+   "test_classes": "ImportCommandTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 31,
+   "test_classes": "ImportCommandTest"
+  }
+ },
+ "C7": {
+  "base": {
+   "compiles": true,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 524,
+   "test_classes": "PropertyShardLeasesTest,SchemaStoreMapificationTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 552,
+   "test_classes": "PropertyShardLeasesTest,SchemaStoreMapificationTest"
+  }
+ },
+ "C8": {
+  "base": {
+   "compiles": false,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 0,
+   "test_classes": "CombiningInputStreamTest,SplitFileOutputTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 29,
+   "test_classes": "CombiningInputStreamTest,SplitFileOutputTest"
+  }
+ },
+ "C6_first_attempt_all_ITs": {
+  "base": {
+   "compiles": false,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 0,
+   "test_classes": "ProgressMonitorFactoryTest,EncodingIdMapperTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 104,
+   "test_classes": "ProgressMonitorFactoryTest,EncodingIdMapperTest"
+  }
+ },
+ "C6": {
+  "base": {
+   "compiles": false,
+   "tests_pass": false,
+   "mvn_rc": 1,
+   "tests_run": 0,
+   "test_classes": "ProgressMonitorFactoryTest,EncodingIdMapperTest"
+  },
+  "real_commit": {
+   "compiles": true,
+   "tests_pass": true,
+   "mvn_rc": 0,
+   "tests_run": 152,
+   "test_classes": "ProgressMonitorFactoryTest,EncodingIdMapperTest"
+  }
+ }
+}

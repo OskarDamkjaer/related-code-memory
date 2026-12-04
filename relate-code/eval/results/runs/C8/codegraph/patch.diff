@@ -1,0 +1,136 @@
+diff --git a/community/dbms/src/main/java/org/neo4j/dbms/archive/ArchiveInput.java b/community/dbms/src/main/java/org/neo4j/dbms/archive/ArchiveInput.java
+index 86bbcfef90a..2d66d227720 100644
+--- a/community/dbms/src/main/java/org/neo4j/dbms/archive/ArchiveInput.java
++++ b/community/dbms/src/main/java/org/neo4j/dbms/archive/ArchiveInput.java
+@@ -59,7 +59,7 @@ public sealed interface ArchiveInput {
+                 throw new IOException("invalid magic - expected %d bytes, but was %s"
+                         .formatted(ArchiveFormat.MAGIC_PREFIX_LENGTH, Arrays.toString(magic)));
+             }
+-            if (Dumper.SplitFileOutput.MAGIC_HEADER.matches(magic)) {
++            if (Dumper.SplitFileOutput.MANIFEST_MAGIC.matches(magic)) {
+                 stream = combine(stream);
+                 magic = stream.readNBytes(ArchiveFormat.MAGIC_PREFIX_LENGTH);
+             }
+diff --git a/community/dbms/src/main/java/org/neo4j/dbms/archive/CombiningInputStream.java b/community/dbms/src/main/java/org/neo4j/dbms/archive/CombiningInputStream.java
+index 180d4e4842d..530760c54c2 100644
+--- a/community/dbms/src/main/java/org/neo4j/dbms/archive/CombiningInputStream.java
++++ b/community/dbms/src/main/java/org/neo4j/dbms/archive/CombiningInputStream.java
+@@ -86,7 +86,7 @@ public class CombiningInputStream extends InputStream {
+                 throw new IOException(
+                         "Unexpected end of stream while reading metadata for split archive part: " + openIndex);
+             }
+-            if (!SplitFileOutput.MAGIC_HEADER.matches(header)) {
++            if (!SplitFileOutput.DATA_MAGIC.matches(header)) {
+                 throw new IllegalArgumentException("Unexpected format of split archive part: " + openIndex);
+             }
+             int partIndex = intFromBytes(indexBytes);
+diff --git a/community/dbms/src/main/java/org/neo4j/dbms/archive/Dumper.java b/community/dbms/src/main/java/org/neo4j/dbms/archive/Dumper.java
+index 4e094b84189..1e167f27265 100644
+--- a/community/dbms/src/main/java/org/neo4j/dbms/archive/Dumper.java
++++ b/community/dbms/src/main/java/org/neo4j/dbms/archive/Dumper.java
+@@ -207,7 +207,8 @@ public class Dumper {
+ 
+     public record SplitFileOutput(FileSystemAbstraction fs, Path baseArtifact, long maxArtifactSize)
+             implements DumpOutput {
+-        public static final MagicSignature MAGIC_HEADER = MagicSignature.of(ArchiveFormat.SPLIT_FILE_PREFIX + "FV1");
++        public static final MagicSignature MANIFEST_MAGIC = MagicSignature.of(ArchiveFormat.SPLIT_FILE_PREFIX + "MV1");
++        public static final MagicSignature DATA_MAGIC = MagicSignature.of(ArchiveFormat.SPLIT_FILE_PREFIX + "DV1");
+ 
+         public static SplitFileOutput of(FileSystemAbstraction fs, Path baseArtifact, long maxArtifactSize) {
+             return new SplitFileOutput(fs, baseArtifact, maxArtifactSize);
+@@ -259,7 +260,7 @@ public class Dumper {
+                     count++;
+                     Path p = fileNameHelper.getFileForVersion(count);
+                     stream = fs.openAsOutputStream(p, Set.of(WRITE, CREATE_NEW));
+-                    stream.write(MAGIC_HEADER.getBytes()); // header to signal split artifact
++                    stream.write(DATA_MAGIC.getBytes()); // header to signal split artifact
+                     stream.write(intToByteArray(count)); // index of this file in the split artifact, starting from 1
+                     stream.write(uuidBytes()); // unique id of the split artifacts
+                     return stream;
+@@ -289,7 +290,7 @@ public class Dumper {
+             void writeCountToFirstFile() throws IOException {
+                 // The first file contains header, total artifact count and uuid
+                 try (var stream = fs.openAsOutputStream(baseArtifact, Set.of(WRITE, CREATE_NEW))) {
+-                    stream.write(MAGIC_HEADER.getBytes());
++                    stream.write(MANIFEST_MAGIC.getBytes());
+                     stream.write(intToByteArray(count));
+                     stream.write(uuidBytes());
+                 }
+diff --git a/community/dbms/src/test/java/org/neo4j/dbms/archive/CombiningInputStreamTest.java b/community/dbms/src/test/java/org/neo4j/dbms/archive/CombiningInputStreamTest.java
+index a2106c52978..d41463df4c4 100644
+--- a/community/dbms/src/test/java/org/neo4j/dbms/archive/CombiningInputStreamTest.java
++++ b/community/dbms/src/test/java/org/neo4j/dbms/archive/CombiningInputStreamTest.java
+@@ -99,7 +99,7 @@ class CombiningInputStreamTest {
+         try (CombiningInputStream in = open(firstPart)) {
+             assertThatThrownBy(in::readAllBytes)
+                     .isInstanceOf(NoSuchFileException.class)
+-                    .hasMessageContainingAll("test.dump.2");
++                    .hasMessageContaining("test.dump.2");
+         }
+     }
+ 
+@@ -112,10 +112,22 @@ class CombiningInputStreamTest {
+         try (CombiningInputStream in = open(firstPart)) {
+             assertThatThrownBy(in::readAllBytes)
+                     .isInstanceOf(NoSuchFileException.class)
+-                    .hasMessageContainingAll("test.dump.2");
++                    .hasMessageContaining("test.dump.2");
+         }
+     }
+ 
++    @Test
++    void shouldThrowWhenDataMagicIsWrong() throws IOException {
++        Path firstPart = writeSplitArchive("test.dump", new byte[250]);
++        Path secondPart = firstPart.resolveSibling("test.dump.1");
++        fileSystem.renameFile(firstPart, secondPart.resolveSibling("test.dump.1.1"));
++        // Note: By construction, we only select split archive if the first file
++        // has the matching header.
++        assertThatThrownBy(() -> open(secondPart).readAllBytes())
++                .isInstanceOf(IllegalArgumentException.class)
++                .hasMessageContaining("Unexpected format magic in split archive part:");
++    }
++
+     @Test
+     void shouldThrowWhenFirstPartIsEmpty() throws IOException {
+         Path firstPart = writeSplitArchive("test.dump", new byte[250]);
+@@ -353,6 +365,6 @@ class CombiningInputStreamTest {
+         var source = StreamSource.siblingsOf(fileSystem, firstPart);
+         var metadata = source.next();
+         metadata.readNBytes(ArchiveFormat.MAGIC_PREFIX_LENGTH);
+-        return CombiningInputStream.of(metadata, source, "test");
++        return CombiningInputStream.of(metadata, source, "desc");
+     }
+ }
+diff --git a/community/dbms/src/test/java/org/neo4j/dbms/archive/SplitFileOutputTest.java b/community/dbms/src/test/java/org/neo4j/dbms/archive/SplitFileOutputTest.java
+index 2432e061e6f..8074ed25016 100644
+--- a/community/dbms/src/test/java/org/neo4j/dbms/archive/SplitFileOutputTest.java
++++ b/community/dbms/src/test/java/org/neo4j/dbms/archive/SplitFileOutputTest.java
+@@ -78,7 +78,7 @@ class SplitFileOutputTest {
+ 
+         byte[] part1 = Files.readAllBytes(base);
+         // First part: 4 byte magic + 4 byte total part count + 16 bytes UUID + data
+-        assertThat(Arrays.copyOfRange(part1, 0, 4)).isEqualTo(Dumper.SplitFileOutput.MAGIC_HEADER.getBytes());
++        assertThat(Arrays.copyOfRange(part1, 0, 4)).isEqualTo(Dumper.SplitFileOutput.MAGIC_MANIFEST_HEADER.getBytes());
+         assertThat(intFromBytes(Arrays.copyOfRange(part1, 4, 8))).isEqualTo(3);
+     }
+ 
+@@ -91,13 +91,15 @@ class SplitFileOutputTest {
+         }
+ 
+         for (int i = 0; i <= 3; i++) {
+-            byte[] bytes;
+             if (i == 0) {
+-                bytes = Files.readAllBytes(base);
++                byte[] bytes = Files.readAllBytes(base);
++                assertThat(Arrays.copyOfRange(bytes, 0, 4))
++                        .isEqualTo(Dumper.SplitFileOutput.MAGIC_MANIFEST_HEADER.getBytes());
+             } else {
+-                bytes = Files.readAllBytes(base.resolveSibling("test.dump." + i));
++                byte[] bytes = Files.readAllBytes(base.resolveSibling("test.dump." + i));
++                assertThat(Arrays.copyOfRange(bytes, 0, 4))
++                        .isEqualTo(Dumper.SplitFileOutput.MAGIC_DATA_HEADER.getBytes());
+             }
+-            assertThat(Arrays.copyOfRange(bytes, 0, 4)).isEqualTo(Dumper.SplitFileOutput.MAGIC_HEADER.getBytes());
+         }
+     }
+ 

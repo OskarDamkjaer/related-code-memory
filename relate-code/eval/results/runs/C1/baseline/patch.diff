@@ -1,0 +1,143 @@
+diff --git a/community/id-generator/src/main/java/org/neo4j/internal/id/AbstractBufferingIdGeneratorFactory.java b/community/id-generator/src/main/java/org/neo4j/internal/id/AbstractBufferingIdGeneratorFactory.java
+index 374a62ff880..be0995a2ce6 100644
+--- a/community/id-generator/src/main/java/org/neo4j/internal/id/AbstractBufferingIdGeneratorFactory.java
++++ b/community/id-generator/src/main/java/org/neo4j/internal/id/AbstractBufferingIdGeneratorFactory.java
+@@ -22,7 +22,6 @@ package org.neo4j.internal.id;
+ import java.io.IOException;
+ import java.nio.file.OpenOption;
+ import java.nio.file.Path;
+-import java.util.Collection;
+ import java.util.function.LongSupplier;
+ import java.util.function.Supplier;
+ import org.eclipse.collections.api.set.ImmutableSet;
+@@ -107,11 +106,6 @@ public abstract class AbstractBufferingIdGeneratorFactory extends LifecycleAdapt
+         return wrapAndKeep(idType, idGenerator);
+     }
+ 
+-    @Override
+-    public Collection<Path> listIdFiles() {
+-        return delegate.listIdFiles();
+-    }
+-
+     protected abstract IdGenerator wrapAndKeep(IdType idType, IdGenerator generator);
+ 
+     public abstract void maintenance(int flags, CursorContext cursorContext);
+diff --git a/community/id-generator/src/main/java/org/neo4j/internal/id/DefaultIdGeneratorFactory.java b/community/id-generator/src/main/java/org/neo4j/internal/id/DefaultIdGeneratorFactory.java
+index 2d6716cc252..5e860b9dd0f 100644
+--- a/community/id-generator/src/main/java/org/neo4j/internal/id/DefaultIdGeneratorFactory.java
++++ b/community/id-generator/src/main/java/org/neo4j/internal/id/DefaultIdGeneratorFactory.java
+@@ -24,7 +24,6 @@ import static org.neo4j.internal.id.indexed.LoggingIndexedIdGeneratorMonitor.def
+ import java.io.IOException;
+ import java.nio.file.OpenOption;
+ import java.nio.file.Path;
+-import java.util.Collection;
+ import java.util.Map;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.function.Consumer;
+@@ -225,9 +224,4 @@ public class DefaultIdGeneratorFactory implements IdGeneratorFactory {
+     public void clearCache(boolean allocationEnabled, CursorContext cursorContext) {
+         generators.values().forEach(generator -> generator.clearCache(allocationEnabled, cursorContext));
+     }
+-
+-    @Override
+-    public Collection<Path> listIdFiles() {
+-        return generators.values().stream().map(IndexedIdGenerator::path).toList();
+-    }
+ }
+diff --git a/community/id-generator/src/main/java/org/neo4j/internal/id/EmptyIdGeneratorFactory.java b/community/id-generator/src/main/java/org/neo4j/internal/id/EmptyIdGeneratorFactory.java
+index e7fc2cbee8f..7186f4f8247 100644
+--- a/community/id-generator/src/main/java/org/neo4j/internal/id/EmptyIdGeneratorFactory.java
++++ b/community/id-generator/src/main/java/org/neo4j/internal/id/EmptyIdGeneratorFactory.java
+@@ -19,12 +19,9 @@
+  */
+ package org.neo4j.internal.id;
+ 
+-import static java.util.Collections.emptyList;
+-
+ import java.io.IOException;
+ import java.nio.file.OpenOption;
+ import java.nio.file.Path;
+-import java.util.Collection;
+ import java.util.function.Consumer;
+ import java.util.function.LongSupplier;
+ import org.eclipse.collections.api.set.ImmutableSet;
+@@ -95,11 +92,6 @@ public class EmptyIdGeneratorFactory implements IdGeneratorFactory {
+         // nothing
+     }
+ 
+-    @Override
+-    public Collection<Path> listIdFiles() {
+-        return emptyList();
+-    }
+-
+     private static class EmptyIdGenerator implements IdGenerator {
+         private static final EmptyIdGenerator EMPTY_ID_GENERATOR = new EmptyIdGenerator();
+         private static final int EMPTY_ID = -1;
+diff --git a/community/id-generator/src/main/java/org/neo4j/internal/id/IdGeneratorFactory.java b/community/id-generator/src/main/java/org/neo4j/internal/id/IdGeneratorFactory.java
+index c9071700024..9d64b1e368c 100644
+--- a/community/id-generator/src/main/java/org/neo4j/internal/id/IdGeneratorFactory.java
++++ b/community/id-generator/src/main/java/org/neo4j/internal/id/IdGeneratorFactory.java
+@@ -22,7 +22,6 @@ package org.neo4j.internal.id;
+ import java.io.IOException;
+ import java.nio.file.OpenOption;
+ import java.nio.file.Path;
+-import java.util.Collection;
+ import java.util.function.Consumer;
+ import java.util.function.LongSupplier;
+ import org.eclipse.collections.api.set.ImmutableSet;
+@@ -63,7 +62,5 @@ public interface IdGeneratorFactory extends IdGeneratorSupplier {
+ 
+     void clearCache(boolean allocationEnabled, CursorContext cursorContext);
+ 
+-    Collection<Path> listIdFiles();
+-
+     default void notifyTransactionRollback(long transactionId) {}
+ }
+diff --git a/community/id-generator/src/main/java/org/neo4j/internal/id/ScanOnOpenReadOnlyIdGeneratorFactory.java b/community/id-generator/src/main/java/org/neo4j/internal/id/ScanOnOpenReadOnlyIdGeneratorFactory.java
+index b7a36684671..ec37dabecf5 100644
+--- a/community/id-generator/src/main/java/org/neo4j/internal/id/ScanOnOpenReadOnlyIdGeneratorFactory.java
++++ b/community/id-generator/src/main/java/org/neo4j/internal/id/ScanOnOpenReadOnlyIdGeneratorFactory.java
+@@ -21,8 +21,6 @@ package org.neo4j.internal.id;
+ 
+ import java.nio.file.OpenOption;
+ import java.nio.file.Path;
+-import java.util.Collection;
+-import java.util.Collections;
+ import java.util.HashMap;
+ import java.util.Map;
+ import java.util.function.Consumer;
+@@ -104,9 +102,4 @@ public class ScanOnOpenReadOnlyIdGeneratorFactory implements IdGeneratorFactory
+     public void clearCache(boolean allocationEnabled, CursorContext cursorContext) {
+         idGenerators.values().forEach(idGenerator -> idGenerator.clearCache(allocationEnabled, cursorContext));
+     }
+-
+-    @Override
+-    public Collection<Path> listIdFiles() {
+-        return Collections.emptyList();
+-    }
+ }
+diff --git a/community/id-generator/src/test/java/org/neo4j/internal/id/BufferingIdGeneratorFactoryTest.java b/community/id-generator/src/test/java/org/neo4j/internal/id/BufferingIdGeneratorFactoryTest.java
+index 84bc473fef7..b0c2b7fafea 100644
+--- a/community/id-generator/src/test/java/org/neo4j/internal/id/BufferingIdGeneratorFactoryTest.java
++++ b/community/id-generator/src/test/java/org/neo4j/internal/id/BufferingIdGeneratorFactoryTest.java
+@@ -33,8 +33,6 @@ import static org.neo4j.test.Race.throwing;
+ import java.io.IOException;
+ import java.nio.file.OpenOption;
+ import java.nio.file.Path;
+-import java.util.Collection;
+-import java.util.Collections;
+ import java.util.Deque;
+ import java.util.HashMap;
+ import java.util.HashSet;
+@@ -342,11 +340,6 @@ class BufferingIdGeneratorFactoryTest {
+         public void clearCache(boolean allocationEnabled, CursorContext cursorContext) {
+             // no-op
+         }
+-
+-        @Override
+-        public Collection<Path> listIdFiles() {
+-            return Collections.emptyList();
+-        }
+     }
+ 
+     private static class MockedMarker implements IdGenerator.TransactionalMarker, IdGenerator.ContextualMarker {

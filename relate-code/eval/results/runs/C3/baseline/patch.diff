@@ -1,0 +1,232 @@
+diff --git a/community/kernel-test/src/test/java/org/neo4j/wal/AppendChunkPositionLocatorTest.java b/community/kernel-test/src/test/java/org/neo4j/wal/AppendChunkPositionLocatorTest.java
+index 8537138c91d..31ea5cd8598 100644
+--- a/community/kernel-test/src/test/java/org/neo4j/wal/AppendChunkPositionLocatorTest.java
++++ b/community/kernel-test/src/test/java/org/neo4j/wal/AppendChunkPositionLocatorTest.java
+@@ -26,6 +26,7 @@ import static org.mockito.Mockito.mock;
+ import static org.mockito.Mockito.when;
+ import static org.neo4j.storageengine.AppendIndexProvider.UNKNOWN_APPEND_INDEX;
+ import static org.neo4j.storageengine.api.TransactionIdStore.BASE_TX_CHECKSUM;
++import static org.neo4j.storageengine.api.TransactionIdStore.UNKNOWN_CONSENSUS_INDEX;
+ import static org.neo4j.storageengine.api.TransactionIdStore.UNKNOWN_TX_SEQUENCE_NUMBER;
+ import static org.neo4j.test.LatestVersions.LATEST_KERNEL_VERSION;
+ import static org.neo4j.test.LatestVersions.LATEST_LOG_FORMAT;
+@@ -63,7 +64,15 @@ class AppendChunkPositionLocatorTest {
+             UNKNOWN_TX_SEQUENCE_NUMBER,
+             encodeLogIndex(42));
+     private static final LogEntryRollback ROLLBACK = new LogEntryRollback(
+-            LATEST_KERNEL_VERSION, 0, APPEND_INDEX, 2, 17, 7896, UNKNOWN_TX_SEQUENCE_NUMBER, UNKNOWN_APPEND_INDEX);
++            LATEST_KERNEL_VERSION,
++            0,
++            APPEND_INDEX,
++            2,
++            17,
++            7896,
++            UNKNOWN_TX_SEQUENCE_NUMBER,
++            UNKNOWN_APPEND_INDEX,
++            UNKNOWN_CONSENSUS_INDEX);
+ 
+     private static final LogEntryCommand COMMAND = new LogEntryCommand(new TestCommand());
+     private static final LogEntryCommit COMMIT =
+diff --git a/community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/ChunkedRollbackBatchRepresentation.java b/community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/ChunkedRollbackBatchRepresentation.java
+index 8136bb413cc..9e48876203c 100644
+--- a/community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/ChunkedRollbackBatchRepresentation.java
++++ b/community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/ChunkedRollbackBatchRepresentation.java
+@@ -43,7 +43,8 @@ public record ChunkedRollbackBatchRepresentation(
+         int checksum,
+         int previousChecksum,
+         long transactionSequenceNumber,
+-        long previousBatchAppendIndex)
++        long previousBatchAppendIndex,
++        long consensusIndex)
+         implements CommittedCommandBatchRepresentation {
+ 
+     @Override
+@@ -56,7 +57,7 @@ public record ChunkedRollbackBatchRepresentation(
+                         true,
+                         previousBatchAppendIndex,
+                         chunkId,
+-                        new MutableLong(UNKNOWN_CONSENSUS_INDEX),
++                        new MutableLong(consensusIndex),
+                         new MutableLong(appendIndex),
+                         timeWritten,
+                         UNKNOWN_TX_ID,
+@@ -75,7 +76,8 @@ public record ChunkedRollbackBatchRepresentation(
+                 chunkId,
+                 timeWritten,
+                 transactionSequenceNumber,
+-                previousBatchAppendIndex);
++                previousBatchAppendIndex,
++                consensusIndex);
+     }
+ 
+     @Override
+diff --git a/community/kernel/src/main/java/org/neo4j/kernel/recovery/TransactionLogsRecovery.java b/community/kernel/src/main/java/org/neo4j/kernel/recovery/TransactionLogsRecovery.java
+index 8c41493a78a..6016bc35ef1 100644
+--- a/community/kernel/src/main/java/org/neo4j/kernel/recovery/TransactionLogsRecovery.java
++++ b/community/kernel/src/main/java/org/neo4j/kernel/recovery/TransactionLogsRecovery.java
+@@ -452,7 +452,8 @@ public class TransactionLogsRecovery extends LifecycleAdapter {
+                             partialLastTransactionChunk.lastSeenChunkId(),
+                             time,
+                             UNKNOWN_TX_SEQUENCE_NUMBER,
+-                            partialLastTransactionChunk.lastSeenAppendIndex());
++                            partialLastTransactionChunk.lastSeenAppendIndex(),
++                            UNKNOWN_CONSENSUS_INDEX);
+                     if (i == (notCompletedTransactions.length - 1)) {
+                         lastBatchInfo = new CommittedCommandBatchRepresentation.BatchInformation(
+                                 notCompletedTransaction,
+diff --git a/community/kernel/src/main/java/org/neo4j/wal/CommittedCommandBatchCursor.java b/community/kernel/src/main/java/org/neo4j/wal/CommittedCommandBatchCursor.java
+index 960ca41818f..43d6b36d44d 100644
+--- a/community/kernel/src/main/java/org/neo4j/wal/CommittedCommandBatchCursor.java
++++ b/community/kernel/src/main/java/org/neo4j/wal/CommittedCommandBatchCursor.java
+@@ -91,7 +91,8 @@ public class CommittedCommandBatchCursor implements CommandBatchCursor {
+                     rollback.getChecksum(),
+                     previousChecksum,
+                     rollback.getTransactionSequenceNumber(),
+-                    rollback.getLastBatchAppendIndex());
++                    rollback.getLastBatchAppendIndex(),
++                    rollback.getConsensusIndex());
+         } else if (entry instanceof LogEntryStart || entry instanceof LogEntryChunkStart) {
+             LogEntry startEntry = entry;
+             LogEntry endEntry;
+diff --git a/community/kernel/src/main/java/org/neo4j/wal/TransactionLogWriter.java b/community/kernel/src/main/java/org/neo4j/wal/TransactionLogWriter.java
+index 278bb78559a..d4bbf5bc6a6 100644
+--- a/community/kernel/src/main/java/org/neo4j/wal/TransactionLogWriter.java
++++ b/community/kernel/src/main/java/org/neo4j/wal/TransactionLogWriter.java
+@@ -135,7 +135,8 @@ public class TransactionLogWriter implements LogWriter {
+                     chunkId,
+                     batch.getTimeCommitted(),
+                     UNKNOWN_TX_SEQUENCE_NUMBER,
+-                    previousBatchAppendIndex);
++                    previousBatchAppendIndex,
++                    batch.consensusIndex());
+         }
+ 
+         writer.writeBatchStart(
+diff --git a/community/kernel/src/main/java/org/neo4j/wal/entry/LogEntryWriter.java b/community/kernel/src/main/java/org/neo4j/wal/entry/LogEntryWriter.java
+index ff0e75944c5..ecf857bb3c6 100644
+--- a/community/kernel/src/main/java/org/neo4j/wal/entry/LogEntryWriter.java
++++ b/community/kernel/src/main/java/org/neo4j/wal/entry/LogEntryWriter.java
+@@ -124,7 +124,8 @@ public class LogEntryWriter<T extends WritableChannel> {
+             long chunkId,
+             long timeWritten,
+             long transactionSequenceNumber,
+-            long lastBatchAppendIndex)
++            long lastBatchAppendIndex,
++            long consensusIndex)
+             throws IOException {
+         updateSerializationSet(kernelVersion);
+ 
+@@ -139,7 +140,8 @@ public class LogEntryWriter<T extends WritableChannel> {
+                                 chunkId,
+                                 timeWritten,
+                                 transactionSequenceNumber,
+-                                lastBatchAppendIndex));
++                                lastBatchAppendIndex,
++                                consensusIndex));
+     }
+ 
+     public int writeCommitEntry(KernelVersion kernelVersion, long transactionId, long timeWritten) throws IOException {
+diff --git a/community/wal/src/main/java/org/neo4j/wal/entry/LogEntryFactory.java b/community/wal/src/main/java/org/neo4j/wal/entry/LogEntryFactory.java
+index e0c11fe0096..31b2f3f98a0 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/entry/LogEntryFactory.java
++++ b/community/wal/src/main/java/org/neo4j/wal/entry/LogEntryFactory.java
+@@ -80,7 +80,8 @@ public final class LogEntryFactory {
+             long chunkId,
+             long timeWritten,
+             long transactionSequenceNumber,
+-            long lastBatchAppendIndex) {
++            long lastBatchAppendIndex,
++            long consensusIndex) {
+         return new LogEntryRollback(
+                 kernelVersion,
+                 transactionId,
+@@ -89,7 +90,8 @@ public final class LogEntryFactory {
+                 timeWritten,
+                 0,
+                 transactionSequenceNumber,
+-                lastBatchAppendIndex);
++                lastBatchAppendIndex,
++                consensusIndex);
+     }
+ 
+     public static LogEntry newChunkStartEntry(
+diff --git a/community/wal/src/main/java/org/neo4j/wal/entry/v520/LogEntryRollback.java b/community/wal/src/main/java/org/neo4j/wal/entry/v520/LogEntryRollback.java
+index 791e79a9af5..ed0643cf8c3 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/entry/v520/LogEntryRollback.java
++++ b/community/wal/src/main/java/org/neo4j/wal/entry/v520/LogEntryRollback.java
+@@ -33,6 +33,7 @@ public class LogEntryRollback extends AbstractVersionAwareLogEntry {
+     private final long chunkId;
+     private final long transactionSequenceNumber;
+     private final long lastBatchAppendIndex;
++    private final long consensusIndex;
+ 
+     public LogEntryRollback(
+             KernelVersion kernelVersion,
+@@ -42,7 +43,8 @@ public class LogEntryRollback extends AbstractVersionAwareLogEntry {
+             long timeWritten,
+             int checksum,
+             long transactionSequenceNumber,
+-            long lastBatchAppendIndex) {
++            long lastBatchAppendIndex,
++            long consensusIndex) {
+         super(kernelVersion, TX_ROLLBACK);
+         this.transactionId = transactionId;
+         this.timeWritten = timeWritten;
+@@ -51,6 +53,7 @@ public class LogEntryRollback extends AbstractVersionAwareLogEntry {
+         this.chunkId = chunkId;
+         this.transactionSequenceNumber = transactionSequenceNumber;
+         this.lastBatchAppendIndex = lastBatchAppendIndex;
++        this.consensusIndex = consensusIndex;
+     }
+ 
+     public long getTransactionId() {
+@@ -81,6 +84,10 @@ public class LogEntryRollback extends AbstractVersionAwareLogEntry {
+         return lastBatchAppendIndex;
+     }
+ 
++    public long getConsensusIndex() {
++        return consensusIndex;
++    }
++
+     @Override
+     public String toString(Mask mask) {
+         return "LogEntryRollbackV5_20{" + "txId="
+@@ -88,6 +95,7 @@ public class LogEntryRollback extends AbstractVersionAwareLogEntry {
+                 + timeWritten + ", checksum="
+                 + checksum + ", appendIndex=" + appendIndex + ", chunkId=" + chunkId
+                 + ", transactionSequenceNumber=" + transactionSequenceNumber
+-                + ", lastBatchAppendIndex=" + lastBatchAppendIndex + '}';
++                + ", lastBatchAppendIndex=" + lastBatchAppendIndex + ", consensusIndex="
++                + consensusIndex + '}';
+     }
+ }
+diff --git a/community/wal/src/main/java/org/neo4j/wal/entry/v520/RollbackLogEntrySerializerV5_20.java b/community/wal/src/main/java/org/neo4j/wal/entry/v520/RollbackLogEntrySerializerV5_20.java
+index bd1e3ee8246..89c7aaba002 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/entry/v520/RollbackLogEntrySerializerV5_20.java
++++ b/community/wal/src/main/java/org/neo4j/wal/entry/v520/RollbackLogEntrySerializerV5_20.java
+@@ -50,6 +50,7 @@ public class RollbackLogEntrySerializerV5_20 extends LogEntrySerializer<LogEntry
+         long chunkId = channel.getLong();
+         long transactionSequenceNumber = channel.getLong();
+         long lastBatchAppendIndex = channel.getLong();
++        long consensusIndex = channel.getLong();
+         long appendIndex = channel.getAppendIndex();
+         int checksum = channel.endChecksumAndValidate();
+         return new LogEntryRollback(
+@@ -60,7 +61,8 @@ public class RollbackLogEntrySerializerV5_20 extends LogEntrySerializer<LogEntry
+                 timeWritten,
+                 checksum,
+                 transactionSequenceNumber,
+-                lastBatchAppendIndex);
++                lastBatchAppendIndex,
++                consensusIndex);
+     }
+ 
+     @Override
+@@ -72,6 +74,7 @@ public class RollbackLogEntrySerializerV5_20 extends LogEntrySerializer<LogEntry
+                 .putLong(logEntry.getChunkId())
+                 .putLong(logEntry.getTransactionSequenceNumber())
+                 .putLong(logEntry.getLastBatchAppendIndex())
++                .putLong(logEntry.getConsensusIndex())
+                 .putAppendIndex(logEntry.getAppendIndex());
+         return channel.putChecksum();
+     }

@@ -1,0 +1,19 @@
+{
+ "task": "H5",
+ "setup": "cbm",
+ "rc": 0,
+ "wall_s": 23.6,
+ "turns": 5,
+ "cost_usd": 0.08781729999999999,
+ "input_tokens": 10,
+ "output_tokens": 2446,
+ "cache_read_tokens": 132013,
+ "cache_creation_tokens": 12534,
+ "tool_calls": {
+  "Bash": 4
+ },
+ "tool_calls_total": 4,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Four non-private methods of `IndexingService` have no reference anywhere in scope and don't override a supertype method:\n\n- `getIndexDropController`\n- `awaitFulltextIndexRefresh`\n- `forceIndexState`\n- `triggerIndexSampling`, which has two overloads. Neither one is referenced.\n\nI found these with a text search over `src/main` of the eight modules. I did not use the code-graph tools. A match counted only if the method name appeared in a call or method reference.\n\nMethods I excluded:\n- **Overrides:** `init`, `start`, `stop` and `shutdown` override `LifecycleAdapter`. The provider getters and lookups, `validateBeforeCommit`, `validateIndexPrototype` and `completeConfiguration` implement `IndexingProvidersService`. `createIndexes`, `dropIndex`, `activateIndex` and `applyUpdates` implement `IndexUpdateListener`.\n- **Referenced in scope:** `indexDropMaintenance` (called from `Operations`) and `internalIndexDrop` (the two drop controllers). Also `getIndexProxy`, `getIndexProxies`, `snapshotIndexFiles`, `getMonitor` and `getPopulationJobs`, which are called from other classes in scope. `reportUsageStatistics` and `reportTotalSizeStatistics` are referenced only as `this::` method references inside `IndexingService`, which counts.\n\nFor `getIndexProxies` I didn't confirm that the `Database.java` hit is a call on `IndexingService` itself. The other `getIndexProxies` hits do call it on an `indexingService` variable, so it is referenced either way.\n\nANSWER_JSON:\n[\"getIndexDropController\",\"awaitFulltextIndexRefresh\",\"forceIndexState\",\"triggerIndexSampling\"]"
+}

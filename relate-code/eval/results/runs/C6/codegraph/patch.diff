@@ -1,0 +1,33 @@
+diff --git a/community/common/src/main/java/org/neo4j/internal/helpers/progress/Aggregator.java b/community/common/src/main/java/org/neo4j/internal/helpers/progress/Aggregator.java
+index 3598039b1b1..6ea72602754 100644
+--- a/community/common/src/main/java/org/neo4j/internal/helpers/progress/Aggregator.java
++++ b/community/common/src/main/java/org/neo4j/internal/helpers/progress/Aggregator.java
+@@ -61,6 +61,10 @@ final class Aggregator {
+         return () -> progressesToClose.forEach(ProgressListener::close);
+     }
+ 
++    long progress() {
++        return min(totalCount, progress);
++    }
++
+     void update(long delta) {
+         if (delta > 0) {
+             long progress = min(totalCount, PROGRESS_UPDATER.addAndGet(this, delta));
+diff --git a/community/common/src/main/java/org/neo4j/internal/helpers/progress/ProgressListener.java b/community/common/src/main/java/org/neo4j/internal/helpers/progress/ProgressListener.java
+index c1b661dddca..9480f057cd2 100644
+--- a/community/common/src/main/java/org/neo4j/internal/helpers/progress/ProgressListener.java
++++ b/community/common/src/main/java/org/neo4j/internal/helpers/progress/ProgressListener.java
+@@ -245,6 +245,13 @@ public interface ProgressListener extends AutoCloseable {
+             aggregator.update(progress);
+         }
+ 
++        /**
++         * @return the current progress, e.g. for checkpointing. Can be fed back through {@link #add(long)} on resume.
++         */
++        public long getProgress() {
++            return aggregator.progress();
++        }
++
+         @Override
+         public void close() {
+             aggregator.updateRemaining();

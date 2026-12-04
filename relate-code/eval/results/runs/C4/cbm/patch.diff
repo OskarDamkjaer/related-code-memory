@@ -1,0 +1,292 @@
+diff --git a/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogFilesRangeReader.java b/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogFilesRangeReader.java
+index 3e9bb675699..9dfb713517a 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogFilesRangeReader.java
++++ b/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogFilesRangeReader.java
+@@ -37,38 +37,26 @@ public class EnvelopeLogFilesRangeReader implements EnvelopeLogRangeReader {
+         this.log = logProvider.getLog(getClass());
+     }
+ 
+-    @Override
+-    public StoreChannelsForTransfer storeChannels(long fromIndex, long desiredToIndex) throws IOException {
+-        return channels(fromIndex, desiredToIndex, false);
+-    }
+-
+     @Override
+     public StoreChannelsForTransfer entryStreamChannels(long fromIndex, long desiredToIndex) throws IOException {
+-        return channels(fromIndex, desiredToIndex, true);
+-    }
+-
+-    private StoreChannelsForTransfer channels(long fromIndex, long desiredToIndex, boolean entryStream)
+-            throws IOException {
+         return retryOnConcurrentDeletion(() -> {
+             long toIndex = capToIndex(desiredToIndex);
+             long availableFromIndex = availableFromIndex();
+             if (fromIndex == -1) {
+-                return channelsFor(availableFromIndex, toIndex, entryStream);
++                return channelsFor(availableFromIndex, toIndex);
+             }
+             if (fromIndex < availableFromIndex) {
+                 return StoreChannelsForTransfer.nothingToTransfer(availableFromIndex, fromIndex);
+             }
+-            return channelsFor(fromIndex, toIndex, entryStream);
++            return channelsFor(fromIndex, toIndex);
+         });
+     }
+ 
+-    private StoreChannelsForTransfer channelsFor(long fromIndex, long toIndex, boolean entryStream) throws IOException {
++    private StoreChannelsForTransfer channelsFor(long fromIndex, long toIndex) throws IOException {
+         if (toIndex < fromIndex) {
+             return StoreChannelsForTransfer.nothingToTransfer(fromIndex, toIndex);
+         }
+-        return entryStream
+-                ? envelopedLogFiles.entryStreamChannels(fromIndex, toIndex)
+-                : envelopedLogFiles.storeChannels(fromIndex, toIndex);
++        return envelopedLogFiles.entryStreamChannels(fromIndex, toIndex);
+     }
+ 
+     /** Subclasses bound the range end by their own visibility marker (commit index, flushed index, ...). */
+diff --git a/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogRangeReader.java b/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogRangeReader.java
+index 83682a3d7c2..029b4dec74c 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogRangeReader.java
++++ b/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopeLogRangeReader.java
+@@ -24,22 +24,12 @@ import java.io.IOException;
+ public interface EnvelopeLogRangeReader {
+ 
+     /**
+-     * Prepares all the relevant files to be transferred in a {@link StoreChannelsForTransfer}.
+-     * The first file is positioned at the start of {@code fromIndex}. All other files are positioned at the starting
+-     * point of the file (meaning at the beginning of the second segment), so any leading START_OFFSET envelope is
+-     * part of the delivered bytes.
+-     * @param fromIndex start of range. This is required to start the range. Pass -1 for earliest available.
+-     * @param desiredToIndex desired end of range. This is not required to be the end of the range. If the log
+-     *                       cannot serve this index it will still return a lower index.
+-     * @return  Returns a {@link StoreChannelsForTransfer} for the given {@code fromIndex} and {@code desiredToIndex}.
+-     * @throws IOException
+-     */
+-    StoreChannelsForTransfer storeChannels(long fromIndex, long desiredToIndex) throws IOException;
+-
+-    /**
+-     * Same range resolution as {@link #storeChannels(long, long)}, but every channel is positioned at its first
+-     * entry byte: file headers and leading START_OFFSET fillers never reach the consumer. Each channel's
+-     * intra-segment grid offset is {@link StoreChannelsForTransfer#segmentOffset(int)}.
++     * Prepares all the relevant files to be transferred in a {@link StoreChannelsForTransfer}. Every channel is
++     * positioned at its first entry byte: file headers and leading START_OFFSET fillers never reach the consumer.
++     * Each channel's intra-segment grid offset is {@link StoreChannelsForTransfer#segmentOffset(int)}. Consumers
++     * wanting the physical layout can use {@link StoreChannelsForTransfer#rewindFollowOnChannelsToSegmentStart()}.
++     * @param fromIndex start of range. Pass -1 for earliest available.
++     * @param desiredToIndex desired end of range. If the log cannot serve this index it will return a lower index.
+      */
+     StoreChannelsForTransfer entryStreamChannels(long fromIndex, long desiredToIndex) throws IOException;
+ 
+diff --git a/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopedLogFiles.java b/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopedLogFiles.java
+index b6110ae7c09..2808397961e 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopedLogFiles.java
++++ b/community/wal/src/main/java/org/neo4j/wal/enveloped/EnvelopedLogFiles.java
+@@ -710,18 +710,12 @@ public class EnvelopedLogFiles implements EnvelopeReadChannelProvider, AutoClose
+         logsRepository.deleteLogFilesFrom(0);
+     }
+ 
+-    /** Channels over the physical byte range, leading START_OFFSET fillers included. */
+-    public StoreChannelsForTransfer storeChannels(long fromIndex, long toIndex) throws IOException {
+-        return storeChannels(fromIndex, toIndex, false);
+-    }
+-
+-    /** Channels over the pure entry stream, per the {@link EnvelopeLogRangeReader#entryStreamChannels} contract. */
++    /**
++     * Channels over the pure entry stream: the first channel is positioned at the start of {@code fromIndex}, all
++     * follow-on channels at their first entry byte (leading START_OFFSET fillers skipped). Each channel's
++     * intra-segment offset is {@link StoreChannelsForTransfer#segmentOffset(int)}.
++     */
+     public StoreChannelsForTransfer entryStreamChannels(long fromIndex, long toIndex) throws IOException {
+-        return storeChannels(fromIndex, toIndex, true);
+-    }
+-
+-    private StoreChannelsForTransfer storeChannels(long fromIndex, long toIndex, boolean skipLocalLayout)
+-            throws IOException {
+         if (toIndex < fromIndex) {
+             throw new IllegalArgumentException(
+                     String.format("From index %d is higher than to index %d", fromIndex, toIndex));
+@@ -780,12 +774,10 @@ public class EnvelopedLogFiles implements EnvelopeReadChannelProvider, AutoClose
+                 midChannel.position(segmentBlockSize);
+             }
+ 
+-            if (skipLocalLayout) {
+-                // The first channel is at an entry already (goToEntry lands past any START_OFFSET filler);
+-                // follow-on channels sit at their file's first data segment and may need the skip.
+-                for (var i = 1; i < storeChannels.size(); i++) {
+-                    skipLeadingStartOffset(storeChannels.get(i));
+-                }
++            // The first channel is at an entry already (goToEntry lands past any START_OFFSET filler);
++            // follow-on channels sit at their file's first data segment and may need the skip.
++            for (var i = 1; i < storeChannels.size(); i++) {
++                skipLeadingStartOffset(storeChannels.get(i));
+             }
+ 
+             return new StoreChannelsForTransfer(storeChannels, toPosition, fromIndex, toIndex, segmentBlockSize);
+diff --git a/community/wal/src/main/java/org/neo4j/wal/enveloped/StoreChannelsForTransfer.java b/community/wal/src/main/java/org/neo4j/wal/enveloped/StoreChannelsForTransfer.java
+index 8496e1f5bba..1dc34e45332 100644
+--- a/community/wal/src/main/java/org/neo4j/wal/enveloped/StoreChannelsForTransfer.java
++++ b/community/wal/src/main/java/org/neo4j/wal/enveloped/StoreChannelsForTransfer.java
+@@ -50,4 +50,15 @@ public record StoreChannelsForTransfer(
+     public int segmentOffset(int i) throws IOException {
+         return segmentBlockSize == 0 ? 0 : (int) (storeChannels.get(i).position() % segmentBlockSize);
+     }
++
++    /**
++     * Moves every follow-on channel (all but the first) back to the start of its first data segment, so a leading
++     * START_OFFSET filler is part of the delivered bytes. This yields the physical file layout.
++     */
++    public void rewindFollowOnChannelsToSegmentStart() throws IOException {
++        for (var i = 1; i < storeChannels.size(); i++) {
++            var channel = storeChannels.get(i);
++            channel.position(channel.position() - segmentOffset(i));
++        }
++    }
+ }
+diff --git a/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopeLogRangeFuzzerIT.java b/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopeLogRangeFuzzerIT.java
+index 2008b29508e..08a5a0f54f4 100644
+--- a/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopeLogRangeFuzzerIT.java
++++ b/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopeLogRangeFuzzerIT.java
+@@ -103,7 +103,9 @@ class EnvelopeLogRangeFuzzerIT {
+ 
+         var from = randomSupport.nextLong(lowestIndex, highestIndex);
+         var to = randomSupport.nextLong(from, highestIndex);
+-        var storeChannels = envelopeLogFilesRangeReader.storeChannels(from, to);
++        var storeChannels = envelopeLogFilesRangeReader.entryStreamChannels(from, to);
++        // The raw EnvelopeReadChannel below consumes the physical layout, fillers included
++        storeChannels.rewindFollowOnChannelsToSegmentStart();
+         var storeChannelsQueue = new LinkedList<>(storeChannels.storeChannels());
+         var storeChannel = storeChannelsQueue.poll();
+         var versionedChannel = createChannel(storeChannel);
+diff --git a/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedConcurrentLogFilesBinarySearchIT.java b/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedConcurrentLogFilesBinarySearchIT.java
+index 043fdc38503..ac00a49c403 100644
+--- a/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedConcurrentLogFilesBinarySearchIT.java
++++ b/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedConcurrentLogFilesBinarySearchIT.java
+@@ -56,7 +56,7 @@ import org.neo4j.wal.entry.LogFormat;
+ import org.neo4j.wal.pruning.ThresholdFactory;
+ 
+ /**
+- * Stress test that exercises {@link EnvelopedLogFiles#storeChannels} concurrently with appends. The
++ * Stress test that exercises {@link EnvelopedLogFiles#entryStreamChannels} concurrently with appends. The
+  * log files are sized so that they rotate frequently and the index range spans multiple files, which
+  * means the binary search in {@link LogBinarySearch} will run at the same time as new log files are
+  * being created and old ones pruned. Any safety issue with binary search for log files during file
+@@ -121,7 +121,7 @@ public class EnvelopedConcurrentLogFilesBinarySearchIT {
+             totalReads += f.get(); // main purpose is to rethrow any exception from the reader
+         }
+         assertThat(totalReads)
+-                .as("readers should have called storeChannels at least once")
++                .as("readers should have called entryStreamChannels at least once")
+                 .isGreaterThan(0);
+     }
+ 
+@@ -193,7 +193,7 @@ public class EnvelopedConcurrentLogFilesBinarySearchIT {
+                 }
+                 long fromIndex = randomSupport.nextLong(0, toIndex + 1);
+                 try {
+-                    var channels = rangeReader.storeChannels(fromIndex, toIndex);
++                    var channels = rangeReader.entryStreamChannels(fromIndex, toIndex);
+                     IOUtils.closeAllSilently(channels.storeChannels());
+                 } catch (NoSuchFileException e) {
+                     // Ignore this - it's still possible for a log version to get pruned after we've decided
+diff --git a/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedLogFilesTest.java b/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedLogFilesTest.java
+index 40a7921e232..0d0e5ce3460 100644
+--- a/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedLogFilesTest.java
++++ b/community/wal/src/test/java/org/neo4j/wal/enveloped/EnvelopedLogFilesTest.java
+@@ -1355,7 +1355,7 @@ class EnvelopedLogFilesTest {
+         writeData(writeChannel, largeData); // index 4
+         writeChannel.prepareForFlush().flush();
+ 
+-        var storeChannels = envelopedLogFiles.storeChannels(0, 4);
++        var storeChannels = envelopedLogFiles.entryStreamChannels(0, 4);
+         try {
+ 
+             assertThat(storeChannels.fromIndex()).isZero();
+@@ -1399,7 +1399,7 @@ class EnvelopedLogFilesTest {
+         writeChannel.prepareForFlush().flush();
+ 
+         // Processing is more complex when the "to" entry spans 3+ files, hence "to" is 5 here
+-        var storeChannels = envelopedLogFiles.storeChannels(2, 5);
++        var storeChannels = envelopedLogFiles.entryStreamChannels(2, 5);
+         try {
+             assertThat(storeChannels.fromIndex()).isEqualTo(2);
+             assertThat(storeChannels.toIndex()).isEqualTo(5);
+@@ -1438,7 +1438,7 @@ class EnvelopedLogFilesTest {
+         writeData(writeChannel, largeData); // index 4
+         writeChannel.prepareForFlush().flush();
+ 
+-        var storeChannels = envelopedLogFiles.storeChannels(2, 4);
++        var storeChannels = envelopedLogFiles.entryStreamChannels(2, 4);
+         try {
+ 
+             assertThat(storeChannels.fromIndex()).isEqualTo(2);
+@@ -1474,21 +1474,17 @@ class EnvelopedLogFilesTest {
+         writeChannel.prepareForFlush().flush();
+         cutOffset -= smallData.length + LogEnvelopeHeader.HEADER_SIZE; // entry 2 was cut too
+ 
+-        var physical = envelopedLogFiles.storeChannels(0, 2);
+-        try {
+-            assertThat(physical.storeChannels()).hasSize(2);
+-            assertThat(physical.storeChannels().get(1).position()).isEqualTo(segmentBlockSize);
+-            assertThat(physical.segmentOffset(1)).isZero();
+-        } finally {
+-            IOUtils.closeAllSilently(physical.storeChannels());
+-        }
+-
+         var entryStream = envelopedLogFiles.entryStreamChannels(0, 2);
+         try {
+             assertThat(entryStream.storeChannels()).hasSize(2);
+             assertThat(entryStream.storeChannels().get(1).position()).isEqualTo(segmentBlockSize + cutOffset);
+             assertThat(entryStream.segmentOffset(1)).isEqualTo((int) cutOffset);
+             assertThat(entryStream.segmentOffset(0)).isZero();
++
++            // Rewinding restores the physical layout: the filler is back in the delivered bytes
++            entryStream.rewindFollowOnChannelsToSegmentStart();
++            assertThat(entryStream.storeChannels().get(1).position()).isEqualTo(segmentBlockSize);
++            assertThat(entryStream.segmentOffset(1)).isZero();
+         } finally {
+             IOUtils.closeAllSilently(entryStream.storeChannels());
+         }
+@@ -1536,7 +1532,7 @@ class EnvelopedLogFilesTest {
+         writeData(writeChannel, largeData); // index 4
+         writeChannel.prepareForFlush().flush();
+ 
+-        var storeChannels = envelopedLogFiles.storeChannels(0, 2);
++        var storeChannels = envelopedLogFiles.entryStreamChannels(0, 2);
+         try {
+ 
+             assertThat(storeChannels.fromIndex()).isZero();
+@@ -1567,7 +1563,7 @@ class EnvelopedLogFilesTest {
+         writeData(writeChannel, largeData); // index 4
+         writeChannel.prepareForFlush().flush();
+ 
+-        var storeChannels = envelopedLogFiles.storeChannels(3, 3);
++        var storeChannels = envelopedLogFiles.entryStreamChannels(3, 3);
+         try {
+ 
+             assertThat(storeChannels.fromIndex()).isEqualTo(3);
+@@ -1589,7 +1585,7 @@ class EnvelopedLogFilesTest {
+         writeData(writeChannel, new byte[] {'b'});
+         writeChannel.prepareForFlush().flush();
+ 
+-        assertThatThrownBy(() -> envelopedLogFiles.storeChannels(2, 2)).isInstanceOf(ReadPastEndException.class);
++        assertThatThrownBy(() -> envelopedLogFiles.entryStreamChannels(2, 2)).isInstanceOf(ReadPastEndException.class);
+     }
+ 
+     @Test
+@@ -1601,12 +1597,13 @@ class EnvelopedLogFilesTest {
+         writeData(writeChannel, new byte[] {'b'});
+         writeChannel.prepareForFlush().flush();
+         setMaxStackTraceElementsDisplayed(100);
+-        assertThatThrownBy(() -> envelopedLogFiles.storeChannels(0, 3)).isInstanceOf(ReadPastEndException.class);
++        assertThatThrownBy(() -> envelopedLogFiles.entryStreamChannels(0, 3)).isInstanceOf(ReadPastEndException.class);
+     }
+ 
+     @Test
+     void shouldFailIfToIsBehindFrom() {
+-        assertThatThrownBy(() -> envelopedLogFiles.storeChannels(4, 3)).isInstanceOf(IllegalArgumentException.class);
++        assertThatThrownBy(() -> envelopedLogFiles.entryStreamChannels(4, 3))
++                .isInstanceOf(IllegalArgumentException.class);
+     }
+ 
+     @Test

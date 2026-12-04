@@ -1,0 +1,19 @@
+{
+ "task": "H5",
+ "setup": "baseline",
+ "rc": 0,
+ "wall_s": 22.5,
+ "turns": 5,
+ "cost_usd": 0.0723655,
+ "input_tokens": 10,
+ "output_tokens": 2156,
+ "cache_read_tokens": 121495,
+ "cache_creation_tokens": 9659,
+ "tool_calls": {
+  "Bash": 4
+ },
+ "tool_calls_total": 4,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Four methods declared in `IndexingService` are never referenced from `src/main` of the eight in-scope modules, and none of them overrides a supertype method:\n\n- `getIndexDropController`\n- `awaitFulltextIndexRefresh`\n- `forceIndexState`\n- `triggerIndexSampling`, which has two overloads, `(IndexSamplingMode)` and `(IndexDescriptor, IndexSamplingMode)`. Neither overload is referenced anywhere, so the name is listed once below.\n\n**Method:** I listed the non-private methods in `IndexingService.java` and removed the ones that implement or override a supertype method. Those are the `LifecycleAdapter` lifecycle methods (`init`, `start`, `stop`, `shutdown`), plus everything declared in `IndexUpdateListener` and `IndexingProvidersService`. I then searched each remaining name across the in-scope `src/main` trees for calls and method references (`.name` and `::name`). For the four above, a plain-text search for the bare name found only their own declarations.\n\nThe other non-private methods that don't override a supertype are all referenced in scope, including through method references:\n\n- `indexDropMaintenance`\n- `internalIndexDrop`\n- `getIndexProxy`\n- `getIndexProxies`\n- `checkpoint`\n- `snapshotIndexFiles`\n- `getMonitor`\n- `reportUsageStatistics`\n- `reportTotalSizeStatistics`\n- `getPopulationJobs`\n\nI did not run a compiler, so a reference that only resolves through type information would be missed. I checked the method declarations with a pattern search, so an unusual formatting could in principle hide a package-private method. I looked at the remaining declaration lines and found none.\n\nANSWER_JSON:\n[\"getIndexDropController\",\"awaitFulltextIndexRefresh\",\"forceIndexState\",\"triggerIndexSampling\"]"
+}

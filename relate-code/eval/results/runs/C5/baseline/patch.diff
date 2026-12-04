@@ -1,0 +1,176 @@
+diff --git a/community/csv/src/main/java/org/neo4j/csv/reader/Configuration.java b/community/csv/src/main/java/org/neo4j/csv/reader/Configuration.java
+index c4034a819a3..d60ae709813 100644
+--- a/community/csv/src/main/java/org/neo4j/csv/reader/Configuration.java
++++ b/community/csv/src/main/java/org/neo4j/csv/reader/Configuration.java
+@@ -166,7 +166,7 @@ public class Configuration {
+     }
+ 
+     public static class Builder {
+-        public static final int DEFAULT_BUFFER_SIZE_IF_SUPER_FAST = (int) kibiBytes(64);
++        public static final int DEFAULT_BUFFER_SIZE_IF_SKIDBLADNIR = (int) kibiBytes(64);
+ 
+         private char quotationCharacter = '"';
+         private char delimiter = ',';
+diff --git a/community/import-api/src/main/java/org/neo4j/batchimport/api/BatchImporter.java b/community/import-api/src/main/java/org/neo4j/batchimport/api/BatchImporter.java
+index e1bd36cfaa6..993363fde3f 100644
+--- a/community/import-api/src/main/java/org/neo4j/batchimport/api/BatchImporter.java
++++ b/community/import-api/src/main/java/org/neo4j/batchimport/api/BatchImporter.java
+@@ -48,10 +48,10 @@ public interface BatchImporter extends Closeable {
+ 
+     void doImport(Input input) throws IOException;
+ 
+-    default void doSuperFastImport(
++    default void doSkidbladnirImport(
+             Input input, Charset encoding, Map<Set<String>, List<FileGroup>> nodeFileGroupsByAdditionalLabels)
+             throws IOException {
+-        throw new UnsupportedOperationException("Super-fast import is not supported like this.");
++        throw new UnsupportedOperationException("Skidbladnir import is not supported like this.");
+     }
+ 
+     @Override
+diff --git a/community/import-tool/src/main/java/org/neo4j/importer/FileImporter.java b/community/import-tool/src/main/java/org/neo4j/importer/FileImporter.java
+index b438beee81e..6ea80dc1aeb 100644
+--- a/community/import-tool/src/main/java/org/neo4j/importer/FileImporter.java
++++ b/community/import-tool/src/main/java/org/neo4j/importer/FileImporter.java
+@@ -221,7 +221,7 @@ public class FileImporter {
+         }
+     }
+ 
+-    public void doImport(ImportCommand.Base type, boolean superFast) throws IOException {
++    public void doImport(ImportCommand.Base type, boolean skidbladnir) throws IOException {
+         if (force) {
+             fileSystem.deleteRecursively(
+                     databaseLayout.databaseDirectory(), path -> !path.equals(databaseLayout.databaseLockFile()));
+@@ -230,7 +230,7 @@ public class FileImporter {
+ 
+         try (var badCollector = getBadCollector();
+                 var input = importInput()) {
+-            doImport(input, badCollector, type, superFast);
++            doImport(input, badCollector, type, skidbladnir);
+         }
+     }
+ 
+@@ -282,7 +282,7 @@ public class FileImporter {
+         };
+     }
+ 
+-    private void doImport(Input input, Collector badCollector, ImportCommand.Base type, boolean superFast) {
++    private void doImport(Input input, Collector badCollector, ImportCommand.Base type, boolean skidbladnir) {
+         boolean success = false;
+ 
+         printOverview(false);
+@@ -302,8 +302,8 @@ public class FileImporter {
+                     new SimpleLogService(logProvider),
+                     pageCacheTracer,
+                     contextFactory);
+-            if (superFast) {
+-                type.doSuperFastImport(
++            if (skidbladnir) {
++                type.doSkidbladnirImport(
+                         fileSystem,
+                         databaseLayout,
+                         force,
+diff --git a/community/import-tool/src/main/java/org/neo4j/importer/ImportCommand.java b/community/import-tool/src/main/java/org/neo4j/importer/ImportCommand.java
+index bb5a161a952..43f24d28bd5 100644
+--- a/community/import-tool/src/main/java/org/neo4j/importer/ImportCommand.java
++++ b/community/import-tool/src/main/java/org/neo4j/importer/ImportCommand.java
+@@ -189,14 +189,14 @@ public class ImportCommand {
+         private boolean dryRun;
+ 
+         @Option(
+-                names = "--super-fast",
++                names = "--skidbladnir",
+                 arity = "0..1",
+                 showDefaultValue = ALWAYS,
+                 paramLabel = "true|false",
+                 fallbackValue = "true",
+                 description = "Zzzing",
+                 hidden = true)
+-        private boolean superFast;
++        private boolean skidbladnir;
+ 
+         @Option(
+                 names = "--schema",
+@@ -699,7 +699,7 @@ public class ImportCommand {
+                     } else {
+                         try (var ignore = maybeLockChecker().maybeCheckLock(databaseLayout)) {
+                             importContext.preamble(ctx.out());
+-                            importer.doImport(this, superFast);
++                            importer.doImport(this, skidbladnir);
+                             postImport(fileSystem, databaseConfig, importContext, databaseLayout);
+                         }
+                     }
+@@ -813,7 +813,7 @@ public class ImportCommand {
+                 Monitor monitor)
+                 throws IOException;
+ 
+-        protected abstract void doSuperFastImport(
++        protected abstract void doSkidbladnirImport(
+                 FileSystemAbstraction fileSystem,
+                 DatabaseLayout databaseLayout,
+                 boolean force,
+@@ -976,9 +976,9 @@ public class ImportCommand {
+ 
+             if (bufferSize == DEFAULT_CSV_CONFIG.bufferSize()) {
+                 // Use default value
+-                if (superFast) {
++                if (skidbladnir) {
+                     builder.withBufferSize(
+-                            org.neo4j.csv.reader.Configuration.Builder.DEFAULT_BUFFER_SIZE_IF_SUPER_FAST);
++                            org.neo4j.csv.reader.Configuration.Builder.DEFAULT_BUFFER_SIZE_IF_SKIDBLADNIR);
+                 } else {
+                     builder.withBufferSize(DEFAULT_CSV_CONFIG.bufferSize());
+                 }
+@@ -1056,7 +1056,7 @@ public class ImportCommand {
+ 
+                 @Override
+                 public int intermediaryBufferSize() {
+-                    if (superFast) {
++                    if (skidbladnir) {
+                         return (int) ByteUnit.mebiBytes(1);
+                     }
+                     return super.intermediaryBufferSize();
+@@ -1286,7 +1286,7 @@ public class ImportCommand {
+         }
+ 
+         @Override
+-        protected void doSuperFastImport(
++        protected void doSkidbladnirImport(
+                 FileSystemAbstraction fileSystem,
+                 DatabaseLayout databaseLayout,
+                 boolean force,
+@@ -1335,7 +1335,7 @@ public class ImportCommand {
+                             shardingArguments == null ? null : shardingArguments.additionalArguments,
+                             DatabaseCreationOptions.EMPTY_CREATION_OPTIONS,
+                             HardwareValidation.WARNING)
+-                    .doSuperFastImport(input, encoding, nodeFileGroupsByAdditionalLabels);
++                    .doSkidbladnirImport(input, encoding, nodeFileGroupsByAdditionalLabels);
+         }
+ 
+         @Override
+diff --git a/community/import-tool/src/test/java/org/neo4j/importer/ImportCommandTest.java b/community/import-tool/src/test/java/org/neo4j/importer/ImportCommandTest.java
+index 49d3ce1cf9c..089cb811ce7 100644
+--- a/community/import-tool/src/test/java/org/neo4j/importer/ImportCommandTest.java
++++ b/community/import-tool/src/test/java/org/neo4j/importer/ImportCommandTest.java
+@@ -70,7 +70,7 @@ class ImportCommandTest {
+     @Test
+     void readBufferSizeDefaultShouldBeSet() {
+         // We want "--help" to print the default value that is applied when we don't use
+-        // "--super-fast", for now. This will have to be changed later.
++        // "--skidbladnir", for now. This will have to be changed later.
+         final var command = new ImportCommand.Full(getExecutionContext());
+         final var help = getUsageHelp(command);
+         Object readBufferSizeDefault =
+diff --git a/community/import-util/src/main/java/org/neo4j/internal/batchimport/cache/idmapping/IdMapper.java b/community/import-util/src/main/java/org/neo4j/internal/batchimport/cache/idmapping/IdMapper.java
+index 7fd130f664b..743e9b6d824 100644
+--- a/community/import-util/src/main/java/org/neo4j/internal/batchimport/cache/idmapping/IdMapper.java
++++ b/community/import-util/src/main/java/org/neo4j/internal/batchimport/cache/idmapping/IdMapper.java
+@@ -91,7 +91,7 @@ public interface IdMapper extends MemoryStatsVisitor.Visitable, AutoCloseable {
+      */
+     default Getter newGetter() {
+         throw new UnsupportedOperationException(
+-                "workerId agnostic idMapperGetters are only supported in SuperFastImporter");
++                "workerId agnostic idMapperGetters are only supported in SkidbladnirImporter");
+     }
+ 
+     /**

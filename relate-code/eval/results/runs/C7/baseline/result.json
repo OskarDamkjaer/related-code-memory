@@ -1,0 +1,27 @@
+{
+ "task": "C7",
+ "setup": "baseline",
+ "rc": 0,
+ "wall_s": 62.2,
+ "turns": 8,
+ "cost_usd": 0.09044739999999998,
+ "input_tokens": 14,
+ "output_tokens": 2249,
+ "cache_read_tokens": 188094,
+ "cache_creation_tokens": 12280,
+ "tool_calls": {
+  "Grep": 2,
+  "Read": 1,
+  "Bash": 4
+ },
+ "tool_calls_total": 7,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Map serialization to the tx log is now deterministic, so the checksum no longer depends on hash or copy order. `kernel-api` and `record-storage-engine` compile. I didn't run any tests, and I didn't add one for the ordering.\n\n- **`PropertyShardLeases`**: the constructor used `Map.copyOf`, whose iteration order is unspecified. It now copies the leases into a `TreeMap` ordered by `DatabaseId.uuid()` and wraps it as unmodifiable. Iteration, which feeds `LeasesSerializerV2026_06`, is therefore sorted by UUID.\n- **`LogCommandSerializationV5_0.writeStringValueMap`**: this writes schema rules, and the rule map comes from a `HashMap`. It now iterates a `TreeMap` copy, so entries are written in key order.\n\nI sorted at the point of serialization rather than changing `SchemaRuleMapifier` to return an ordered map, which would have touched more callers.",
+ "files_changed": [
+  "community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java",
+  "community/kernel-api/src/test/java/org/neo4j/wal/entry/PropertyShardLeasesTest.java",
+  "community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java",
+  "community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java"
+ ]
+}

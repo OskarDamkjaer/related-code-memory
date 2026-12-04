@@ -1,0 +1,22 @@
+{
+ "task": "H5",
+ "setup": "codegraph",
+ "rc": 0,
+ "wall_s": 19.4,
+ "turns": 6,
+ "cost_usd": 0.05550809999999999,
+ "input_tokens": 14,
+ "output_tokens": 1384,
+ "cache_read_tokens": 143801,
+ "cache_creation_tokens": 6815,
+ "tool_calls": {
+  "ToolSearch": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 1,
+  "Bash": 2
+ },
+ "tool_calls_total": 5,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Four non-private methods of `IndexingService` have no references in scope and don't override a supertype method. I found them with a graph query. I then grepped the source to confirm the call sites and the visibility.\n\n- `getIndexDropController()` (line 236) is public.\n- `awaitFulltextIndexRefresh()` (line 409) is public. Only the `procedure` module calls it, and that module is outside the scope.\n- `forceIndexState(String, InternalIndexState)` (line 773) is public. Only the `procedure` module calls it, and that module is outside the scope.\n- `triggerIndexSampling` is public and has two overloads, at lines 804 and 810. Neither is called anywhere in scope, so I count the name once.\n\nThe graph treats overloads as one method node, which is why I checked `triggerIndexSampling` by grep. I excluded methods that override a supertype method, as the question asks.\n\nANSWER_JSON:\n[\"getIndexDropController\",\"awaitFulltextIndexRefresh\",\"forceIndexState\",\"triggerIndexSampling\"]"
+}

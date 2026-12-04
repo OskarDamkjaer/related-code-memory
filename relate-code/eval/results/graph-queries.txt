@@ -1,0 +1,107 @@
+--- H1/codegraph/cypher
+MATCH (c:Type {fqn:'org.neo4j.internal.kernel.api.Cursor'})<-[:IMPLEMENTS|EXTENDS]-*(t:Type)-[:DECLARES]->(m:Method {name:'setTracer'}) WHERE t.isTest=false RETURN DISTINCT t.fqn, t.artifact, t.path
+--- H2/codegraph/cypher
+MATCH (m:Method {name:'drop'})<-[c:CALLS]-(x) WHERE m.fqn STARTS WITH 'org.neo4j.kernel' AND NOT x.path CONTAINS '/src/test/' RETURN DISTINCT m.fqn, x.path, c.line
+--- H2/codegraph/cypher
+MATCH (r:Method {fqn:'org.neo4j.kernel.api.index.MinimalIndexAccessor.drop'}) MATCH (m:Method)-[:OVERRIDES*0..]->(r) WITH collect(DISTINCT m) AS ms UNWIND ms AS m OPTIONAL MATCH (c:Method)-[x:INVOKES|REFERENCES]->(m) WHERE NOT c.isTest RETURN m.fqn, m.path, m.isTest, c.fqn, c.path, x.line ORDER BY m.fqn
+--- H3/codegraph/cypher
+MATCH (t:Type) WHERE t.fqn='org.neo4j.kernel.api.index.IndexAccessor' RETURN t.path, t.artifact
+UNION
+MATCH (t:Type {fqn:'org.neo4j.kernel.api.index.IndexAccessor'})<-[:IMPLEMENTS|EXTENDS]-+(s:Type) RETURN DISTINCT s.path, s.artifact
+--- H3/codegraph/cypher
+MATCH (t:Type {fqn:'org.neo4j.kernel.api.index.IndexAccessor'})<-[:IMPLEMENTS|EXTENDS]-*(s:Type) RETURN DISTINCT s.path AS p, s.artifact AS a, s.isTest AS t
+--- H3/codegraph/cypher
+MATCH (t:Type {fqn:'org.neo4j.kernel.api.index.IndexAccessor'})<-[:IMPLEMENTS|EXTENDS]-*(s:Type) WHERE s.isTest=false
+WITH collect(DISTINCT s.path) AS F
+MATCH (c:Commit)-[:TOUCHED]->(f:File) WHERE f.path IN F
+WITH collect(DISTINCT c) AS cs, F
+UNWIND cs AS c
+MATCH (c)-[:TOUCHED]->(g:File) WHERE g.extension='java' AND NOT g.path IN F AND NOT g.path CONTAINS 'src/test'
+RETURN g.path, count(DISTINCT c) AS n ORDER BY n DESC LIMIT 12
+--- H3/codegraph/cypher
+MATCH (t:Type {fqn:'org.neo4j.kernel.api.index.IndexAccessor'})<-[:IMPLEMENTS|EXTENDS]-*(s:Type) WHERE s.isTest=false
+WITH collect(DISTINCT s.path) AS F
+MATCH (c:Commit)-[:TOUCHED]->(f:File) WHERE f.path IN F
+WITH DISTINCT c, F
+MATCH (c)-[:TOUCHED]->(g:File) WHERE g.path ENDS WITH '.java' AND NOT g.path IN F AND NOT g.path CONTAINS 'src/test'
+RETURN g.path, count(DISTINCT c) AS n ORDER BY n DESC LIMIT 12
+--- H3/codegraph/cypher
+MATCH (f:File)-[:DECLARES]->(t:Type) WHERE f.path ENDS WITH 'GenericNativeIndexAccessor.java' OR f.path ENDS WITH 'FusionIndexAccessor.java' RETURN f.path, f.present, t.fqn, t.superTypes
+--- H3/codegraph/cypher
+MATCH (t:Type {fqn:'org.neo4j.kernel.api.index.IndexAccessor'})<-[:IMPLEMENTS|EXTENDS]-*(s:Type) WHERE s.isTest=false
+WITH collect(DISTINCT s.path) AS F
+MATCH (c:Commit)-[:TOUCHED]->(f:File) WHERE f.path IN F
+WITH DISTINCT c, F
+MATCH (c)-[:TOUCHED]->(g:File) WHERE g.present AND g.path ENDS WITH '.java' AND NOT g.path IN F AND NOT g.path CONTAINS 'src/test'
+RETURN g.path, count(DISTINCT c) AS n ORDER BY n DESC LIMIT 8
+--- H4/codegraph/cypher
+MATCH (s:Method {fqn:'org.neo4j.kernel.recovery.Recovery.performRecovery'}), (t:Method {fqn:'org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint'})
+MATCH p = shortestPath((s)-[:INVOKES|OVERRIDES*..12]->(t))
+RETURN [n IN nodes(p) | n.fqn] AS chain, [r IN relationships(p) | type(r)] AS rels
+--- H4/codegraph/cypher
+MATCH (s:Method {fqn:'org.neo4j.kernel.recovery.Recovery.performRecovery'}), (t:Method {fqn:'org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint'})
+MATCH p = shortestPath((s)-[:INVOKES|OVERRIDES*..14]-(t))
+RETURN [n IN nodes(p) | n.fqn] AS chain, [r IN relationships(p) | type(r)+startNode(r).name] AS rels
+--- H4/codegraph/cypher
+MATCH (s:Method {fqn:'org.neo4j.kernel.recovery.Recovery.performRecovery'}), (t:Method {fqn:'org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint'})
+MATCH p = shortestPath((s)-[:INVOKES|OVERRIDES*..14]->(t))
+RETURN p LIMIT 1
+--- H4/codegraph/cypher
+MATCH (s:Method {fqn:'org.neo4j.kernel.recovery.Recovery.performRecovery'}), (t:Method {fqn:'org.neo4j.kernel.impl.store.CommonAbstractStore.flush'})
+MATCH p = shortestPath((s)-[:INVOKES*..12]->(t))
+RETURN [n IN nodes(p) | n.fqn] AS chain
+--- H4/codegraph/cypher
+MATCH (s:Method {fqn:'org.neo4j.kernel.recovery.Recovery.performRecovery'}), (t:Method {fqn:'org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint'})
+MATCH p = (s) ((a)-[:INVOKES]->(b)<-[:OVERRIDES*0..3]-(c)){1,8} (t)
+RETURN [n IN nodes(p) | n.fqn] AS chain LIMIT 1
+--- H4/codegraph/cypher
+MATCH (s:Method {fqn:'org.neo4j.kernel.recovery.Recovery.performRecovery'})
+MATCH p = (s)-[:INVOKES*1..6]->(m:Method)
+WHERE m.fqn CONTAINS 'checkpoint' OR m.fqn CONTAINS '.flush' OR m.fqn CONTAINS 'IdGenerator' OR m.fqn CONTAINS 'IdController'
+RETURN DISTINCT [n IN nodes(p) | n.fqn] AS chain LIMIT 40
+--- H4/codegraph/cypher
+MATCH (m:Method {fqn:'org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.ForceOperation.flushAndForce'})-[:INVOKES]->(x) RETURN x.fqn
+UNION
+MATCH (m:Method {fqn:'org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.ForceOperation.flushAndForce'})-[:INVOKES]->(x)<-[:OVERRIDES]-(y) RETURN y.fqn AS fqn
+--- H4/codegraph/cypher
+MATCH (m:Method {fqn:'org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.ForceOperation.flushAndForce'})-[:INVOKES]->(x)
+OPTIONAL MATCH (x)<-[:OVERRIDES*1..2]-(y)
+RETURN x.fqn, collect(y.fqn)
+--- H4/codegraph/cypher
+MATCH (m:Method)-[:OVERRIDES*1..2]->(:Method {fqn:'org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.ForceOperation.flushAndForce'})
+OPTIONAL MATCH (m)-[:INVOKES]->(x) RETURN m.fqn, m.path, m.startLine, collect(x.fqn)
+--- H4/codegraph/cypher
+MATCH (m:Method)-[:OVERRIDES*1..2]->(:Method {fqn:'org.neo4j.storageengine.api.StorageEngine.checkpoint'})
+OPTIONAL MATCH (m)-[:INVOKES]->(x) RETURN m.fqn, collect(x.fqn)
+--- H4/codegraph/cypher
+MATCH (m:Method {fqn:'org.neo4j.kernel.impl.store.NeoStores.checkpoint'})-[:INVOKES]->(x) RETURN x.fqn
+
+--- H4/codegraph/cypher
+MATCH (m:Method {fqn:'org.neo4j.kernel.impl.store.CommonAbstractStore.flush'})<-[:INVOKES]-(x) RETURN x.fqn
+--- H4/codegraph/cypher
+MATCH (x)-[r:INVOKES]->(m:Method {fqn:'org.neo4j.internal.id.IdGenerator.checkpoint'}) WHERE NOT x.isTest RETURN x.fqn, x.path, r.line
+--- H4/codegraph/cypher
+MATCH (m:Method {fqn:'org.neo4j.kernel.impl.store.NeoStores.checkpoint'}) RETURN m.path, m.startLine, m.endLine
+--- H5/codegraph/cypher
+MATCH (t:Type {fqn:'org.neo4j.kernel.impl.api.index.IndexingService'})-[:DECLARES]->(m:Method)
+WHERE NOT (m)-[:OVERRIDES]->()
+OPTIONAL MATCH (c:Method)-[:INVOKES|REFERENCES]->(m)
+WHERE c.isTest=false AND c.path =~ '.*community/(kernel|kernel-api|record-storage-engine|lucene-index|index|io|wal|id-generator)/src/main/.*'
+WITH m, count(c) AS n WHERE n=0
+RETURN m.name, m.signature, m.startLine
+--- Q1/codegraph/cypher
+MATCH (t:Type) WHERE t.fqn IN ['org.neo4j.kernel.impl.transaction.log.files.LogFile','org.neo4j.kernel.impl.transaction.log.files.LogFiles','org.neo4j.kernel.impl.transaction.log.files.LogHeaderVisitor','org.neo4j.kernel.impl.transaction.log.files.RotatableFile','org.neo4j.kernel.impl.transaction.log.files.VersionedFile','org.neo4j.kernel.impl.transaction.log.files.checkpoint.CheckpointFile','org.neo4j.kernel.impl.transaction.tracing.LogCheckPointEvent']
+OPTIONAL MATCH (f:File)-[:IMPORTS]->(t)
+OPTIONAL MATCH (s:Type)-[:DEPENDS_ON]->(t) WHERE s.package = t.package
+WITH collect(DISTINCT f.path) + collect(DISTINCT s.path) AS ps
+UNWIND ps AS p WITH DISTINCT p WHERE p IS NOT NULL RETURN p ORDER BY p
+--- Q3/cbm/query_graph
+MATCH (c)-[:INHERITS|IMPLEMENTS*1..8]->(i {name:'ConsistencyCheckable'}) RETURN DISTINCT c.qualified_name, c.label
+--- Q4/codegraph/cypher
+MATCH (i:Type {fqn:'org.neo4j.kernel.api.index.IndexPopulator'})<-[:IMPLEMENTS|EXTENDS]-+(t:Type) WHERE t.isTest=false AND t.path CONTAINS 'src/main' WITH collect(DISTINCT t.path) AS ps MATCH (p:Person)-[:AUTHORED]->(c:Commit)-[:TOUCHED]->(f:File) WHERE f.path IN ps RETURN p.name, count(DISTINCT c) AS n, size(ps) AS files ORDER BY n DESC LIMIT 6
+--- Q5/cbm/search_graph
+cypher query execution parse planner runtime
+--- Q5/codegraph/cypher
+MATCH (m:Method)-[:CALLS]->(t:Method) WHERE m.fqn STARTS WITH 'org.neo4j.cypher.internal.ExecutionEngine.' AND m.name IN ['execute','getPlanWithRetry','getExecutionPlan','getPlan'] RETURN m.name, t.fqn, t.path, t.startLine LIMIT 60
+--- Q6/codegraph/cypher
+MATCH (f:File)-[:IMPORTS]->(t:Type) WHERE f.path STARTS WITH 'community/kernel-api/src/main/java' AND (t.package = 'org.neo4j.kernel.impl' OR t.package STARTS WITH 'org.neo4j.kernel.impl.') AND t.artifact <> f.artifact RETURN f.path, t.fqn, t.artifact, f.artifact

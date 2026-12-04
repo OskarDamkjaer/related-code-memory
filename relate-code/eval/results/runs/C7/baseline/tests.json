@@ -1,0 +1,1 @@
+{"compiles": true, "tests_pass": false, "mvn_rc": 1, "tests_run": 525, "test_classes": "PropertyShardLeasesTest,SchemaStoreMapificationTest"}

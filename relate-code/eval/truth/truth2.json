@@ -144,6 +144,56 @@
     "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/DeferredConflictCheckingIndexUpdater.java",
     "commits": 28
    }
+  ],
+  "top_path_limited_existing_files": [
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexPopulator.java",
+    "commits": 50
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/BlockBasedIndexPopulator.java",
+    "commits": 36
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/IndexingService.java",
+    "commits": 34
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndex.java",
+    "commits": 34
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexReader.java",
+    "commits": 33
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexProvider.java",
+    "commits": 33
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/OnlineIndexProxy.java",
+    "commits": 29
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/IndexProxy.java",
+    "commits": 28
+   },
+   {
+    "file": "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/AbstractLuceneIndex.java",
+    "commits": 27
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/DeferredConflictCheckingIndexUpdater.java",
+    "commits": 27
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/PopulatingIndexProxy.java",
+    "commits": 27
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FlippableIndexProxy.java",
+    "commits": 26
+   }
   ]
  },
  "H4": {
@@ -157,7 +207,7 @@
    "org.neo4j.kernel.database.DefaultForceOperation.flushAndForce",
    "org.neo4j.internal.recordstorage.RecordStorageEngine.checkpoint",
    "org.neo4j.kernel.impl.store.NeoStores.checkpoint",
-   "org.neo4j.internal.id.IdGenerator.checkpoint"
+   "org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint"
   ]
  },
  "H5": {

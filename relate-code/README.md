@@ -92,9 +92,15 @@ codegraph check        # exit code 1 if any rule returns rows
 
 ## Known limits
 
+- Checked against bytecode for the Java part of neo4j: inheritance is
+  essentially exact, `INVOKES` has about 88% of the calls at 96 to 98%
+  precision, `READS`/`WRITES` about 65% at 85%. Details in FINDINGS.md.
+- `INVOKES.strategy` says how a call was resolved: `lsp_*` is type-resolved
+  (99% right), `suffix_match` is a name guess (30 to 60% right).
 - Overloaded methods are one `:Method` node; calls to any overload point at it.
-- Scala calls are matched by name (the indexer has no Scala type resolver);
-  `INVOKES.confidence` below 0.8 marks name matches.
+- Scala calls are matched by name (the indexer has no Scala type resolver).
+- Commit counts from the graph can be slightly higher than `git log -- <path>`:
+  the graph has every non-merge commit, git simplifies history per path.
 - Source-level only: no reflection, dependency injection or generated code,
   and library/JDK types are not nodes.
 - `INVOKES.line` is the first call site per caller/callee pair.

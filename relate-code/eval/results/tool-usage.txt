@@ -1,0 +1,24 @@
+## baseline
+  builtin  Bash                           81
+  builtin  Grep                           14
+  builtin  Read                            1
+## cbm
+  builtin  Bash                           69
+  builtin  Grep                           17
+  builtin  Read                           12
+  builtin  Edit                            2
+  builtin  ToolSearch                      1
+  graph    trace_path                      6
+  graph    list_projects                   4
+  graph    search_graph                    3
+  graph    query_graph                     1
+## codegraph
+  builtin  Bash                           44
+  builtin  Grep                           15
+  builtin  Read                           11
+  builtin  ToolSearch                     11
+  graph    cypher                         28  (3 errors)
+  graph    schema                          8
+  graph    find                            7
+  graph    usages                          3
+  graph    hierarchy                       1

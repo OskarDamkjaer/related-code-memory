@@ -1,0 +1,480 @@
+{
+ "classes_bytecode_java": 8206,
+ "classes_named": 7074,
+ "anonymous_or_local": 1132,
+ "classes_without_source_in_repo": 3903,
+ "types": {
+  "bytecode_named": 7074,
+  "found_in_graph": 7074,
+  "recall": 1.0,
+  "missing_sample": [],
+  "missing_nested": 0,
+  "graph_only_in_same_files": 0,
+  "graph_only_sample": []
+ },
+ "methods": {
+  "bytecode": 43687,
+  "found_in_graph": 43642,
+  "recall": 0.999,
+  "most_missed_names": [
+   [
+    "value",
+    14
+   ],
+   [
+    "name",
+    5
+   ],
+   [
+    "deprecatedBy",
+    3
+   ],
+   [
+    "type",
+    2
+   ],
+   [
+    "properties",
+    2
+   ],
+   [
+    "setNameProperty",
+    2
+   ],
+   [
+    "nodes",
+    1
+   ],
+   [
+    "relationships",
+    1
+   ],
+   [
+    "allowExpiredCredentials",
+    1
+   ],
+   [
+    "mode",
+    1
+   ],
+   [
+    "eager",
+    1
+   ],
+   [
+    "warning",
+    1
+   ]
+  ]
+ },
+ "fields": {
+  "bytecode": 23126,
+  "found_in_graph": 17948,
+  "recall": 0.7761,
+  "missed_by_kind": {
+   "record": 2404,
+   "interface": 646,
+   "class": 2128
+  }
+ },
+ "inheritance": {
+  "truth": 4370,
+  "graph": 4357,
+  "both": 4343,
+  "recall": 0.9938,
+  "precision": 0.9968,
+  "missing_sample": [
+   [
+    "org.neo4j.collection.trackable.HeapTrackingConcurrentHashCollection.HashSetIterator",
+    "org.neo4j.collection.trackable.AbstractHeapTrackingConcurrentHash.HashIterator"
+   ],
+   [
+    "org.neo4j.collection.trackable.HeapTrackingConcurrentHashMap.HashMapIterator",
+    "org.neo4j.collection.trackable.AbstractHeapTrackingConcurrentHash.HashIterator"
+   ],
+   [
+    "org.neo4j.collection.trackable.HeapTrackingConcurrentLongHashSet.LongHashSetIterator",
+    "org.neo4j.collection.trackable.AbstractHeapTrackingConcurrentHash.HashIterator"
+   ],
+   [
+    "org.neo4j.collection.trackable.HeapTrackingConcurrentLongObjectHashMap.LongHashIterator",
+    "org.neo4j.collection.trackable.AbstractHeapTrackingConcurrentHash.HashIterator"
+   ],
+   [
+    "org.neo4j.csv.reader.CharReadable.Adapter",
+    "org.neo4j.csv.reader.SourceTraceability.Adapter"
+   ],
+   [
+    "org.neo4j.csv.reader.CharReadable.Empty",
+    "org.neo4j.csv.reader.SourceTraceability.Empty"
+   ],
+   [
+    "org.neo4j.gis.spatial.index.curves.ZOrderSpaceFillingCurve2D.ZOrderCurve2D",
+    "org.neo4j.gis.spatial.index.curves.SpaceFillingCurve.CurveRule"
+   ],
+   [
+    "org.neo4j.index.internal.gbptree.Layout.Adapter",
+    "org.neo4j.index.internal.gbptree.KeyLayout.Adapter"
+   ],
+   [
+    "org.neo4j.internal.batchimport.input.csv.CsvInput.Monitor",
+    "org.neo4j.internal.batchimport.input.csv.Header.Monitor"
+   ],
+   [
+    "org.neo4j.internal.batchimport.input.csv.CsvInput.PrintingMonitor",
+    "org.neo4j.internal.batchimport.input.csv.Header.PrintingMonitor"
+   ],
+   [
+    "org.neo4j.internal.batchimport.input.csv.DataFactories.AbstractDefaultFileHeaderParser",
+    "org.neo4j.internal.batchimport.input.csv.Header.Factory"
+   ],
+   [
+    "org.neo4j.internal.counts.CountsHeader.Reader",
+    "org.neo4j.index.internal.gbptree.Header.Reader"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.Command.TokenCommand",
+    "org.neo4j.storageengine.api.StorageCommand.TokenCommand"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.SchemaRuleAccess",
+    "org.neo4j.kernel.impl.storemigration.SchemaStorage"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.TransactionApplier.Adapter",
+    "org.neo4j.internal.recordstorage.CommandVisitor.Adapter"
+   ]
+  ],
+  "wrong_sample": [
+   [
+    "org.neo4j.csv.reader.CharReadable.Adapter",
+    "org.neo4j.csv.reader.CharReadable.Adapter"
+   ],
+   [
+    "org.neo4j.csv.reader.CharReadable.Empty",
+    "org.neo4j.csv.reader.CharReadable.Empty"
+   ],
+   [
+    "org.neo4j.index.internal.gbptree.Layout.Adapter",
+    "org.neo4j.index.internal.gbptree.Layout.Adapter"
+   ],
+   [
+    "org.neo4j.internal.batchimport.input.csv.CsvInput.Monitor",
+    "org.neo4j.internal.batchimport.input.csv.CsvInput.Monitor"
+   ],
+   [
+    "org.neo4j.internal.batchimport.input.csv.CsvInput.PrintingMonitor",
+    "org.neo4j.internal.batchimport.input.csv.CsvInput.PrintingMonitor"
+   ],
+   [
+    "org.neo4j.internal.batchimport.input.csv.DataFactories.AbstractDefaultFileHeaderParser",
+    "org.neo4j.function.Factory"
+   ],
+   [
+    "org.neo4j.internal.counts.CountsHeader.Reader",
+    "org.neo4j.internal.counts.CountsHeader.Reader"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.Command.TokenCommand",
+    "org.neo4j.internal.recordstorage.Command.TokenCommand"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.SchemaRuleAccess",
+    "org.neo4j.internal.recordstorage.SchemaStorage"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.TransactionApplier.Adapter",
+    "org.neo4j.internal.recordstorage.TransactionApplier.Adapter"
+   ],
+   [
+    "org.neo4j.kernel.impl.index.schema.BlockBasedIndexPopulator.Monitor",
+    "org.neo4j.kernel.impl.index.schema.BlockBasedIndexPopulator.Monitor"
+   ],
+   [
+    "org.neo4j.kernel.impl.index.schema.BlockBasedIndexPopulator.Monitor.Adapter",
+    "org.neo4j.kernel.impl.index.schema.BlockBasedIndexPopulator.Monitor.Adapter"
+   ],
+   [
+    "org.neo4j.storageengine.api.EntityUpdates.Builder",
+    "org.neo4j.storageengine.api.EntityUpdates.Builder"
+   ],
+   [
+    "org.neo4j.storageengine.api.LazyEntityUpdates.Builder",
+    "org.neo4j.storageengine.api.LazyEntityUpdates.Builder"
+   ]
+  ]
+ },
+ "calls": {
+  "truth": 58589,
+  "graph": 53606,
+  "both": 51376,
+  "recall": 0.8769,
+  "precision": 0.9584,
+  "truth_before_node_filter": 58739,
+  "recall_incl_missing_nodes": 0.8746,
+  "graph_only_breakdown": {
+   "not_in_bytecode_of_that_class": 930,
+   "referenced_elsewhere_in_class (lambda/anonymous/method ref/other overload)": 486,
+   "same_call_other_declaration_in_hierarchy": 814
+  },
+  "precision_lenient": 0.9827,
+  "by_strategy": {
+   "lsp_type_dispatch": {
+    "edges": 35878,
+    "precision_strict": 0.99,
+    "precision_lenient": 0.999
+   },
+   "lsp_inherited_dispatch": {
+    "edges": 7444,
+    "precision_strict": 0.992,
+    "precision_lenient": 0.994
+   },
+   "lsp_static_call": {
+    "edges": 4504,
+    "precision_strict": 1.0,
+    "precision_lenient": 1.0
+   },
+   "suffix_match": {
+    "edges": 2077,
+    "precision_strict": 0.301,
+    "precision_lenient": 0.599
+   },
+   "lsp_static_import": {
+    "edges": 1763,
+    "precision_strict": 1.0,
+    "precision_lenient": 1.0
+   },
+   "unique_name": {
+    "edges": 542,
+    "precision_strict": 0.661,
+    "precision_lenient": 0.978
+   },
+   "field_type_hint": {
+    "edges": 370,
+    "precision_strict": 0.878,
+    "precision_lenient": 0.995
+   },
+   "lsp_super_dispatch": {
+    "edges": 349,
+    "precision_strict": 0.948,
+    "precision_lenient": 0.997
+   },
+   "lsp_outer_dispatch": {
+    "edges": 282,
+    "precision_strict": 0.989,
+    "precision_lenient": 0.989
+   },
+   "lsp_this_dispatch": {
+    "edges": 248,
+    "precision_strict": 0.992,
+    "precision_lenient": 1.0
+   },
+   "same_module": {
+    "edges": 68,
+    "precision_strict": 0.382,
+    "precision_lenient": 1.0
+   },
+   "qualified_suffix": {
+    "edges": 67,
+    "precision_strict": 0.045,
+    "precision_lenient": 1.0
+   },
+   "lsp_static_import_text": {
+    "edges": 14,
+    "precision_strict": 0.429,
+    "precision_lenient": 0.429
+   }
+  },
+  "bytecode_only_breakdown": {
+   "no_edge_for_that_name": 5935,
+   "graph_points_at_other_declaration_in_hierarchy": 817,
+   "graph_points_at_unrelated_type_with_same_name": 461
+  },
+  "recall_modulo_hierarchy": 0.8908,
+  "missing_sample": [
+   [
+    "org.neo4j.exceptions.InvalidArgumentException.invalidCommandMissingAuthRule",
+    "org.neo4j.gqlstatus.GqlHelper.get42NAD_authRuleNotFound"
+   ],
+   [
+    "org.neo4j.kernel.impl.core.NodeEntity.relationship",
+    "org.neo4j.kernel.impl.core.TransactionalEntityFactory.newRelationshipEntity"
+   ],
+   [
+    "org.neo4j.dbms.MemoryRecommendation.sumStoreFiles",
+    "org.neo4j.storageengine.api.StorageEngineFactory.listStorageFiles"
+   ],
+   [
+    "org.neo4j.gqlstatus.GqlHelper.getGql42001_42I45",
+    "org.neo4j.gqlstatus.ErrorGqlStatusObjectImplementation.Builder.withCause"
+   ],
+   [
+    "org.neo4j.exceptions.InvalidArgumentException.cannotAlterDatabase",
+    "org.neo4j.gqlstatus.ErrorGqlStatusObjectImplementation.from"
+   ],
+   [
+    "org.neo4j.kernel.api.exceptions.InvalidArgumentsException.invalidIndexConfig",
+    "org.neo4j.gqlstatus.GqlHelper.getGql42001_22N04"
+   ],
+   [
+    "org.neo4j.internal.recordstorage.RelationshipModifier.acquireMostOfTheNodeAndGroupsLocks",
+    "org.neo4j.kernel.impl.store.record.Record.longValue"
+   ],
+   [
+    "org.neo4j.io.pagecache.impl.muninn.MuninnPageCache.onPageEvictionComplete",
+    "org.neo4j.io.pagecache.tracing.AutoCloseablePageCacheTracerEvent.close"
+   ],
+   [
+    "org.neo4j.kernel.impl.transaction.log.PhysicalFlushableLogPositionAwareChannel.currentChecksum",
+    "org.neo4j.kernel.impl.transaction.log.enveloped.EnvelopeWriteChannel.currentChecksum"
+   ],
+   [
+    "org.neo4j.internal.kernel.api.exceptions.ProcedureException.cannotInjectField",
+    "org.neo4j.gqlstatus.ErrorGqlStatusObjectImplementation.Builder.build"
+   ],
+   [
+    "org.neo4j.gqlstatus.GqlHelper.get22NAC",
+    "org.neo4j.gqlstatus.ErrorGqlStatusObjectImplementation.Builder.withParam"
+   ],
+   [
+    "org.neo4j.exceptions.CantCompileQueryException.commandUnsupportedInCommunityEdition",
+    "org.neo4j.gqlstatus.GqlHelper.getCompleteMessage"
+   ],
+   [
+    "org.neo4j.kernel.api.exceptions.InvalidArgumentsException.cannotAlterServer",
+    "org.neo4j.gqlstatus.ErrorGqlStatusObjectImplementation.Builder.withParam"
+   ],
+   [
+    "org.neo4j.consistency.checker.SchemaChecker.moreDescriptiveRecordToStrings",
+    "org.neo4j.kernel.impl.store.cursor.AbstractCachedStoreCursors.close"
+   ],
+   [
+    "org.neo4j.internal.kernel.api.exceptions.ProcedureException.invalidFunctionArgument",
+    "org.neo4j.gqlstatus.ErrorGqlStatusObjectImplementation.Builder.withParam"
+   ]
+  ],
+  "wrong_sample": [
+   [
+    "org.neo4j.internal.schema.SequencedIndexSettingProcessors.settings",
+    "org.neo4j.internal.schema.IndexSettingExtractors.settings",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.kernel.impl.newapi.DefaultRelationshipBasedRelationshipTypeIndexCursor.properties",
+    "org.neo4j.kernel.impl.newapi.DefaultRelationshipCursor.properties",
+    "lsp_inherited_dispatch"
+   ],
+   [
+    "org.neo4j.logging.AssertableLogProvider.AssertableLog.info",
+    "org.neo4j.logging.AssertableLogProvider.LogCall.getThrowable",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.logging.ExternalLogProviderWrapper.ExternalLogWrapper.warn",
+    "org.neo4j.logging.Neo4jInternalErrorLogMessage.getFormattedMessage",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.cli.AbstractCommand.call",
+    "org.neo4j.cli.AbstractAdminCommand.println",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.kernel.impl.storemigration.StoreMigrator.doMigrate",
+    "org.neo4j.kernel.impl.storemigration.AcrossEngineMigrationParticipant.migrate",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.io.fs.EphemeralDynamicByteBuffer.truncate",
+    "org.neo4j.io.fs.EphemeralFileSystemAbstraction.clear",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.internal.batchimport.DataImporter.Monitor.relationshipsImported",
+    "org.neo4j.internal.batchimport.RelationshipLinkingProgress.add",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.kernel.impl.transaction.log.enveloped.EnvelopeWriteChannel.truncateToPosition",
+    "org.neo4j.io.fs.StoreChannel.position",
+    "lsp_type_dispatch"
+   ],
+   [
+    "org.neo4j.token.TokenRegistry.size",
+    "org.neo4j.token.AbstractTokenHolderBase.size",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.graphdb.WriteOperationsNotAllowedException.readOnlyDb",
+    "org.neo4j.graphdb.PathExpanderBuilder.build",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.kernel.impl.newapi.AccessControlDataProvider.get",
+    "org.neo4j.kernel.impl.newapi.TxStateIndexChanges.QueryDispatch.empty",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.commandline.dbms.ConfigFileMigrator.readIntoConfig",
+    "org.neo4j.commandline.dbms.LoadDumpExecutor.load",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.values.virtual.UnorderedLongSetListValue.HeapTrackingBuilder.addAll",
+    "org.neo4j.values.virtual.HeapTrackingListValueBuilder.addAll",
+    "suffix_match"
+   ],
+   [
+    "org.neo4j.internal.helpers.collection.Pair.equals",
+    "org.neo4j.internal.helpers.collection.Iterables.first",
+    "suffix_match"
+   ]
+  ],
+  "excluded": {
+   "callers_in_anonymous_or_local_classes": 6499,
+   "callee_not_a_named_java_type_in_graph": 16720
+  },
+  "self_calls (recursion/overload delegation, not in the numbers above)": {
+   "truth": 946,
+   "graph": 0,
+   "both": 0,
+   "recall": 0.0,
+   "precision": null
+  }
+ },
+ "creates": {
+  "truth": 6673,
+  "graph": 2498,
+  "both": 2240,
+  "recall": 0.3357,
+  "precision": 0.8967
+ },
+ "constructor_invokes": {
+  "truth": 6673,
+  "graph": 4362,
+  "both": 4257,
+  "recall": 0.6379,
+  "precision": 0.9759
+ },
+ "creates_or_constructor_invokes": {
+  "truth": 6673,
+  "graph": 6860,
+  "both": 6497,
+  "recall": 0.9736,
+  "precision": 0.9471
+ },
+ "reads": {
+  "truth": 39216,
+  "graph": 36441,
+  "both": 23244,
+  "recall": 0.5927,
+  "precision": 0.6379
+ },
+ "writes": {
+  "truth": 12947,
+  "graph": 10274,
+  "both": 6849,
+  "recall": 0.529,
+  "precision": 0.6666
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "task": "Q3",
+ "setup": "cbm",
+ "rc": 0,
+ "wall_s": 25.9,
+ "turns": 6,
+ "cost_usd": 0.11224609999999999,
+ "input_tokens": 10,
+ "output_tokens": 2835,
+ "cache_read_tokens": 139321,
+ "cache_creation_tokens": 17486,
+ "tool_calls": {
+  "mcp__cbm__list_projects": 1,
+  "Grep": 1,
+  "mcp__cbm__query_graph": 1,
+  "Bash": 2
+ },
+ "tool_calls_total": 5,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "The graph query returned 36 types, which includes the `ConsistencyCheckable` interface itself. I checked those against a text search and dropped the interface. That search turned up two nested test classes the graph missed, `PartitionedScanFactories.NodeLabelIndexScan` and `PartitionedScanFactories.RelationshipTypeIndexScan`. Both extend `TokenIndex`. That gives 37 types.\n\nI checked the extends/implements chains by text search, not by compiling. An unusual declaration form could have been missed.\n\nANSWER_JSON:\n[\"org.neo4j.kernel.impl.api.index.stats.IndexStatisticsStore\",\"org.neo4j.internal.counts.GBPTreeCountsStore\",\"org.neo4j.internal.counts.GBPTreeGenericCountsStore\",\"org.neo4j.kernel.impl.index.schema.TokenIndexPopulator\",\"org.neo4j.kernel.impl.index.schema.TokenIndexAccessor\",\"org.neo4j.kernel.impl.index.schema.TokenIndex\",\"org.neo4j.kernel.impl.index.schema.tracking.TrackingReadersIndexAccessor\",\"org.neo4j.kernel.api.index.IndexAccessor.Delegating\",\"org.neo4j.kernel.impl.api.index.IndexCRUDIT.GatheringIndexWriter\",\"org.neo4j.kernel.impl.api.index.IndexingServiceTest.TrackingIndexAccessor\",\"org.neo4j.kernel.impl.api.index.IndexRecoveryIT.GatheringIndexWriter\",\"org.neo4j.kernel.api.index.IndexAccessor.Adapter\",\"org.neo4j.kernel.impl.index.schema.PointIndexAccessor\",\"org.neo4j.kernel.impl.index.schema.RangeIndexAccessor\",\"org.neo4j.kernel.impl.index.schema.NativeIndexAccessor\",\"org.neo4j.kernel.api.impl.schema.trigram.TrigramIndexAccessor\",\"org.neo4j.kernel.api.impl.schema.vector.VectorIndexAccessor\",\"org.neo4j.kernel.api.impl.schema.fulltext.FulltextIndexAccessor\",\"org.neo4j.kernel.api.impl.schema.text.TextIndexAccessor\",\"org.neo4j.kernel.api.impl.index.AbstractLuceneIndexAccessor\",\"org.neo4j.kernel.api.index.IndexAccessor\",\"org.neo4j.internal.counts.GBPTreeRelationshipGroupDegreesStore\",\"org.neo4j.internal.counts.RelationshipGroupDegreesStore\",\"org.neo4j.kernel.impl.index.schema.PointBlockBasedIndexPopulator\",\"org.neo4j.kernel.impl.index.schema.RangeBlockBasedIndexPopulator\",\"org.neo4j.kernel.impl.index.schema.BlockBasedIndexPopulator\",\"org.neo4j.kernel.impl.index.schema.NativeIndexPopulator\",\"org.neo4j.kernel.impl.index.schema.NativeIndex\",\"org.neo4j.internal.id.BufferingIdGenerator\",\"org.neo4j.internal.id.indexed.IndexedIdGeneratorTest.ClusteredIdGenerator\",\"org.neo4j.internal.id.EmptyIdGeneratorFactory.EmptyIdGenerator\",\"org.neo4j.internal.id.ReadOnlyHighIdGenerator\",\"org.neo4j.internal.id.indexed.IndexedIdGenerator\",\"org.neo4j.internal.id.IdGenerator.Delegate\",\"org.neo4j.counts.CountsStore\",\"org.neo4j.internal.id.IdGenerator\",\"org.neo4j.kernel.impl.newapi.PartitionedScanFactories.NodeLabelIndexScan\",\"org.neo4j.kernel.impl.newapi.PartitionedScanFactories.RelationshipTypeIndexScan\"]"
+}

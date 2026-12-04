@@ -1,0 +1,20 @@
+{
+ "task": "H1",
+ "setup": "cbm",
+ "rc": 0,
+ "wall_s": 21.7,
+ "turns": 4,
+ "cost_usd": 0.0782613,
+ "input_tokens": 8,
+ "output_tokens": 2362,
+ "cache_read_tokens": 110533,
+ "cache_creation_tokens": 10893,
+ "tool_calls": {
+  "Grep": 1,
+  "Bash": 2
+ },
+ "tool_calls_total": 3,
+ "terminal": "success",
+ "is_error": false,
+ "answer": "Eight types in the scoped modules extend or implement `Cursor` and declare `setTracer` in their own body. I found them with a text search for `setTracer` declarations in `src/main` and then checked each hit's type hierarchy by reading the code. I did not use the code-graph tools.\n\n- **`NodeValueIndexCursor.Empty`, `RelationshipCursor.Empty`, `RelationshipValueIndexCursor.Empty`**: these nested classes implement cursor interfaces that extend `Cursor`, and each declares `setTracer`.\n- **`DataLookup.FilteringCursor`**: this private nested class implements `Cursor` directly.\n- **`DefaultRelationshipTraversalCursor`**, **`FilteringNodeCursorWrapper`** and **`FilteringRelationshipScanCursorWrapper`**: these implement or extend `Cursor` subtypes.\n- **`TraceableCursorImpl`**: it implements `TraceableCursor`, which extends `Cursor`.\n\nI left out the following hits:\n- **`Cursor`**: it declares `setTracer` but doesn't extend itself.\n- **`SkippableCursor`**: its `setTracer` sits in an anonymous `EMPTY` instance, which the question excludes.\n- **`StorageCursor` and `RecordRelationshipTraversalCursor`**: `StorageCursor` doesn't extend `Cursor`, so the record-storage class isn't a `Cursor`. It also takes a different `ReadTracer` type.\n- **Other modules**: other hits in `cypher/runtime-util`, `kernel-test-utils` and `testing/kernel-api-utils` are outside the listed modules.\n\nANSWER_JSON:\n[\"org.neo4j.internal.kernel.api.NodeValueIndexCursor.Empty\",\"org.neo4j.internal.kernel.api.RelationshipCursor.Empty\",\"org.neo4j.internal.kernel.api.RelationshipValueIndexCursor.Empty\",\"org.neo4j.kernel.impl.coreapi.DataLookup.FilteringCursor\",\"org.neo4j.kernel.impl.newapi.DefaultRelationshipTraversalCursor\",\"org.neo4j.kernel.impl.newapi.FilteringNodeCursorWrapper\",\"org.neo4j.kernel.impl.newapi.FilteringRelationshipScanCursorWrapper\",\"org.neo4j.kernel.impl.newapi.TraceableCursorImpl\"]"
+}

@@ -104,6 +104,20 @@ for rec in log.split('\x1e')[1:]:
                 co[f] += 1
 top = co.most_common(12)
 truth['H3'] = {'files_F': sorted(F), 'top': [{'file': f, 'commits': n} for f, n in top]}
+# Second reading of the question, added after the first runs: all three setups read "touches
+# the file at its current path" as `git log -- <paths>` (git's history simplification drops
+# some side-branch commits) and only counted files that still exist. Both readings are scored.
+sel = set(subprocess.run(['git', '-C', REPO, 'log', '--no-merges', '--format=%H', '--'] + sorted(F),
+                         capture_output=True, text=True).stdout.split())
+co2 = collections.Counter()
+for rec in log.split('\x1e')[1:]:
+    lines = rec.split('\n')
+    if lines[0] in sel:
+        for f in set(lines[1:]) - {''} - F:
+            if '/src/test/' not in f and f.endswith('.java') and os.path.exists(os.path.join(REPO, f)):
+                co2[f] += 1
+truth['H3']['top_path_limited_existing_files'] = [{'file': f, 'commits': n}
+                                                  for f, n in co2.most_common(12)]
 
 # H4: a call chain; checked hop by hop, so only the endpoints and the checker data live here
 A4 = ('org.neo4j.kernel.recovery.Recovery', 'performRecovery')

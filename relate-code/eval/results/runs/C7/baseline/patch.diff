@@ -1,0 +1,150 @@
+diff --git a/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java b/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java
+index f0baec90fdd..5b1cb8783c6 100644
+--- a/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java
++++ b/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java
+@@ -19,11 +19,14 @@
+  */
+ package org.neo4j.internal.kernel.api.leases;
+ 
++import java.util.Collections;
++import java.util.Comparator;
+ import java.util.HashMap;
+ import java.util.Iterator;
+ import java.util.Map;
+ import java.util.Objects;
+ import java.util.Optional;
++import java.util.TreeMap;
+ import org.neo4j.dbms.identity.ServerId;
+ import org.neo4j.kernel.database.DatabaseId;
+ import org.neo4j.storageengine.api.Leases;
+@@ -33,7 +36,9 @@ public class PropertyShardLeases implements Leases {
+     private final Map<DatabaseId, PropertyShardLease> leases;
+ 
+     public PropertyShardLeases(Map<DatabaseId, PropertyShardLease> leases) {
+-        this.leases = Map.copyOf(leases);
++        var sorted = new TreeMap<DatabaseId, PropertyShardLease>(Comparator.comparing(DatabaseId::uuid));
++        sorted.putAll(leases);
++        this.leases = Collections.unmodifiableSortedMap(sorted);
+     }
+ 
+     public static PropertyShardLeases from(Map<DatabaseId, PropertyShardLease> leases) {
+diff --git a/community/kernel-api/src/test/java/org/neo4j/wal/entry/PropertyShardLeasesTest.java b/community/kernel-api/src/test/java/org/neo4j/wal/entry/PropertyShardLeasesTest.java
+new file mode 100644
+index 00000000000..0c9024272ff
+--- /dev/null
++++ b/community/kernel-api/src/test/java/org/neo4j/wal/entry/PropertyShardLeasesTest.java
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (c) "Neo4j"
++ * Neo4j Sweden AB [https://neo4j.com]
++ *
++ * This file is part of Neo4j.
++ *
++ * Neo4j is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++package org.neo4j.wal.entry;
++
++import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.Iterator;
++import java.util.UUID;
++import org.junit.jupiter.api.Test;
++import org.neo4j.dbms.identity.ServerId;
++import org.neo4j.internal.kernel.api.leases.PropertyShardLeases;
++import org.neo4j.kernel.database.DatabaseIdFactory;
++import org.neo4j.storageengine.api.Leases;
++
++public class PropertyShardLeasesTest {
++    @Test
++    public void leasesOrderIsDeterministic() {
++        ArrayList<UUID> uuidList = new ArrayList<>(100);
++        for (int i = 0; i < 100; i++) {
++            uuidList.add(UUID.randomUUID());
++        }
++        PropertyShardLeases leases = PropertyShardLeases.EMPTY;
++        for (UUID uuid : uuidList) {
++            PropertyShardLeases nextLeases = leases.updateLease(DatabaseIdFactory.from(uuid), new ServerId(uuid));
++            leases = leases.merge(nextLeases);
++        }
++        Collections.shuffle(uuidList);
++        PropertyShardLeases leases2 = PropertyShardLeases.EMPTY;
++        for (UUID uuid : uuidList) {
++            PropertyShardLeases nextLeases = leases2.updateLease(DatabaseIdFactory.from(uuid), new ServerId(uuid));
++            leases2 = leases2.merge(nextLeases);
++        }
++
++        Iterator<Leases.Lease> leaseIterator1 = leases.iterator();
++        Iterator<Leases.Lease> leaseIterator2 = leases2.iterator();
++        while (leaseIterator1.hasNext() && leaseIterator2.hasNext()) {
++            assertThat(leaseIterator1.next()).isEqualTo(leaseIterator2.next());
++        }
++        assertThat(leaseIterator1.hasNext()).isFalse();
++        assertThat(leaseIterator2.hasNext()).isFalse();
++    }
++}
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java
+index c2a5cdfb9f8..4f66db2ec54 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java
+@@ -285,7 +285,7 @@ class LogCommandSerializationV5_0 extends LogCommandSerializationV4_3_D3 {
+      */
+     private static void writeStringValueMap(WritableChannel channel, Map<String, Value> ruleMap) throws IOException {
+         channel.putInt(ruleMap.size());
+-        for (Map.Entry<String, Value> entry : ruleMap.entrySet()) {
++        for (Map.Entry<String, Value> entry : new java.util.TreeMap<>(ruleMap).entrySet()) {
+             writeMapKeyByteArray(channel, UTF8.encode(entry.getKey()));
+             writeMapValue(channel, entry.getValue());
+         }
+diff --git a/community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java b/community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java
+index be1ea57f52b..19e7d329742 100644
+--- a/community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java
++++ b/community/record-storage-engine/src/test/java/org/neo4j/kernel/impl/store/SchemaStoreMapificationTest.java
+@@ -50,6 +50,7 @@ import org.neo4j.internal.schema.SemanticSearchSchemaDescriptor;
+ import org.neo4j.internal.schema.constraints.ConstraintDescriptorFactory;
+ import org.neo4j.internal.schema.constraints.PropertyTypeSet;
+ import org.neo4j.internal.schema.constraints.SchemaValueType;
++import org.neo4j.internal.schema.constraints.TypeConstraintDescriptor;
+ import org.neo4j.internal.schema.constraints.VectorType;
+ import org.neo4j.values.storable.Value;
+ import org.neo4j.values.storable.Values;
+@@ -548,4 +549,27 @@ class SchemaStoreMapificationTest {
+ 
+         assertThat(unmapifySchemaRule(1, mapified)).isEqualTo(relTypeConstraintWithVector);
+     }
++
++    @Test
++    void mapificationShouldIterateInDeterministicOrder() {
++        TypeConstraintDescriptor rule = ConstraintDescriptorFactory.typeForSchema(
++                        SchemaDescriptors.forLabel(1, 2, 3, 4, 5, 6, 7),
++                        PropertyTypeSet.of(SchemaValueType.DATE, SchemaValueType.STRING),
++                        false)
++                .withId(100)
++                .withName("nodeType");
++        var mapified = mapifySchemaRule(rule);
++        var iterationOrder1 = mapified.entrySet().stream().toList();
++        // add and remove items in the map to verify that iteration order is stable
++        // i.e. the Map isn't a HashMap
++        final int GrowBy = 1000;
++        for (int i = 0; i < GrowBy; i++) {
++            mapified.put("temp_" + i, Values.intValue(i));
++        }
++        for (int i = 0; i < GrowBy; i++) {
++            mapified.remove("temp_" + i);
++        }
++        var iterationOrder2 = mapified.entrySet().stream().toList();
++        assertThat(iterationOrder1).isEqualTo(iterationOrder2);
++    }
+ }
