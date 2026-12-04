@@ -501,6 +501,13 @@ def main():
         t = {(x, y) for x, y in truth_rw[op] if x in all_methods
              and y.rsplit('.', 1)[1] in fields[y.rsplit('.', 1)[0]]}
         report[rel.lower()] = pr(t, got)
+        if os.environ.get('MISSING_DUMP'):
+            with open(os.environ['MISSING_DUMP'] + '.' + rel.lower(), 'w') as f:
+                for x, y in sorted(t - got):
+                    f.write(f'{x}\t{y}\n')
+            with open(os.environ['MISSING_DUMP'] + '.' + rel.lower() + '.wrong', 'w') as f:
+                for x, y in sorted(got - t):
+                    f.write(f'{x}\t{y}\n')
 
     if a.dump:
         json.dump({'calls': sorted(truth_c), 'reads': sorted(truth_rw['get']),

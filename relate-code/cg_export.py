@@ -12,6 +12,7 @@ The indexer's raw graph is not copied 1:1. This module
 
 Stdlib only, on purpose.
 """
+import bisect
 import csv
 import json
 import os
@@ -49,6 +50,14 @@ class FileInfo:
         self.static_imports = {}  # member name -> owner fqn
         self.package = ''
         self.artifact = ''
+
+
+# comments, string and char literals of a Java file (blanked before scanning it)
+RE_JAVA_NOISE = re.compile(
+    r'''/\*.*?\*/|//[^\n]*|"""(?:.|\n)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+' ''', re.S | re.X)
+# `Type.member` or `Outer.Inner.member` that is not a call and not an assignment target
+RE_QUALIFIED_MEMBER = re.compile(
+    r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
 
 
 def parse_scala_imports(text, fi):
@@ -739,6 +748,43 @@ class Exporter:
                 seen.add((typ2, s2, t2, extra.get('line')))
             self.add_rel(typ2, s2, t2, **extra)
 
+        # Reads of another type's field through its name (`Values.NO_VALUE`,
+        # `EntityType.NODE`): the indexer records the bare field name and binds it by
+        # name alone, so most of these were dropped above. The type name in front of the
+        # field resolves through the file's imports, which makes the reference exact.
+        by_file = defaultdict(list)
+        for nid, k in self.kind.items():
+            if k == 'method' and N[nid][4] and N[nid][5]:
+                by_file[N[nid][3]].append((N[nid][4], N[nid][5], nid))
+        for path, fi in self.files.items():
+            if fi.lang != 'Java' or path not in by_file:
+                continue
+            try:
+                with open(os.path.join(self.repo, path), encoding='utf-8', errors='replace') as f:
+                    text = f.read()
+            except OSError:
+                continue
+            text = RE_JAVA_NOISE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+            spans = sorted(by_file[path], key=lambda x: x[1] - x[0])     # innermost first
+            line_starts = [0] + [m.end() for m in re.finditer('\n', text)]
+            for m in RE_QUALIFIED_MEMBER.finditer(text):
+                line = bisect.bisect_right(line_starts, m.start())
+                src = next((n for a, b, n in spans if a <= line <= b), None)
+                if src is None:
+                    continue
+                tnid, _ = self.resolve_type_name(fi, m.group(1), self.enclosing_type(src))
+                if tnid is None:
+                    continue
+                fld = fields_of.get(tnid, {}).get(m.group(2))
+                if fld is None:
+                    fld = next((fields_of[sup][m.group(2)] for sup in self.super_closure(tnid)
+                                if m.group(2) in fields_of.get(sup, {})), None)
+                if fld is None or ('READS', src, fld) in seen:
+                    continue
+                seen.add(('READS', src, fld))
+                st['reads_from_qualified_name'] += 1
+                self.add_rel('READS', src, fld)
+
     def resolve_missing_supertypes(self):
         """The indexer stores declared supertypes by name (base_classes) but only links
         some of them. Link the rest when the name resolves through imports/package."""
@@ -890,7 +936,9 @@ class Exporter:
             if k != 'field':
                 continue
             label, name, qn, fp, sl, el, p = N[nid]
-            wr.writerow([nid, 'Variable' if label == 'Variable' else '', name, self.fqn[nid],
+            # the indexer names a field that shares its name with a method `x#field`
+            wr.writerow([nid, 'Variable' if label == 'Variable' else '', name,
+                         self.fqn[nid].removesuffix('#field'),
                          clean(p.get('return_type'), 200), fp, sl])
         f.close()
         self.node_files.append(('Field', path))

@@ -30,6 +30,10 @@
     3
    ],
    [
+    "type",
+    2
+   ],
+   [
     "properties",
     2
    ],
@@ -38,8 +42,16 @@
     2
    ],
    [
-    "type",
-    2
+    "lessThan",
+    1
+   ],
+   [
+    "greaterThan",
+    1
+   ],
+   [
+    "atLeast",
+    1
    ],
    [
     "mode",
@@ -52,18 +64,6 @@
    [
     "warning",
     1
-   ],
-   [
-    "description",
-    1
-   ],
-   [
-    "defaultValue",
-    1
-   ],
-   [
-    "labels",
-    1
    ]
   ]
  },
@@ -72,8 +72,8 @@
   "found_in_graph": 17948,
   "recall": 0.7761,
   "missed_by_kind": {
-   "record": 2404,
    "interface": 646,
+   "record": 2404,
    "class": 2128
   }
  },
@@ -148,9 +148,9 @@
   "truth_before_node_filter": 58739,
   "recall_incl_missing_nodes": 0.9304,
   "graph_only_breakdown": {
-   "same_call_other_declaration_in_hierarchy": 789,
+   "not_in_bytecode_of_that_class": 906,
    "referenced_elsewhere_in_class (lambda/anonymous/method ref/other overload)": 485,
-   "not_in_bytecode_of_that_class": 906
+   "same_call_other_declaration_in_hierarchy": 789
   },
   "precision_lenient": 0.9841,
   "by_strategy": {
@@ -400,16 +400,16 @@
  },
  "reads": {
   "truth": 39216,
-  "graph": 30048,
-  "both": 24822,
-  "recall": 0.633,
-  "precision": 0.8261
+  "graph": 36009,
+  "both": 32427,
+  "recall": 0.8269,
+  "precision": 0.9005
  },
  "writes": {
   "truth": 12947,
   "graph": 10094,
-  "both": 9022,
-  "recall": 0.6968,
-  "precision": 0.8938
+  "both": 10051,
+  "recall": 0.7763,
+  "precision": 0.9957
  }
 }

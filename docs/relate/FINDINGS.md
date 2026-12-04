@@ -12,7 +12,7 @@ raw results in [`relate-code/eval/`](../../relate-code/eval/).
 - **The graph is accurate where the indexer resolves types, and weak where it
   matches names.** Checked against bytecode for 7,074 Java types: inheritance
   99.7% recall at 100% precision, calls 93% recall at 96% precision, field
-  reads and writes clearly worse.
+  reads 83% at 90%.
 - **The vision's success criterion is not met.** On 19 tasks the Relate setup
   did not clearly beat grep and did not beat upstream codebase-memory-mcp.
   All three setups got almost everything right, at similar cost. On the 8
@@ -97,8 +97,8 @@ Full output: `eval/results/bytecode.json`.
 | `EXTENDS`/`IMPLEMENTS` | 99.7% | 100% | 13 misses: nested types inherited from an outer type's superclass |
 | `INVOKES` | 93.3% | 96.2% strict, 98.4% lenient | 58,589 caller/callee pairs in bytecode; was 87.8% / 95.8% before round three |
 | `CREATES` or constructor `INVOKES` | 97.9% | 94.6% | |
-| `READS` | 63% | 83% | was 59% / 64% before the fix below |
-| `WRITES` | 70% | 89% | was 53% / 67% before the fix below |
+| `READS` | 83% | 90% | was 63% / 83% before round three |
+| `WRITES` | 78% | 99.6% | was 70% / 89% before round three |
 
 "Lenient" counts a graph edge as right if the caller's class references that
 method anywhere (lambda, anonymous class, method reference, other overload),
@@ -700,7 +700,32 @@ were concentrated, not spread out.
 
 Of the 2,730 calls still without an edge, 718 are `close()` calls the
 compiler generates for try-with-resources. ktor (Kotlin) and gatling (Scala)
-are unchanged within 1%. Field reads and writes did not move.
+are unchanged within 1%.
+
+### Field reads and writes
+
+Two causes in the export, both found by grouping the misses:
+
+1. **A field that shares its name with a method had a mangled name.** The
+   indexer calls it `x#field`, and the export passed that on as the fully
+   qualified name. 1,994 fields in neo4j (5%), every record component among
+   them. The edges existed but pointed at a name nobody would look up.
+2. **Reads through a type name were dropped** (`Values.NO_VALUE`,
+   `EntityType.NODE`). The indexer records only the bare field name and binds
+   it by name, and the export threw most of those away as not in scope. The
+   export now scans Java source for `Type.member`, resolves the type through
+   the file's imports and adds the read. 18,425 edges on neo4j.
+
+| neo4j, Java, against bytecode | Recall | Precision |
+|---|---|---|
+| `READS` before | 63.3% | 82.6% |
+| `READS` after | 82.7% | 90.0% |
+| `WRITES` before | 69.7% | 89.4% |
+| `WRITES` after | 77.6% | 99.6% |
+
+The scan is a regular expression over the source with comments and strings
+blanked out, Java only. Reads through a variable (`node.id`) still depend on
+the indexer's name match.
 
 Not done: the indexer's own test suite has not been rerun after these two
 changes.
@@ -754,7 +779,7 @@ information parsed from source. The second and fifth remain.
 - About 7% of Java calls are missing from source: compiler-generated `close()`
   from try-with-resources, and calls on intermediate results whose type the
   resolver cannot work out.
-- Field access is 63 to 70% complete. Record components and many constants
+- Field access is 78 to 83% complete. Record components and many constants
   are not `Field` nodes.
 - Scala and Kotlin from source alone: about half the calls or fewer, see
   round two. Use bytecode for those.
