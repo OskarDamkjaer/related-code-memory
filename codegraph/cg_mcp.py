@@ -376,12 +376,14 @@ class SharedRelate:
     `Relate`, once with this. The first session to need it starts it detached; whoever
     sees a swapped store restarts it; the last session to exit stops it."""
 
-    def __init__(self, relate_bin, p):
+    def __init__(self, relate_bin, p, client=True):
         self.bin, self.p = relate_bin, p
         self.state_file = os.path.join(p['base'], 'server.json')
         self.lock_file = os.path.join(p['base'], 'server.lock')
         self.clients = os.path.join(p['base'], 'clients')
         self.state = None
+        if not client:   # a short-lived user (the edit hook): use the server, never stop it
+            return
         os.makedirs(self.clients, exist_ok=True)
         open(os.path.join(self.clients, str(os.getpid())), 'w').close()
         import atexit

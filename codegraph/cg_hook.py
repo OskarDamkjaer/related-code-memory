@@ -55,28 +55,46 @@ def changed_names(old, new, path):
 
 
 def edits_of(ev, repo, commit):
-    """[(old_text, new_text)] for the tool call."""
+    """[(file_before, file_after)] for the tool call. A PostToolUse hook runs after the
+    edit, so `after` is the file on disk and `before` is it with the edit undone.
+    Comparing whole files matters: agents edit small fragments (one parameter line),
+    so the declaration they change is rarely inside old_string."""
     tool, ti = ev.get('tool_name'), ev.get('tool_input') or {}
-    if tool == 'Edit':
-        return [(ti.get('old_string', ''), ti.get('new_string', ''))]
-    if tool == 'MultiEdit':
-        return [(e.get('old_string', ''), e.get('new_string', '')) for e in ti.get('edits') or []]
+    path = os.path.abspath(ti.get('file_path', ''))
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            after = f.read()
+    except OSError:
+        return []
+    if tool in ('Edit', 'MultiEdit'):
+        edits = ([ti] if tool == 'Edit' else list(ti.get('edits') or []))
+        before = after
+        for e in reversed(edits):
+            o, n = e.get('old_string', ''), e.get('new_string', '')
+            if not n or n not in before:
+                return [(o, n)]                  # cannot undo: compare the fragments
+            before = (before.replace(n, o) if e.get('replace_all')
+                      else before.replace(n, o, 1))
+        return [(before, after)]
     if tool == 'Write':
-        rel = os.path.relpath(os.path.abspath(ti.get('file_path', '')), repo)
+        rel = os.path.relpath(path, repo)
         r = subprocess.run(['git', 'show', f'{commit or "HEAD"}:{rel}'], cwd=repo,
                            capture_output=True, text=True)
-        return [(r.stdout, ti.get('content', ''))] if r.returncode == 0 else []
+        return [(r.stdout, after)] if r.returncode == 0 else []
     return []
 
 
-def report(tools, rel, names):
+def report(tools, rel, names, seen=None):
     q = tools.db.query
     out = []
+    seen = set() if seen is None else seen
     for name in names:
         _, ms, _ = q('MATCH (m:Method {name:$n}) WHERE m.path = $p '
                      'RETURN m.fqn, coalesce(m.signature, "") ORDER BY m.fqn LIMIT 5',
                      {'n': name, 'p': rel})
         for fqn, sig in ms:
+            if fqn in seen:                   # already shown in this session
+                continue
             _, callers, _ = q('''
                 MATCH (c)-[r:INVOKES]->(m:Method {fqn:$f}) WHERE c.path <> $p
                 WITH c.path AS path, collect(DISTINCT coalesce(r.line, 0)) AS ls,
@@ -90,6 +108,7 @@ def report(tools, rel, names):
                             {'f': fqn, 'lim': MAX_ROWS})
             if not callers and not rel_m:
                 continue
+            seen.add(fqn)
             main = [c for c in callers if not c[3]]
             tests = [c for c in callers if c[3]]
             out.append(f'{fqn}{norm(sig).replace("( ", "(")}:')
@@ -132,6 +151,19 @@ def run(repo, p, relate_bin, ev):
     if not names:
         return ''
     import cg_mcp
-    db = (cg_mcp.Relate if os.environ.get('CODEGRAPH_SHARED') == '0'
-          else cg_mcp.SharedRelate)(relate_bin, p)
-    return report(cg_mcp.Tools(repo, p, db), rel, sorted(names))
+    # Not a client of the shared server: it stays up for the next edit and is stopped
+    # by the last MCP session to exit (or runs on until then when no session uses it).
+    db = (cg_mcp.Relate(relate_bin, p) if os.environ.get('CODEGRAPH_SHARED') == '0'
+          else cg_mcp.SharedRelate(relate_bin, p, client=False))
+    sid = re.sub(r'[^\w-]', '', str(ev.get('session_id') or ''))[:80]
+    seen_file = os.path.join(p['base'], 'hook-seen', sid) if sid else None
+    seen = set()
+    if seen_file and os.path.exists(seen_file):
+        with open(seen_file) as f:
+            seen = set(f.read().split())
+    text = report(cg_mcp.Tools(repo, p, db), rel, sorted(names), seen)
+    if seen_file and text:
+        os.makedirs(os.path.dirname(seen_file), exist_ok=True)
+        with open(seen_file, 'w') as f:
+            f.write('\n'.join(sorted(seen)))
+    return text
