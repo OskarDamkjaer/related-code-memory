@@ -285,6 +285,53 @@ a similar tool; not decided)*:
 - Not taken: embeddings and semantic search (agents find things by grep
   without trouble), a viewer, GitHub metadata.
 
+## Round three
+
+*Added after the model matrix. Agents with a shell answered as well without
+the graph as with it, and on the code-change tasks never called a graph tool.
+That says as much about habit as about the graph: an agent uses its built-in
+tools unless it is told otherwise. In real use someone will tell it.*
+
+**Point the agent at the graph.** So far every setup got the same neutral
+prompt. That measures whether an agent discovers the graph on its own, which
+is not how the colleague would use it. From now on the Relate setup gets what
+a user would put in their project instructions: explore through the graph
+first, fall back to grep and file reads. Something like this:
+
+- `codegraph install` writes that instruction next to the MCP registration,
+  so it is the default and not something to remember.
+- The wording is short and says when the graph is the better tool (callers,
+  hierarchy, what a change reaches, history) and when it is not (reading one
+  file, searching for a string).
+- Report it as a steered setup. It no longer answers "does the agent find the
+  graph by itself", and the results must not be mixed with the earlier ones.
+
+**Keep testing lightweight.** No more full matrices. A change to the tool is
+checked on a handful of questions, one model, one run, enough to see that the
+agent uses the tool and that the answer is right. Numbers from such runs are
+smoke tests, not evidence, and are reported as that.
+
+**Quality of the graph.** The accuracy check against bytecode is the measure.
+It needs no agent and can be repeated after every change. Work the known gaps
+in order of how often they give a wrong or missing answer:
+
+- Java calls on intermediate results (builder chains), most of the 12% of
+  calls the source graph misses.
+- Field reads and writes, 63 to 70% complete. Record components and constants
+  are not fields yet.
+- One node per overload when class files exist. Today overloads share a node
+  and calls between them are invisible.
+- Kotlin type resolution, the reason only half the Kotlin calls are found
+  from source.
+
+**Validate what was built but not checked.** `impact` and leaving out wrong
+name matches have not been used by an agent. The install path has not run in
+a fresh environment. Eleven indexer tests fail and have not been compared
+with an unmodified build.
+
+Not in this round: updating only what changed on refresh. It waits for the
+colleague to say whether a two-minute rebuild is a problem.
+
 ## Things we already know to watch
 
 - Scala calls are matched by name only. codebase-memory-mcp has no Scala type
