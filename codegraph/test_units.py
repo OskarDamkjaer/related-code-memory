@@ -208,6 +208,35 @@ def test_source_accuracy():
     assert 'writes' not in acc
 
 
+def test_git_log_cache():
+    """The cached git log plus the new commits equals a full log, also after a rewrite."""
+    import cg_export
+    from collections import Counter
+    with tempfile.TemporaryDirectory() as d:
+        run = lambda *c: subprocess.run(c, cwd=d, capture_output=True, text=True, check=True)
+        run('git', 'init', '-q')
+        def commit(name):
+            with open(os.path.join(d, name), 'w') as f:
+                f.write(name)
+            run('git', 'add', name)
+            run('git', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', name)
+        commit('a')
+        commit('b')
+        ex = cg_export.Exporter.__new__(cg_export.Exporter)
+        ex.repo, ex.max_commits, ex.stats = d, 0, Counter()
+        ex.git_cache = os.path.join(d, '.cache')
+        full = lambda: cg_export.git(d, 'log', '--no-merges', '--no-color', '--no-ext-diff',
+                                     '--no-textconv', '--name-only',
+                                     '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s')
+        assert ex.git_log() == full()
+        commit('c')
+        assert ex.git_log() == full() and ex.stats['git_log_new_only'] == 1
+        assert ex.git_log() == full() and ex.stats['git_log_cached'] == 1
+        run('git', 'reset', '-q', '--hard', 'HEAD~2')        # history rewritten
+        commit('d')
+        assert ex.git_log() == full()
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

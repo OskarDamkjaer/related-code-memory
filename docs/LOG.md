@@ -41,3 +41,13 @@ Read this first after a context compaction.
 - `.codegraph/last_index.json` written by every index run (atexit): ok,
   time, short error. `status` prints it; MCP answers get a
   `[rebuild failed]` note while the last run failed and none is running.
+
+## 4. Delta refresh, shape 1: incremental git history: done
+
+- `Exporter.git_log()` caches the raw `git log` output in
+  `.codegraph/git-log.cache` (first line: head sha). Same head: cached. Cached
+  head is an ancestor: only `old..HEAD` is read and prepended. Otherwise a
+  full log. Byte-identical to a full log (checked on neo4j and in
+  `test_git_log_cache`, which includes a reset).
+- neo4j (86,800 commits): full `git log` 13 s (with a Maven build running);
+  50 new commits 0.7 s; unchanged head 0.3 s. Parsing the log stays ~2.4 s.

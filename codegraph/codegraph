@@ -313,7 +313,8 @@ def cmd_index(argv):
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
                             max_commits=a.max_commits, min_cochange=a.min_cochange,
                             bytecode_paths=bc,
-                            bytecode_cache=os.path.join(p['base'], 'bytecode-cache')).run()
+                            bytecode_cache=os.path.join(p['base'], 'bytecode-cache'),
+                            git_cache=os.path.join(p['base'], 'git-log.cache')).run()
     timings['export_s'] = round(time.time() - t1, 1)
 
     t2 = time.time()

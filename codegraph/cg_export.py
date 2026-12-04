@@ -148,7 +148,9 @@ def git(repo, *args):
 
 class Exporter:
     def __init__(self, db_path, repo, out_dir, with_git=True, max_changeset=50,
-                 min_cochange=2, max_commits=0, bytecode_paths=None, bytecode_cache=None):
+                 min_cochange=2, max_commits=0, bytecode_paths=None, bytecode_cache=None,
+                 git_cache=None):
+        self.git_cache = git_cache
         self.bytecode_paths = bytecode_paths or []
         self.bytecode_cache = bytecode_cache
         self.bytecode = None
@@ -1068,16 +1070,48 @@ class Exporter:
                     wr.writerow(row)
             os.replace(tmp, path)
 
+    def git_log(self):
+        """`git log` of HEAD in the format write_git parses. With a cache, only the commits
+        that are new since the cached head are read: on neo4j the full log takes about
+        13 s, the commits of a pull well under one."""
+        args = ['log', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
+                '--name-only', '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s']
+        if self.max_commits or not self.git_cache:
+            if self.max_commits:
+                args.append(f'--max-count={self.max_commits}')
+            return git(self.repo, *args)
+        head = git(self.repo, 'rev-parse', 'HEAD').strip()
+        old_head, cached = None, ''
+        try:
+            with open(self.git_cache, encoding='utf-8') as f:
+                old_head = f.readline().strip()
+                cached = f.read()
+        except OSError:
+            pass
+        if old_head == head:
+            self.stats['git_log_cached'] = 1
+            return cached
+        new = None
+        if old_head:
+            try:
+                git(self.repo, 'merge-base', '--is-ancestor', old_head, head)
+                new = git(self.repo, *args, f'{old_head}..{head}')
+                self.stats['git_log_new_only'] = 1
+            except subprocess.CalledProcessError:
+                new = None                  # history rewritten or cached head gone
+        raw = new + cached if new is not None else git(self.repo, *args)
+        tmp = self.git_cache + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(head + '\n' + raw)
+        os.replace(tmp, self.git_cache)
+        return raw
+
     def write_git(self):
         if not self.with_git:
             return
         t0 = time.time()
         try:
-            args = ['log', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
-                    '--name-only', '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s']
-            if self.max_commits:
-                args.append(f'--max-count={self.max_commits}')
-            raw = git(self.repo, *args)
+            raw = self.git_log()
         except FileNotFoundError:
             log('git history skipped: `git` is not on PATH')
             return
