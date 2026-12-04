@@ -4627,6 +4627,58 @@ static const CBMType *java_signature_parse_type(CBMArena *arena, const char *tex
                                  ctx ? ctx->module_qn : NULL, ctx ? ctx->registry : NULL);
 }
 
+/* A method of this file whose return type parse_param_text_full could not
+ * place: it reads only java.lang, enclosing classes and a few JDK packages,
+ * not the file's imports, so `Cfg make()` with `import b.Cfg` came out
+ * unknown and every call on make()'s result (`make().size()`, `var c =
+ * make(); c.size()`) lost its receiver type. The cross routes register the
+ * file before its imports are read; once they are, resolve the name through
+ * them (and the package and nested types, as any type name in the file).
+ * The shared registry does not hold this file's own methods, so it cannot
+ * answer instead. */
+static const CBMType *java_local_return_by_scope(JavaLSPContext *ctx, const CBMDefinition *d) {
+    const char *text = (d->return_type && d->return_type[0]) ? d->return_type
+                       : (d->return_types && d->return_types[0]) ? d->return_types[0]
+                                                                  : NULL;
+    if (!text)
+        return NULL;
+    int dim = 0;
+    const char *no_gen = strip_generics(ctx->arena, unwrap_array_text(ctx->arena, text, &dim));
+    if (dim != 0 || !no_gen || !no_gen[0] || is_java_primitive(no_gen))
+        return NULL;
+    const char *qn = java_resolve_type_name(ctx, no_gen);
+    return qn ? cbm_type_named(ctx->arena, qn) : NULL;
+}
+
+static void java_fix_local_returns(JavaLSPContext *ctx, CBMTypeRegistry *reg,
+                                   const CBMFileResult *result) {
+    if (!reg || !result)
+        return;
+    for (int i = 0; i < reg->func_count; i++) {
+        CBMRegisteredFunc *f = &reg->funcs[i];
+        if (!f->signature || f->signature->kind != CBM_TYPE_FUNC)
+            continue;
+        const CBMType *const *rets = f->signature->data.func.return_types;
+        if (!rets || !rets[0] || !cbm_type_is_unknown(rets[0]))
+            continue;
+        for (int k = 0; k < result->defs.count; k++) {
+            const CBMDefinition *d = &result->defs.items[k];
+            if (!d->qualified_name || strcmp(d->qualified_name, f->qualified_name) != 0)
+                continue;
+            const CBMType *t = java_local_return_by_scope(ctx, d);
+            if (!t)
+                continue;
+            const CBMType **rtypes =
+                (const CBMType **)cbm_arena_alloc(ctx->arena, 2 * sizeof(*rtypes));
+            rtypes[0] = t;
+            rtypes[1] = NULL;
+            f->signature = cbm_type_func(ctx->arena, f->signature->data.func.param_names,
+                                         f->signature->data.func.param_types, rtypes);
+            break;
+        }
+    }
+}
+
 static void register_local_func_or_type_from_file(JavaLSPContext *ctx, CBMTypeRegistry *reg,
                                                   CBMFileResult *result) {
     CBMArena *a = ctx->arena;
@@ -5676,6 +5728,7 @@ void cbm_run_java_lsp_cross_with_registry(CBMArena *arena, CBMFileResult *result
      * read them first, then resolve the own types' supertypes in it. */
     java_lsp_scan_imports(&ctx, root);
     java_own_supertypes(&ctx, &overlay, result);
+    java_fix_local_returns(&ctx, &overlay, result);
 
     ctx.cross_run = true;
     ctx.step0_ready = true; /* the registry is complete: step 0 may be memoized */
@@ -5776,6 +5829,7 @@ void cbm_run_java_lsp_cross_packages(CBMArena *arena, const char *source, int so
     if (result) {
         java_lsp_scan_imports(&ctx, root);
         java_own_supertypes(&ctx, &overlay, result);
+        java_fix_local_returns(&ctx, &overlay, result);
     }
 
     ctx.cross_run = true;
