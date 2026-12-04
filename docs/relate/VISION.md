@@ -73,24 +73,26 @@ WHERE NOT (t)-[:DEPENDS_ON]-(target)
 RETURN t.fqn, cc.count ORDER BY cc.count DESC
 ```
 
-## How we find out whether it's worth it
+## We know the vision is fulfilled when
 
-Compare two agents on the same codebase, neo4j/neo4j: one with access to the
-graph and one without, which only has the usual search and file reads. Give
-both the same tasks and measure:
+Two agents get the same tasks on the same codebase, neo4j/neo4j. One has the
+graph; the other has only the usual search and file reads. The agent with the
+graph clearly wins:
 
-- **Questions:** how long it takes, how many tool calls and tokens, and
-  whether the answer is right. For example: "who calls X?", "what implements
-  this interface across modules?", "what would a change to this signature
-  affect?", "how does a query get from parsing to execution?".
-- **Changes:** how long it takes to make a given change correctly. For
-  example: rename or change the signature of a widely used method, move a
-  class between modules, remove a dependency between two packages. Check the
-  result by building it and running the relevant tests.
+- **Questions get answered faster and more correctly,** with fewer tool calls
+  and tokens. For example: "who calls X?", "what implements this interface
+  across modules?", "what would a change to this signature affect?", "how
+  does a query get from parsing to execution?".
+- **Changes are done sooner and are right the first time,** checked by
+  building and running the relevant tests. For example: change the signature
+  of a widely used method, move a class between modules, or remove a
+  dependency between two packages.
+- **People reach for it without being told to,** for questions and rules that
+  were too tedious to answer before.
 
-If the agent with the graph isn't clearly faster or more correct on a
-codebase this size, that's the answer too. The tasks themselves are worth
-choosing with someone who knows the neo4j code well, so they reflect real work.
+If the agent with the graph doesn't clearly win on a codebase this size,
+that's worth knowing too. The tasks are best chosen together with someone who
+knows the neo4j code well, so they reflect real work.
 
 ## Things we already know to watch
 
