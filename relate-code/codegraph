@@ -194,7 +194,23 @@ def cmd_index(argv):
                       hashlib.sha1(p['base'].encode()).hexdigest()[:10])
     os.makedirs(rt, mode=0o700, exist_ok=True)
     env = dict(ENV, CBM_CACHE_DIR=p['cbm'], CBM_RUNTIME_DIR=rt)
+    # the indexer only re-reads changed files, so a rebuilt indexer would keep serving
+    # what the old one resolved: start from an empty cache when the binary changed
+    try:
+        bst = os.stat(cbm)
+        sig = f'{bst.st_size}:{int(bst.st_mtime)}'
+    except OSError:
+        sig = ''
+    sig_file = os.path.join(p['cbm'], '.indexer-binary')
+    old_sig = open(sig_file).read().strip() if os.path.exists(sig_file) else None
+    if not a.reuse_index and os.path.isdir(p['cbm']) and old_sig != sig:
+        if os.listdir(p['cbm']):
+            log('the indexer binary changed since the last run: indexing from scratch')
+        shutil.rmtree(p['cbm'], ignore_errors=True)
     os.makedirs(p['cbm'], exist_ok=True)
+    if not a.reuse_index:
+        with open(sig_file, 'w') as f:
+            f.write(sig)
     if not a.reuse_index:
         r = subprocess.run([cbm, 'cli', '--quiet', 'index_repository', '--repo-path', repo,
                             '--mode', a.mode], env=env, capture_output=True, text=True)

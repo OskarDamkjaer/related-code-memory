@@ -747,6 +747,22 @@ The scan is a regular expression over the source with comments and strings
 blanked out, Java only. Reads through a variable (`node.id`) still depend on
 the indexer's name match.
 
+### Kotlin: looked at, not changed
+
+In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls
+the compiler has. Of the 4,283 it misses, 2,564 are member calls, which need
+the receiver's type, and 1,502 are top-level or extension functions reached
+through the same package or a wildcard import (ktor has no explicit imports
+of functions). Neither has a cheap fix: both are type inference the Kotlin
+resolver would have to do. With class files the graph has all of them, so
+the advice stays: for Kotlin and Scala, give it the class files.
+
+### A rebuilt indexer needs an empty cache
+
+The indexer only re-reads files that changed, so after the fixes above a
+`refresh` kept the old answers. `codegraph index` now notices that the
+indexer binary changed and starts from scratch.
+
 Not done: the indexer's own test suite has not been rerun after these two
 changes.
 
