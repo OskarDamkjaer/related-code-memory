@@ -322,6 +322,46 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
     return classes
 
 
+def jdk_supers(names, cache_dir=None):
+    """{type: [kind, supertypes]} for JDK types and, transitively, their supertypes, so
+    that "implements AutoCloseable" also finds what implements Closeable or Channel."""
+    cf = os.path.join(cache_dir, 'jdk-supers.json') if cache_dir else None
+    known = {}
+    if cf and os.path.exists(cf):
+        with open(cf) as f:
+            known = json.load(f)
+    env = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
+    todo = {n for n in names if n.startswith(('java.', 'javax.', 'jdk.')) and n not in known}
+    asked = False
+    while todo:
+        asked = True
+        batch = sorted(todo)
+        for n in batch:
+            known[n] = ['', []]
+        for i in range(0, len(batch), 400):
+            try:
+                out = subprocess.run(['javap'] + batch[i:i + 400], capture_output=True,
+                                     text=True, env=env, errors='replace').stdout
+            except OSError:
+                return known
+            for line in out.splitlines():
+                if not line or line[0] in ' }':
+                    continue
+                m = RE_HDR.match(strip_generics(line.rstrip(' {')))
+                if m:
+                    sups = []
+                    for part in re.split(r' extends | implements ', m.group(3)):
+                        sups += [x.strip() for x in part.split(',') if x.strip()]
+                    known[m.group(2)] = [m.group(1), sups]
+        todo = {s for n in batch for s in known[n][1]
+                if s not in known and s != 'java.lang.Object'}
+    if asked and cf:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(cf, 'w') as f:
+            json.dump(known, f)
+    return known
+
+
 def discover(repo):
     """Compiled main and test classes of a built checkout (Maven, Gradle, sbt)."""
     out = []
@@ -787,6 +827,24 @@ def merge(ex, classes):
             if ds and typ == 'INVOKES':
                 p['overloads'] = ' | '.join(sorted(ds))[:500]
 
+    # supertypes of the JDK types the code touches (libraries: only if their jars were given)
+    jdk = jdk_supers([n for n in ext_types.values()], getattr(ex, 'bytecode_cache', None))
+    todo = list(ext_types.values())
+    seen = set()
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in jdk:
+            continue
+        seen.add(n)
+        kind_n, sups = jdk[n]
+        for s in sups:
+            if s == 'java.lang.Object' or s.startswith('java.lang.Enum'):
+                continue
+            is_if = jdk.get(s, ['', []])[0] == 'interface'
+            ex.add_rel('IMPLEMENTS' if is_if and kind_n != 'interface' else 'EXTENDS',
+                       ext_type(n), ext_type(s), origin='bytecode')
+            st['bytecode_jdk_supertype_edges'] += 1
+            todo.append(s)
     if dbg is not None:
         with open(os.environ['CODEGRAPH_BYTECODE_DEBUG'], 'w') as f:
             for k, v in dbg.most_common():
