@@ -56,9 +56,9 @@
  * when that definition is the one the graph keeps for the qualified name
  * inside this file. Both are read off the extractor's own definitions (same
  * start line, name and kind), so this file models neither the qualified-name
- * scheme nor its collisions: Kotlin flattens nested types and puts class
- * properties at module level, Java names a field after its whole declarator
- * (`MAX = 10`), overloads share one name, and whatever the scheme does next is
+ * scheme nor its collisions: Kotlin puts class properties at module level,
+ * Java names a field after its whole declarator (`MAX = 10`), overloads share
+ * one name, and whatever the scheme does next is
  * followed without a change here.
  * pnames (the parameter names of a callable, the primary-constructor
  * parameters of a Kotlin class) and all line numbers serve the file's own
@@ -2722,6 +2722,12 @@ static void jv_kotlin_type(jv_scan_t *s, TSNode decl, const jv_frame_t *outer, i
     bool leaf = depth + SKIP_ONE >= JV_MAX_DEPTH;
     bool incomplete = (s->lexical || leaf) && !ts_node_is_null(body) &&
                       jv_kotlin_body_broken(s, body, inner, leaf);
+    /* an unnamed companion object has no name in the text: its definition is
+     * called Companion (extract_defs.c extract_class_def) */
+    if (!raw && kind == 'C') {
+        raw = name;
+        raw_len = strlen(name);
+    }
     const jv_def_t *def = raw ? jv_def_match(s, jv_line(decl), raw, raw_len, 'T') : NULL;
     TSNode ctor = jv_child(decl, "primary_constructor");
     jv_frame_t fr = {.owner = s->ntypes++, .path = path, .name = name, .inner_depth = inner};

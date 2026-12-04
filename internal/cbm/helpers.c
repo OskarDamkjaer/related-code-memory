@@ -754,6 +754,21 @@ TSNode cbm_find_child_by_kind(TSNode parent, const char *kind) {
     return null_node;
 }
 
+const char *cbm_kotlin_class_name(CBMArena *a, TSNode node, const char *source) {
+    if (ts_node_is_null(node)) {
+        return NULL;
+    }
+    TSNode name_node = cbm_find_child_by_kind(node, "type_identifier");
+    if (!ts_node_is_null(name_node)) {
+        const char *name = cbm_node_text(a, name_node, source);
+        return name && name[0] ? name : NULL;
+    }
+    if (strcmp(ts_node_type(node), "companion_object") == 0) {
+        return "Companion";
+    }
+    return NULL;
+}
+
 bool cbm_objectscript_is_instance_call(TSNode node) {
     const char *kind = ts_node_type(node);
     if (strcmp(kind, "method_call") == 0) {
@@ -1885,10 +1900,14 @@ const char *cbm_enclosing_func_qn(CBMArena *a, TSNode node, CBMLanguage lang, co
                 continue;
             }
             TSNode class_name = ts_node_child_by_field_name(cur, TS_FIELD("name"));
-            if (ts_node_is_null(class_name)) {
-                continue;
+            const char *cname = NULL;
+            if (!ts_node_is_null(class_name)) {
+                cname = cbm_node_text(a, class_name, source);
+            } else if (lang == CBM_LANG_KOTLIN) {
+                /* No `name` field in tree-sitter-kotlin; an unnamed companion
+                 * object is `Companion` (as the def walk names it). */
+                cname = cbm_kotlin_class_name(a, cur, source);
             }
-            const char *cname = cbm_node_text(a, class_name, source);
             if (!cname || !cname[0]) {
                 continue;
             }

@@ -230,6 +230,14 @@ bool cbm_csharp_is_extension_block(TSNode node, TSNode class_node, const char *s
 // Find a child node by kind string.
 TSNode cbm_find_child_by_kind(TSNode parent, const char *kind);
 
+/* Kotlin: the name of a class_declaration / object_declaration /
+ * companion_object node. tree-sitter-kotlin has no `name` field: the name is
+ * the node's direct type_identifier child. A companion object without a name
+ * is called `Companion`, as the language itself names it. NULL when the node
+ * has no name (not one of those kinds, or a broken parse). One source of truth
+ * for the def walk, the call-scope walk and the enclosing-function QN. */
+const char *cbm_kotlin_class_name(CBMArena *a, TSNode node, const char *source);
+
 // ObjectScript `Do obj.M()` / `Job obj.M()`: grammar v1.9.15+ hides the old
 // `method_call` wrapper, so its receiver and `oref_method` sit directly under
 // `do_parameter` / `job_argument`. True for `method_call` itself or for one of

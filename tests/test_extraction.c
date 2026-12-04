@@ -1575,6 +1575,210 @@ TEST(kotlin_class) {
     PASS();
 }
 
+/* A Kotlin `companion object { ... }` has no name node: it is a type called
+ * Companion nested in its class, and its members belong to it. */
+TEST(kotlin_companion_object_members) {
+    CBMFileResult *r = extract("package x\n"
+                               "\n"
+                               "class Options(val close: Boolean) {\n"
+                               "    companion object {\n"
+                               "        val Close = Options(true)\n"
+                               "\n"
+                               "        fun parse(s: String): Options {\n"
+                               "            return parseSlow(s)\n"
+                               "        }\n"
+                               "\n"
+                               "        private fun parseSlow(s: String): Options {\n"
+                               "            return Close\n"
+                               "        }\n"
+                               "    }\n"
+                               "\n"
+                               "    override fun toString(): String {\n"
+                               "        return \"x\"\n"
+                               "    }\n"
+                               "}\n"
+                               "\n"
+                               "class Maker {\n"
+                               "    companion object Factory {\n"
+                               "        fun make(): Maker {\n"
+                               "            return Maker()\n"
+                               "        }\n"
+                               "    }\n"
+                               "}\n",
+                               CBM_LANG_KOTLIN, "t", "Options.kt");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    const CBMDefinition *companion = find_def_in_module(r, "Options.Companion");
+    ASSERT_NOT_NULL(companion);
+    ASSERT_STR_EQ(companion->label, "Class");
+    ASSERT_STR_EQ(companion->name, "Companion");
+    const CBMDefinition *parse = find_def_in_module(r, "Options.Companion.parse");
+    ASSERT_NOT_NULL(parse);
+    ASSERT_STR_EQ(parse->label, "Method");
+    ASSERT_NOT_NULL(find_def_in_module(r, "Options.Companion.parseSlow"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Options.toString"));
+    ASSERT(has_def(r, "Variable", "Close"));
+    /* a call in a companion method is sourced to that method */
+    const CBMCall *call = find_call_by_callee(r, "parseSlow");
+    ASSERT_NOT_NULL(call);
+    ASSERT_STR_EQ(call->enclosing_func_qn, parse->qualified_name);
+    /* a named companion keeps its name */
+    const CBMDefinition *factory = find_def_in_module(r, "Maker.Factory");
+    ASSERT_NOT_NULL(factory);
+    ASSERT_STR_EQ(factory->label, "Class");
+    ASSERT_NOT_NULL(find_def_in_module(r, "Maker.Factory.make"));
+    ASSERT_NULL(find_def_in_module(r, "Maker.Companion"));
+    cbm_free_result(r);
+    PASS();
+}
+
+/* `object Foo` and `data object Foo` are Class definitions with their members
+ * under them. A property initialized with the object's name
+ * (`val factory = Jetty`) is named after the property, not the initializer: it
+ * used to be minted as a Variable with the object's own QN. */
+TEST(kotlin_object_declaration) {
+    CBMFileResult *r = extract("package x\n"
+                               "\n"
+                               "object Plain {\n"
+                               "    val limit = 3\n"
+                               "\n"
+                               "    fun run(): Int {\n"
+                               "        return helper()\n"
+                               "    }\n"
+                               "}\n"
+                               "\n"
+                               "public data object Jetty : Factory<Config> {\n"
+                               "    override fun create(block: Int): Int {\n"
+                               "        return block\n"
+                               "    }\n"
+                               "}\n"
+                               "\n"
+                               "class Container : Holder {\n"
+                               "    override val factory: Factory<*> = Jetty\n"
+                               "\n"
+                               "    object Inner {\n"
+                               "        fun peek(): Int {\n"
+                               "            return 1\n"
+                               "        }\n"
+                               "    }\n"
+                               "}\n",
+                               CBM_LANG_KOTLIN, "t", "Jetty.kt");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    const CBMDefinition *plain = find_def_in_module(r, "Plain");
+    ASSERT_NOT_NULL(plain);
+    ASSERT_STR_EQ(plain->label, "Class");
+    const CBMDefinition *run = find_def_in_module(r, "Plain.run");
+    ASSERT_NOT_NULL(run);
+    ASSERT_STR_EQ(run->label, "Method");
+    const CBMCall *call = find_call_by_callee(r, "helper");
+    ASSERT_NOT_NULL(call);
+    ASSERT_STR_EQ(call->enclosing_func_qn, run->qualified_name);
+
+    int jetty_defs = 0;
+    for (int i = 0; i < r->defs.count; i++) {
+        if (strcmp(r->defs.items[i].name, "Jetty") == 0) {
+            ASSERT_STR_EQ(r->defs.items[i].label, "Class");
+            jetty_defs++;
+        }
+    }
+    ASSERT_EQ(jetty_defs, 1);
+    ASSERT_NOT_NULL(find_def_in_module(r, "Jetty.create"));
+    ASSERT(has_def(r, "Variable", "factory"));
+    ASSERT(has_def(r, "Variable", "limit"));
+
+    const CBMDefinition *inner = find_def_in_module(r, "Container.Inner");
+    ASSERT_NOT_NULL(inner);
+    ASSERT_STR_EQ(inner->label, "Class");
+    ASSERT_NOT_NULL(find_def_in_module(r, "Container.Inner.peek"));
+    cbm_free_result(r);
+    PASS();
+}
+
+/* A nested Kotlin type carries every outer class in its QN, as a nested Java
+ * class does, and its methods follow it. */
+TEST(kotlin_nested_class_qn) {
+    CBMFileResult *r = extract("package x\n"
+                               "\n"
+                               "abstract class Suite {\n"
+                               "    fun top(): Int {\n"
+                               "        return 0\n"
+                               "    }\n"
+                               "\n"
+                               "    class TestData(val name: String) : Element {\n"
+                               "        override val key: Int\n"
+                               "            get() = 1\n"
+                               "\n"
+                               "        fun describe(): String {\n"
+                               "            return render(name)\n"
+                               "        }\n"
+                               "\n"
+                               "        companion object Key : Marker {\n"
+                               "            fun of(): Int {\n"
+                               "                return 2\n"
+                               "            }\n"
+                               "        }\n"
+                               "\n"
+                               "        class Deep {\n"
+                               "            fun dive(): Int {\n"
+                               "                return 3\n"
+                               "            }\n"
+                               "        }\n"
+                               "    }\n"
+                               "\n"
+                               "    interface Shape {\n"
+                               "        fun area(): Int\n"
+                               "\n"
+                               "        object Unit {\n"
+                               "            fun one(): Int {\n"
+                               "                return 1\n"
+                               "            }\n"
+                               "        }\n"
+                               "    }\n"
+                               "\n"
+                               "    enum class Mode {\n"
+                               "        ON,\n"
+                               "        OFF;\n"
+                               "\n"
+                               "        fun flip(): Mode {\n"
+                               "            return ON\n"
+                               "        }\n"
+                               "    }\n"
+                               "}\n",
+                               CBM_LANG_KOTLIN, "t", "Suite.kt");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.top"));
+    const CBMDefinition *data = find_def_in_module(r, "Suite.TestData");
+    ASSERT_NOT_NULL(data);
+    ASSERT_STR_EQ(data->label, "Class");
+    const CBMDefinition *describe = find_def_in_module(r, "Suite.TestData.describe");
+    ASSERT_NOT_NULL(describe);
+    ASSERT_STR_EQ(describe->label, "Method");
+    const CBMCall *call = find_call_by_callee(r, "render");
+    ASSERT_NOT_NULL(call);
+    ASSERT_STR_EQ(call->enclosing_func_qn, describe->qualified_name);
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.TestData.Key"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.TestData.Key.of"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.TestData.Deep"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.TestData.Deep.dive"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.Shape"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.Shape.Unit"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.Shape.Unit.one"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.Mode"));
+    ASSERT_NOT_NULL(find_def_in_module(r, "Suite.Mode.flip"));
+    /* none of them is left at module level */
+    ASSERT_NULL(find_def_in_module(r, "TestData"));
+    ASSERT_NULL(find_def_in_module(r, "Key"));
+    ASSERT_NULL(find_def_in_module(r, "Deep"));
+    ASSERT_NULL(find_def_in_module(r, "TestData.Deep"));
+    ASSERT_NULL(find_def_in_module(r, "Unit"));
+    ASSERT_NULL(find_def_in_module(r, "Mode"));
+    cbm_free_result(r);
+    PASS();
+}
+
 /* --- Scala --- */
 TEST(scala_function) {
     CBMFileResult *r =
@@ -17716,6 +17920,9 @@ SUITE(extraction) {
     RUN_TEST(swift_protocol);
     RUN_TEST(kotlin_function);
     RUN_TEST(kotlin_class);
+    RUN_TEST(kotlin_companion_object_members);
+    RUN_TEST(kotlin_object_declaration);
+    RUN_TEST(kotlin_nested_class_qn);
     RUN_TEST(scala_function);
     RUN_TEST(scala_class);
     RUN_TEST(dart_class);

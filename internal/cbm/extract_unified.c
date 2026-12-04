@@ -1466,11 +1466,18 @@ static const char *compute_class_qn(CBMExtractCtx *ctx, TSNode node, const WalkS
         strcmp(ts_node_type(node), "impl_item") == 0) {
         name_node = ts_node_child_by_field_name(node, TS_FIELD("type"));
     }
-    if (ts_node_is_null(name_node)) {
+    /* Kotlin: `companion object { ... }` has no name node at all; the def walk
+     * names it `Companion` (extract_defs.c extract_class_def). */
+    const char *kotlin_companion = NULL;
+    if (ts_node_is_null(name_node) && ctx->language == CBM_LANG_KOTLIN) {
+        kotlin_companion = cbm_kotlin_class_name(ctx->arena, node, ctx->source);
+    }
+    if (ts_node_is_null(name_node) && !kotlin_companion) {
         return NULL;
     }
 
-    char *name = cbm_node_text(ctx->arena, name_node, ctx->source);
+    char *name = kotlin_companion ? cbm_arena_sprintf(ctx->arena, "%s", kotlin_companion)
+                                  : cbm_node_text(ctx->arena, name_node, ctx->source);
     if (!name || !name[0]) {
         return NULL;
     }
