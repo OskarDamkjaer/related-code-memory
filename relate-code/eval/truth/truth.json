@@ -1,0 +1,313 @@
+{
+ "Q1": [
+  "community/community-it/community-it/src/test/java/org/neo4j/community/edition/CommunitySystemDatabaseIT.java",
+  "community/community-it/community-it/src/test/java/org/neo4j/storemigration/CheckpointMigrationIT.java",
+  "community/community-it/dbms-it/src/test/java/org/neo4j/commandline/dbms/DumpCommandIT.java",
+  "community/community-it/index-it/src/test/java/org/neo4j/index/recovery/UniqueIndexRecoveryTest.java",
+  "community/community-it/index-it/src/test/java/org/neo4j/kernel/impl/index/schema/RecoverIndexDropIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/graphdb/DatabaseAppendIndexIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/graphdb/RelationshipTypeIndexIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/graphdb/TransactionLogsInSeparateLocationIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/graphdb/synchronization/TestStartTransactionDuringLogRotation.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/LogFileMatcherIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/LogFormatSelectionIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/api/TransactionLogServiceIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/database/TransactionLogsUpgradeFromNonEnvelopesIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/database/TransactionLogsUpgradeIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/api/index/IndexRecoveryIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/store/HighestEverClosedTransactionIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/store/TransactionalBatchIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/ReadTransactionLogWritingTest.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckPointerIntegrationTest.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckpointKernelVersionIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckpointLogFileRotationIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckpointLogPruningIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/PreallocatedCheckpointLogFileRotationIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/entry/VersionAwareLogEntryReaderIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/files/LogFileHeaderAppendIndexIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/files/TransactionLogFileIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/LogPruningIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/TestLogPruning.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/impl/transaction/state/StoreFileListingTest.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/EnvelopedRecoveryCorruptedTransactionLogIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/ForwardRecoveryIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/LogFormatSwitchRecoveryIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/LogTailAppendIndexIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/MissingStoreFilesRecoveryIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/RecoveryAppendIndexIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/RecoveryCorruptedTransactionLogIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/RecoveryIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/RecoveryOldAndUpgradedVersionsIT.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/RecoveryRequiredCheckerTest.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/kernel/recovery/RecoveryToFutureOverUpgradedVersionsIT.java",
+  "community/community-it/record-storage-engine-it/src/test/java/org/neo4j/kernel/impl/store/NeoStoresTest.java",
+  "community/kernel-test-utils/src/main/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckpointLogSerializationHelper.java",
+  "community/kernel-test-utils/src/main/java/org/neo4j/test/LogTestUtils.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/diagnostics/providers/DbmsDiagnosticsManagerTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/diagnostics/providers/TransactionRangeDiagnosticsTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/store/DefaultStoreSnapshotFactoryTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/ReaderLogVersionBridgeTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/BatchingTransactionAppenderTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/EagerlyReversedCommandBatchCursorTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/PhysicalLogicalTransactionStoreTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/QueueTransactionAppenderConcurrencyIT.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/QueueTransactionAppenderTestIT.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/TransactionAppenderConcurrencyTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/TransactionAppenderRotationIT.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/TransactionLogAppendAndRotateIT.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/TransactionLogFileRotateAndReadRaceIT.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/TransactionLogQueueIT.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckPointerImplTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/checkpoint/DetachedCheckpointAppenderTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/LogFilesBuilderTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/TransactionLogFileTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/TransactionLogFilesTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/CheckpointLogFileTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/DetachedCheckpointLogFileTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/DetachedLogTailScannerTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/EnvelopedCheckpointLogFileTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/EnvelopedDetachedLogTailScannerTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/PreAppendIndexDetachedLogTailScannerTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/CheckpointOnlyLogPruningTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/LogPruneConstraintFactoryTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/LogPruningTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/ThresholdBasedPruneConstraintTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/pruning/TransactionLogFileInformationTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/reverse/ReversedEnvelopedCommandBatchCursorTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/reverse/ReversedMultiFileCommandBatchCursorTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/reverse/ReversedSingleFileCommandBatchCursorTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/stresstest/Runner.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/transaction/log/stresstest/TransactionAppenderStressTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/recovery/CorruptedLogsTruncatorTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/recovery/RecoveryProgressIndicatorTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/recovery/RecoveryStartInformationProviderTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/recovery/TransactionLogsRecoveryTest.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/api/database/transaction/TransactionLogServiceImpl.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/database/Database.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/diagnostics/KernelDiagnosticsOfflineReportProvider.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/diagnostics/providers/TransactionRangeDiagnostics.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/tracer/CountingLogCheckPointEvent.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/tracer/DefaultDatabaseTracer.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/store/DefaultStoreSnapshotFactory.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/store/StoreFileListing.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/AppendedChunkLogVersionLocator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/AppendedChunkPositionLocator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/BatchingTransactionAppender.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/PhysicalLogicalTransactionStore.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/ReadAheadUtils.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/ReadOnlyTransactionStore.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/ReaderLogVersionBridge.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/TransactionAppenderFactory.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/TransactionLogQueue.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/TransactionLogWriter.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/checkpoint/CheckPointerImpl.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/checkpoint/DetachedCheckpointAppender.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/LastCommittedTransactionIdProvider.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/LogFilesBuilder.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/LogFilesSpan.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/TransactionLogFile.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/TransactionLogFiles.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/TransactionLogInitializer.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/CheckpointInfoFactory.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/CheckpointLogFile.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/DetachedLogTailAppendIndexProvider.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/files/checkpoint/DetachedLogTailScanner.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/pruning/CheckpointLogFilePruner.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/pruning/CheckpointOnlyLogPruning.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/pruning/LogPruneStrategyFactory.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/pruning/LogPruningImpl.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/pruning/ThresholdBasedPruneStrategy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/pruning/TransactionLogFileInformation.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/reverse/DefaultReverseCommandBatchCursors.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/reverse/PrefetchedReverseCommandBatchCursors.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/reverse/ReversedMultiFileCommandBatchCursor.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/log/rotation/FileLogRotation.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/tracing/CheckPointTracer.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/transaction/tracing/DatabaseTracer.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/util/TransactionLogChecker.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/recovery/CorruptedLogsTruncator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/recovery/DefaultRecoveryService.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/recovery/LogTailExtractor.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/recovery/Recovery.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/recovery/RecoveryStartInformationProvider.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/recovery/TransactionLogsRecovery.java",
+  "community/testing/it-test-support/src/main/java/org/neo4j/kernel/TxLogValidationUtils.java",
+  "community/testing/it-test-support/src/main/java/org/neo4j/kernel/recovery/RecoveryHelpers.java"
+ ],
+ "Q2": [
+  "community/command-line/src/main/java/org/neo4j/cli/AbstractAdminCommand.java",
+  "community/community-it/community-it/src/test/java/org/neo4j/io/layout/DatabaseLayoutTest.java",
+  "community/community-it/community-it/src/test/java/org/neo4j/io/layout/Neo4jLayoutTest.java",
+  "community/community-it/community-it/src/test/java/org/neo4j/io/pagecache/impl/muninn/MuninnPageCachePreallocateTest.java",
+  "community/community-it/community-it/src/test/java/org/neo4j/server/BaseBootstrapperIT.java",
+  "community/community-it/dbms-it/src/test/java/org/neo4j/commandline/dbms/CheckCommandIT.java",
+  "community/community-it/import-it/src/test/java/org/neo4j/importer/ImportCommandTest.java",
+  "community/community-it/kernel-it/src/test/java/org/neo4j/admin/commands/AdminCommandsIT.java",
+  "community/dbms/src/main/java/org/neo4j/commandline/dbms/StoreInfoCommand.java",
+  "community/dbms/src/main/java/org/neo4j/dbms/archive/CheckDatabase.java",
+  "community/dbms/src/test/java/org/neo4j/commandline/dbms/UnbindCommandTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/extension/ExtensionContextTest.java",
+  "community/kernel-test/src/test/java/org/neo4j/kernel/impl/util/watcher/DefaultFileDeletionEventListenerTest.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/extension/context/GlobalExtensionContext.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/util/watcher/DefaultFileDeletionEventListener.java",
+  "community/layout/src/main/java/org/neo4j/io/fs/watcher/DatabaseLayoutWatcher.java",
+  "community/layout/src/main/java/org/neo4j/io/layout/PlainDatabaseLayout.java",
+  "community/neo4j/src/main/java/org/neo4j/graphdb/facade/DatabaseManagementServiceFactory.java",
+  "community/testing/it-test-support/src/main/java/org/neo4j/test/DbRepresentation.java",
+  "community/testing/it-test-support/src/main/java/org/neo4j/test/TestDatabaseManagementServiceBuilder.java",
+  "community/testing/layout-test-utils/src/main/java/org/neo4j/test/extension/Neo4jLayoutSupportExtension.java",
+  "community/testing/layout-test-utils/src/test/java/org/neo4j/test/extension/Neo4jLayoutSupportExtensionTest.java"
+ ],
+ "Q3": [
+  "org.neo4j.counts.CountsStore",
+  "org.neo4j.internal.counts.GBPTreeCountsStore",
+  "org.neo4j.internal.counts.GBPTreeGenericCountsStore",
+  "org.neo4j.internal.counts.GBPTreeRelationshipGroupDegreesStore",
+  "org.neo4j.internal.counts.RelationshipGroupDegreesStore",
+  "org.neo4j.internal.id.BufferingIdGenerator",
+  "org.neo4j.internal.id.EmptyIdGeneratorFactory.EmptyIdGenerator",
+  "org.neo4j.internal.id.IdGenerator",
+  "org.neo4j.internal.id.IdGenerator.Delegate",
+  "org.neo4j.internal.id.ReadOnlyHighIdGenerator",
+  "org.neo4j.internal.id.indexed.IndexedIdGenerator",
+  "org.neo4j.internal.id.indexed.IndexedIdGeneratorTest.ClusteredIdGenerator",
+  "org.neo4j.kernel.api.impl.index.AbstractLuceneIndexAccessor",
+  "org.neo4j.kernel.api.impl.schema.fulltext.FulltextIndexAccessor",
+  "org.neo4j.kernel.api.impl.schema.text.TextIndexAccessor",
+  "org.neo4j.kernel.api.impl.schema.trigram.TrigramIndexAccessor",
+  "org.neo4j.kernel.api.impl.schema.vector.VectorIndexAccessor",
+  "org.neo4j.kernel.api.index.IndexAccessor",
+  "org.neo4j.kernel.api.index.IndexAccessor.Adapter",
+  "org.neo4j.kernel.api.index.IndexAccessor.Delegating",
+  "org.neo4j.kernel.impl.api.index.IndexCRUDIT.GatheringIndexWriter",
+  "org.neo4j.kernel.impl.api.index.IndexRecoveryIT.GatheringIndexWriter",
+  "org.neo4j.kernel.impl.api.index.IndexingServiceTest.TrackingIndexAccessor",
+  "org.neo4j.kernel.impl.api.index.stats.IndexStatisticsStore",
+  "org.neo4j.kernel.impl.index.schema.BlockBasedIndexPopulator",
+  "org.neo4j.kernel.impl.index.schema.NativeIndex",
+  "org.neo4j.kernel.impl.index.schema.NativeIndexAccessor",
+  "org.neo4j.kernel.impl.index.schema.NativeIndexPopulator",
+  "org.neo4j.kernel.impl.index.schema.PointBlockBasedIndexPopulator",
+  "org.neo4j.kernel.impl.index.schema.PointIndexAccessor",
+  "org.neo4j.kernel.impl.index.schema.RangeBlockBasedIndexPopulator",
+  "org.neo4j.kernel.impl.index.schema.RangeIndexAccessor",
+  "org.neo4j.kernel.impl.index.schema.TokenIndex",
+  "org.neo4j.kernel.impl.index.schema.TokenIndexAccessor",
+  "org.neo4j.kernel.impl.index.schema.TokenIndexPopulator",
+  "org.neo4j.kernel.impl.index.schema.tracking.TrackingReadersIndexAccessor"
+ ],
+ "Q4": {
+  "files": [
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/BlockBasedIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/MultiVersionTokenIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/PointBlockBasedIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/RangeBlockBasedIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/TokenIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/WorkSyncedIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/fulltext/FailedFulltextIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/fulltext/FulltextIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/populator/LuceneIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/populator/TextIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/trigram/TrigramIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/vector/VectorIndexPopulator.java"
+  ],
+  "by_name": [
+   {
+    "author": "Mattias Finn\u00e9",
+    "commits": 62
+   },
+   {
+    "author": "Anton Persson",
+    "commits": 58
+   },
+   {
+    "author": "MishaDemianenko",
+    "commits": 24
+   },
+   {
+    "author": "Sergey Zaporozhtsev",
+    "commits": 12
+   },
+   {
+    "author": "Matthew Parnell",
+    "commits": 9
+   },
+   {
+    "author": "Anton Klaren",
+    "commits": 8
+   }
+  ],
+  "by_email": [
+   {
+    "author": "Mattias Finn\u00e9",
+    "email": "mattias@neotechnology.com",
+    "commits": 63
+   },
+   {
+    "author": "Anton Persson",
+    "email": "anton.persson@neotechnology.com",
+    "commits": 58
+   },
+   {
+    "author": "Anton Klaren",
+    "email": "anton.klaren@neotechnology.com",
+    "commits": 14
+   },
+   {
+    "author": "MishaDemianenko",
+    "email": "mikhaylo.demianenko@neotechnology.com",
+    "commits": 13
+   },
+   {
+    "author": "Sergey Zaporozhtsev",
+    "email": "sergey.zaporozhtsev@neotechnology.com",
+    "commits": 10
+   },
+   {
+    "author": "Emma Holmberg Ohlsson",
+    "email": "emma.holmberg.ohlsson@neo4j.com",
+    "commits": 10
+   }
+  ]
+ },
+ "Q6": [
+  "community/kernel-api/src/main/java/org/neo4j/counts/CountsStore.java",
+  "community/kernel-api/src/main/java/org/neo4j/internal/counts/RelationshipGroupDegreesStore.java",
+  "community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/EntityLocks.java",
+  "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexAccessor.java",
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/DelegatingStorageEngineFactory.java",
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/StorageEngineFactory.java",
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/txstate/validation/TransactionValidator.java",
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/txstate/validation/ValidationLockDumper.java"
+ ],
+ "Q6_detail": {
+  "community/kernel-api/src/main/java/org/neo4j/counts/CountsStore.java": [
+   "org.neo4j.kernel.impl.index.schema.ConsistencyCheckable"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexAccessor.java": [
+   "org.neo4j.kernel.impl.index.schema.ConsistencyCheckable"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/DelegatingStorageEngineFactory.java": [
+   "org.neo4j.kernel.impl.locking.LockManager",
+   "org.neo4j.kernel.impl.locking.LockMonitor"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/StorageEngineFactory.java": [
+   "org.neo4j.kernel.impl.locking.LockManager",
+   "org.neo4j.kernel.impl.locking.LockMonitor"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/txstate/validation/ValidationLockDumper.java": [
+   "org.neo4j.kernel.impl.locking.LockManager"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/storageengine/api/txstate/validation/TransactionValidator.java": [
+   "org.neo4j.kernel.impl.locking.LockManager"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/internal/counts/RelationshipGroupDegreesStore.java": [
+   "org.neo4j.kernel.impl.index.schema.ConsistencyCheckable"
+  ],
+  "community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/EntityLocks.java": [
+   "org.neo4j.kernel.impl.locking.LockManager"
+  ]
+ }
+}
