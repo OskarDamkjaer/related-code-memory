@@ -4121,6 +4121,28 @@ static void java_resolve_calls_in_node(JavaLSPContext *ctx, TSNode node) {
     ctx->walk_depth--;
 }
 
+static bool java_is_type_node_kind(const char *k) {
+    return strcmp(k, "type_identifier") == 0 || strcmp(k, "scoped_type_identifier") == 0 ||
+           strcmp(k, "generic_type") == 0 || strcmp(k, "array_type") == 0;
+}
+
+static void java_bind_pattern_variable(JavaLSPContext *ctx, TSNode node) {
+    uint32_t n = ts_node_named_child_count(node);
+    const CBMType *t = NULL;
+    for (uint32_t i = 0; i < n; i++) {
+        TSNode c = ts_node_named_child(node, i);
+        const char *k = ts_node_type(c);
+        if (java_is_type_node_kind(k)) {
+            t = java_parse_type_node(ctx, c);
+        } else if (t && strcmp(k, "identifier") == 0) {
+            char *name = java_node_text(ctx, c);
+            if (name && !cbm_type_is_unknown(t))
+                cbm_scope_bind(ctx->current_scope, name, t);
+            return;
+        }
+    }
+}
+
 static void java_resolve_calls_in_node_inner(JavaLSPContext *ctx, TSNode node) {
     if (ts_node_is_null(node))
         return;
@@ -4235,6 +4257,15 @@ static void java_resolve_calls_in_node_inner(JavaLSPContext *ctx, TSNode node) {
         }
         ctx->current_scope = saved;
         return;
+    }
+
+    /* Pattern variables: `x instanceof Foo f`, `case Foo f ->`, record
+     * pattern components. Bind the name after the type in the current scope
+     * before the walk reaches its uses (`x instanceof Foo f && f.bar()`, and
+     * the guarded block). Flow scoping is wider than Java's, but a later
+     * binding of the same name replaces it, and the walk is in source order. */
+    if (strcmp(kind, "instanceof_expression") == 0 || strcmp(kind, "type_pattern") == 0) {
+        java_bind_pattern_variable(ctx, node);
     }
 
     /* Mutate scope on local var decl / enhanced for / etc. */

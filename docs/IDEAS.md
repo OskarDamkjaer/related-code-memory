@@ -14,7 +14,17 @@ Scala projects (a few small ones, one larger one for harder tasks).
 
 ## Bugs
 
-None open.
+### Indexer output differs between runs
+
+Three re-indexes of neo4j with the same class files and changes only in the
+Java resolver: the compiler call count in the merge was 250,771, 251,592,
+250,751, and strategies the changes do not touch moved too
+(`lsp_static_import` 10,651 / 10,697 / 10,650, `try_with_resources` 5,138 /
+5,197 / 5,138). So some edges depend on scheduling. It makes small accuracy
+changes hard to read and a refresh can change answers with no code change.
+
+First step: index neo4j twice with the same binary, diff the INVOKES edges
+(caller, callee, strategy), and look at what differs.
 
 ## Completeness and accuracy
 

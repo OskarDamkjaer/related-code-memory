@@ -421,6 +421,15 @@ one run: Java calls found 89.7% -> 90.2%, confirmed 97.6% -> 97.8%;
 from 250,771 to 251,592 with the same class files; the merge pairs a few
 edges differently, not a different input.)
 
+Pattern variables (`x instanceof Foo f && f.bar()`, `case Foo f -> f.bar()`)
+are now bound in the resolver's scope. One run: about 400 calls moved from
+name guesses to `lsp_type_dispatch` (+386, `suffix_match` -266). The found
+share rose 90.2% -> 90.5%, but only because the compiler count fell (251,592
+-> 250,751); found calls in absolute terms were flat (226,986 -> 226,854).
+So this improves precision a little, not coverage. Compare absolute found
+counts, not shares, from here on: the counts move about 1% between runs
+(see IDEAS, Bugs).
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code

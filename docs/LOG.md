@@ -184,3 +184,6 @@ Read this first after a context compaction.
   FINDINGS has the full text.)
 - Identity generics (Mockito verify/spy, InOrder.verify, doX().when(x),
   Objects.requireNonNull): calls found 89.7 -> 90.2%, confirmed 97.8%.
+- Pattern variables bound: +386 lsp edges, found flat in absolute terms
+  (share moved only because the denominator moved). Found run-to-run noise
+  of about 1% in edge counts: new bug in IDEAS. Next: that bug.
