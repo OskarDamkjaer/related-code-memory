@@ -120,7 +120,8 @@ INSTRUCTIONS = (
     "for callers/implementations/dependents, `cypher` for anything else (call `schema` once "
     "first). Results give path:line so you can open exactly the right place. The graph is a "
     "snapshot from index time: when files changed since, each answer ends with a [stale graph] "
-    "note naming them. Read those files directly, or call `refresh`.")
+    "note naming them. Read those files directly, or call `refresh`. After editing, `impact` "
+    "lists what your diff reaches and which tests cover it.")
 
 TOOLS = [
     {'name': 'schema',
@@ -172,6 +173,19 @@ TOOLS = [
          'type': {'type': 'string', 'description': 'Type fqn or simple name.'},
          'limit': {'type': 'integer', 'description': 'Max subtypes listed (default 100).'}},
          'required': ['type']}},
+    {'name': 'impact',
+     'description': 'What a change reaches. Takes the lines that differ from the indexed '
+                    'commit (uncommitted edits included, or the files you name), finds the '
+                    'methods, fields and types they fall in, and lists their direct callers, '
+                    'everything that reaches them within `depth` calls (through overridden '
+                    'supertype methods too), the tests among those, and the modules touched. '
+                    'Use it before finishing a change to see what to re-check and which '
+                    'tests to run.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'files': {'type': 'array', 'items': {'type': 'string'},
+                   'description': 'Repo-relative paths. Default: every changed file.'},
+         'depth': {'type': 'integer', 'description': 'Call depth upstream (default 3, max 6).'},
+         'limit': {'type': 'integer', 'description': 'Max rows per section (default 40).'}}}},
     {'name': 'refresh',
      'description': 'Rebuild the graph from the current working tree (uncommitted edits '
                     'included) in the background. Returns at once; answers keep coming from '
@@ -409,6 +423,120 @@ class Tools:
                      'compiled edges of the changed files matter.')
         return cg_stale.describe(st, mentioned, hint)
 
+    def impact(self, a):
+        limit = int(a.get('limit') or 40)
+        depth = max(1, min(int(a.get('depth') or 3), 6))
+        commit = self.meta().get('commit')
+        if not commit:
+            return 'The graph has no indexed commit (not a git repository): cannot diff.'
+        hunks = cg_stale.changed_lines(self.repo, commit)
+        st = self.stale_state()
+        want = [f.lstrip('./') for f in a.get('files') or []]
+        new = [f for f in st['files'] if f not in hunks and (not want or f in want)]
+        if want:
+            hunks = {f: h for f, h in hunks.items() if f in want}
+        if not hunks and not new:
+            return f'Nothing differs from the indexed commit {commit[:10]}.'
+        _, rows, _ = self.db.query(
+            'MATCH (n) WHERE n.path IN $p AND (n:Method OR n:Field OR n:Type) '
+            'AND n.startLine IS NOT NULL '
+            'RETURN labels(n), n.fqn, n.path, n.startLine, coalesce(n.endLine, n.startLine)',
+            {'p': sorted(hunks)}, )
+        members, types, loose = {}, {}, []
+        for path, hs in sorted(hunks.items()):
+            here = [r for r in rows if r[2] == path]
+            for lo, hi in hs:
+                hit = [r for r in here if r[3] <= hi and r[4] >= lo]
+                inner = [r for r in hit if 'Type' not in r[0]]
+                for r in inner:
+                    members[r[1]] = r
+                if not inner:
+                    outer = sorted((r for r in hit if 'Type' in r[0]), key=lambda r: r[4] - r[3])
+                    if outer:
+                        types[outer[0][1]] = outer[0]
+                    else:
+                        loose.append(f'{path}:{lo}')
+        out = [f'Change against the indexed commit {commit[:10]}: {len(hunks)} file(s) in the '
+               f'graph, {sum(len(h) for h in hunks.values())} hunk(s).']
+        if new:
+            out.append(f'Not in the graph (new or not indexed), so nothing known about them: '
+                       f'{", ".join(new[:15])}{" ..." if len(new) > 15 else ""}')
+        if members:
+            out.append(f'\nChanged members ({len(members)}):')
+            out.append(table(['kind', 'member', 'at'],
+                             [[self.kind_of(r[0]), r[1], self.at(r[2], r[3])]
+                              for r in sorted(members.values(), key=lambda r: r[1])], limit))
+        if types:
+            out.append(f'\nChanged outside any member (declaration, imports of the type body, '
+                       f'initialisers) ({len(types)}):')
+            out.append(table(['type', 'at'], [[r[1], self.at(r[2], r[3])]
+                                              for r in sorted(types.values(), key=lambda r: r[1])], limit))
+        if loose:
+            out.append(f'\nLines outside any indexed declaration: {", ".join(loose[:10])}')
+        ms = sorted(members)
+        if ms:
+            sup = []
+            step = '''MATCH (c)-[r:INVOKES|READS|WRITES|OVERRIDDEN_BY]->(m) WHERE m.fqn IN $m
+                RETURN DISTINCT c.fqn, c.path, coalesce(c.isTest, false) OR c.path CONTAINS '/test/',
+                       type(r), m.fqn, min(r.line)'''
+            seen, frontier, direct, reach = set(ms), ms, [], {}
+            for d in range(1, depth + 1):
+                if not frontier or len(reach) >= 20000:
+                    break
+                _, rows, _ = self.db.query(step, {'m': frontier}, timeout=60)
+                nxt = []
+                for fqn, path, is_test, typ, of, line in rows:
+                    if d == 1 and typ != 'OVERRIDDEN_BY' and fqn not in members:
+                        direct.append([fqn, f'{path}:{line}', of])
+                    if fqn in seen or not fqn:
+                        continue
+                    seen.add(fqn)
+                    nxt.append(fqn)
+                    if typ == 'OVERRIDDEN_BY':
+                        if d == 1:
+                            sup.append(fqn)
+                    else:
+                        reach[fqn] = (path or '', is_test)
+                frontier = nxt
+            if sup:        # calls bound to the supertype declaration land here at run time
+                _, rows, _ = self.db.query(step.replace('|OVERRIDDEN_BY', ''), {'m': sup})
+                direct += [[fqn, f'{path}:{line}', 'via ' + of]
+                           for fqn, path, _, _, of, line in rows if fqn not in members]
+            direct.sort(key=lambda r: ('/test/' in r[1], r[0]))
+            out.append(f'\nDirect callers / readers / writers ({len(direct)}):')
+            if direct:
+                out.append(table(['user', 'site', 'of'], direct, limit))
+            mods, tests = {}, {}
+            for fqn, (path, is_test) in reach.items():
+                if is_test:
+                    tests[path] = tests.get(path, 0) + 1
+                else:
+                    mod = path.split('/src/')[0] if '/src/' in path else os.path.dirname(path)
+                    mods[mod] = mods.get(mod, 0) + 1
+            out.append(f'\nReached within {depth} calls upstream (calls through overridden '
+                       f'supertype methods included): {sum(mods.values())} non-test callers in '
+                       f'{len(mods)} module(s), {sum(tests.values())} test methods in '
+                       f'{len(tests)} test file(s){" (stopped at 20000)" if len(reach) >= 20000 else ""}.')
+            if mods:
+                out.append(table(['module', 'callers'],
+                                 sorted(mods.items(), key=lambda kv: -kv[1]), limit, total_note=False))
+            if tests:
+                out.append(f'\nTest files that reach the change ({len(tests)}):')
+                out.append(table(['test file', 'methods'],
+                                 sorted(tests.items(), key=lambda kv: -kv[1]), limit))
+        if types:
+            cols, rows, _ = self.db.query('''
+                MATCH (c:Type)-[d:DEPENDS_ON]->(t:Type) WHERE t.fqn IN $t
+                RETURN t.fqn AS type, count(c) AS dependents,
+                       count(DISTINCT c.artifact) AS modules ORDER BY dependents DESC''',
+                                          {'t': sorted(types)})
+            if rows:
+                out.append('\nTypes depending on the changed types (use `usages` for the list):')
+                out.append(table(cols, rows, limit, total_note=False))
+        out.append('\n[Line numbers are those of the indexed commit. Reflection, DI and calls '
+                   'the graph does not have are not counted.]')
+        return '\n'.join(out)
+
     def refresh(self, a):
         run = self.running()
         if run:
@@ -437,9 +565,13 @@ class Tools:
         else:
             steps.append(f'MATCH (n:{lab}) WHERE n.name = $last AND n.fqn ENDS WITH $dots '
                          f'{ret}{order}')
+            # Kotlin: Foo.bar written for a companion member, Foo.Companion.bar in the graph
+            steps.append(f'MATCH (n:{lab}) WHERE n.name = $last AND n.fqn ENDS WITH $comp '
+                         f'{ret}{order}')
         for st in steps:
             cols, rows, _ = self.db.query(st, {'s': sym, 'last': sym.rsplit('.', 1)[-1],
-                                               'dots': '.' + sym, 'limit': limit})
+                                               'dots': '.' + sym, 'limit': limit,
+                                               'comp': '.' + '.Companion.'.join(sym.rsplit('.', 1))})
             if rows:
                 return rows
         return []
@@ -720,14 +852,24 @@ def serve(repo, p, relate_bin):
                 send({'jsonrpc': '2.0', 'id': mid,
                       'error': {'code': -32602, 'message': f'unknown tool {name}'}})
                 continue
+            t0 = time.time()
             try:
                 text, is_err = fn(args), False
             except Exception as e:  # noqa: BLE001 - report every failure to the agent
                 text, is_err = f'Error: {e}', True
-            if name != 'refresh':
+            note = ''
+            if name not in ('refresh', 'impact'):
                 note = tools.stale_note(text)
                 if note:
                     text += '\n\n' + note
+            try:        # local usage log, read by `codegraph stats`; no arguments, no answers
+                with open(p['usage'], 'a') as f:
+                    f.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'tool': name,
+                                        'ms': round((time.time() - t0) * 1000),
+                                        'chars': len(text), 'error': is_err,
+                                        'stale': bool(note)}) + '\n')
+            except (OSError, KeyError):
+                pass
             send({'jsonrpc': '2.0', 'id': mid,
                   'result': {'content': [{'type': 'text', 'text': text}], 'isError': is_err}})
         elif mid is not None:

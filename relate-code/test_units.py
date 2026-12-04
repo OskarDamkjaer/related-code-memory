@@ -63,6 +63,9 @@ def test_staleness():
         with open(os.path.join(d, 'C.java'), 'w') as f:       # new untracked source file
             f.write('class C {}\n')
         assert 'C.java' in cg_stale.state(d, meta)['files']
+        # lines in the numbering of the indexed commit; an insertion counts as the line before
+        assert cg_stale.changed_lines(d, meta['commit']) == {'A.java': [(1, 1)], 'notes.txt': [(1, 1)]}, \
+            cg_stale.changed_lines(d, meta['commit'])
 
 
 if __name__ == '__main__':

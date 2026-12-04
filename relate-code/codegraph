@@ -10,6 +10,7 @@
   codegraph check [REPO]        run architecture rules (.codegraph/rules/*.cypher)
   codegraph install [REPO]      register the MCP server with Claude Code (.mcp.json)
   codegraph status [REPO]       what is indexed, and is it stale
+  codegraph stats [REPO]        MCP tool calls so far: count, errors, time, answer size
 
 Everything opens the store read-only, so the agent's MCP server, your shell and
 Neo4j Browser can all use the same graph at the same time. `index` builds a new
@@ -95,7 +96,8 @@ def paths(repo):
             'meta': os.path.join(base, 'meta.json'), 'cbm': os.path.join(base, 'indexer'),
             'csv': os.path.join(base, 'csv'), 'rules': os.path.join(base, 'rules'),
             'lock': os.path.join(base, 'index.lock'),
-            'refresh_log': os.path.join(base, 'refresh.log')}
+            'refresh_log': os.path.join(base, 'refresh.log'),
+            'usage': os.path.join(base, 'usage.jsonl')}
 
 
 def index_running(p):
@@ -317,6 +319,35 @@ def cmd_status(argv):
         print(cg_stale.describe(st, refresh_hint='Run: codegraph refresh'), file=sys.stderr)
 
 
+def cmd_stats(argv):
+    """What agents did with the MCP tools: calls, errors, time and answer size per tool."""
+    repo, _ = split_repo_arg(argv)
+    rows = []
+    try:
+        with open(paths(repo)['usage']) as f:
+            for line in f:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    if not rows:
+        print('no MCP tool calls logged yet')
+        return
+    by = {}
+    for r in rows:
+        by.setdefault(r.get('tool', '?'), []).append(r)
+    print(f"{len(rows)} calls, {rows[0].get('ts', '?')} to {rows[-1].get('ts', '?')}")
+    print(f"{'tool':<10} {'calls':>6} {'errors':>6} {'stale':>6} {'median ms':>10} {'max ms':>8} {'median chars':>13}")
+    for tool, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        ms = sorted(r.get('ms', 0) for r in rs)
+        ch = sorted(r.get('chars', 0) for r in rs)
+        print(f"{tool:<10} {len(rs):>6} {sum(1 for r in rs if r.get('error')):>6} "
+              f"{sum(1 for r in rs if r.get('stale')):>6} {ms[len(ms) // 2]:>10} {ms[-1]:>8} "
+              f"{ch[len(ch) // 2]:>13}")
+
+
 def cmd_refresh(argv):
     """Rebuild with last time's options. Readers keep the old graph until the swap."""
     if_stale = '--if-stale' in argv
@@ -400,7 +431,7 @@ def main():
         return
     fn = {'index': cmd_index, 'query': cmd_query, 'shell': cmd_shell, 'serve': cmd_serve,
           'check': cmd_check, 'install': cmd_install, 'status': cmd_status,
-          'refresh': cmd_refresh}.get(cmd)
+          'refresh': cmd_refresh, 'stats': cmd_stats}.get(cmd)
     if not fn:
         die(f'unknown command {cmd!r}. Try: codegraph --help', 2)
     fn(argv)

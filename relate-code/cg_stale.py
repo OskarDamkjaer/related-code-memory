@@ -97,3 +97,19 @@ def describe(st, mentioned=None, refresh_hint=''):
             parts.append('nothing in this answer comes from those files, but calls or types '
                          'added in them are missing')
     return '[stale graph] ' + '. '.join(parts) + '.' + (' ' + refresh_hint if refresh_hint else '')
+
+
+def changed_lines(repo, commit):
+    """{path: [(first, last), ...]} in the line numbers of `commit`, for tracked files that
+    differ from it now (uncommitted edits included). An insertion counts as the line it
+    follows. Files that are new since `commit` are not in the result."""
+    out, path = {}, None
+    for line in (git(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', commit, '--') or '').splitlines():
+        if line.startswith('--- '):
+            path = None if line[4:] == '/dev/null' else line[6:]
+        elif line.startswith('@@') and path:
+            old = line.split()[1][1:]
+            a, _, n = old.partition(',')
+            a, n = int(a), int(n) if n else 1
+            out.setdefault(path, []).append((max(a, 1), max(a, 1) + max(n, 1) - 1))
+    return out

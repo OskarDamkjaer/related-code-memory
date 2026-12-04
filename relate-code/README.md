@@ -40,7 +40,7 @@ codegraph install      # writes .mcp.json so Claude Code starts the MCP server
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 
-The agent gets six tools:
+The agent gets seven tools:
 
 | Tool | For |
 | --- | --- |
@@ -49,6 +49,7 @@ The agent gets six tools:
 | `find` | locate a type/method/field by name, `Type.member`, fqn or free text |
 | `usages` | callers / implementors / dependents / readers+writers of a symbol |
 | `hierarchy` | all supertypes and subtypes of a type |
+| `impact` | what the current diff reaches: changed members, callers, tests to run, modules |
 | `refresh` | rebuild the graph in the background after edits |
 
 You can use the same graph yourself, at the same time as the agent:
@@ -59,6 +60,7 @@ codegraph shell        # interactive Cypher
 codegraph serve        # Bolt on 7687 + HTTP on 7474: open Neo4j Browser against it
 codegraph status       # which commit is indexed, which files changed since
 codegraph refresh      # rebuild with the options used last time
+codegraph stats        # what agents called: calls, errors, time, answer size per tool
 ```
 
 Everything opens the store read-only (Relate takes no lease for read-only
