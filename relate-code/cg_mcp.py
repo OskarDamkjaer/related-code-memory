@@ -36,12 +36,15 @@ Relationships
   (:Method)-[:OVERRIDDEN_BY]->(:Method)        OVERRIDES reversed: from an interface/base method to its
         implementations. A call to an interface method may run any of them, so "can A reach B at
         runtime" is a path over -[:INVOKES|OVERRIDDEN_BY]->
-  (:Method)-[:INVOKES {line, confidence, strategy}]->(:Method)
+  (:Method|:Type)-[:INVOKES {line, confidence, strategy}]->(:Method)
+        The caller is a :Type for code outside any method: field initializers, static blocks and the
+        whole body of a Scala class or object. Do not write (c:Method)-[:INVOKES]-> unless you mean to
+        leave those out; the same goes for CREATES, USES, READS and WRITES.
         confidence >= 0.8: resolved with type information. Lower: matched by name (all Scala calls are).
         strategy starting with lsp_ is right 99% of the time; suffix_match is a name guess.
-  (:Method)-[:CREATES {line}]->(:Type)         constructor call / instantiation
-  (:Method)-[:USES]->(:Type)                   type mentioned in the body or signature
-  (:Method)-[:READS|WRITES]->(:Field)          (:Method)-[:REFERENCES]->(:Method)  method reference, no call
+  (:Method|:Type)-[:CREATES {line}]->(:Type)   constructor call / instantiation
+  (:Method|:Type)-[:USES]->(:Type)             type mentioned in the body or signature
+  (:Method|:Type)-[:READS|WRITES]->(:Field)    (:Method)-[:REFERENCES]->(:Method)  method reference, no call
   (:Method|:Type|:Field)-[:ANNOTATED_BY {text}]->(:Type|:Annotation)
   (:Method)-[:THROWS]->(:Type)                 (:Method)-[:TESTS]->(:Method)
   (:File)-[:IMPORTS]->(:Type)                  from the import statements

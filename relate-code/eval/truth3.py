@@ -71,13 +71,26 @@ B5 = ('java.nio.channels.FileChannel', 'force')
 def to_pair(s):
     s = s.strip().split('(')[0]
     cls, _, m = s.rpartition('.')
-    for cand in (cls, ):
-        parts = cand.split('.')
-        for k in range(len(parts), 0, -1):          # Outer.Inner -> Outer$Inner
-            name = '.'.join(parts[:k]) + ''.join('$' + p for p in parts[k:])
-            if name in C or name == B5[0]:
-                return name, m
+    parts = cls.split('.')
+    for k in range(len(parts), 0, -1):              # Outer.Inner -> Outer$Inner
+        name = '.'.join(parts[:k]) + ''.join('$' + p for p in parts[k:])
+        if name in C:
+            return name, m
+    if cls.startswith(('java.', 'javax.', 'jdk.')):  # a JDK method as a step or the end
+        return cls, m
     return None
+
+
+def all_supers(n):
+    """Supertypes of a repository class, library and JDK ones included (by name)."""
+    out, todo = set(), [n]
+    while todo:
+        x = todo.pop()
+        for sp in (C[x]['supers'] if x in C else ()):
+            if sp not in out:
+                out.add(sp)
+                todo.append(sp)
+    return out
 
 
 def body_calls(cls, meth):
@@ -103,6 +116,9 @@ def related(a, b):
 
 
 def hop_ok(p, q):
+    if p[0] not in C:
+        # from a JDK interface method into a repository method that implements it
+        return q[0] in C and p[1] == q[1] and p[0] in all_supers(q[0])
     calls = body_calls(*p)
     if any(rn == q[1] and (oc == q[0] or (oc in C and q[0] in C and related(oc, q[0])))
            for oc, rn in calls):
@@ -143,4 +159,12 @@ PCA = family('org.neo4j.io.pagecache.PageCache')
 truth['B4'] = callers(lambda oc: oc in PCA, 'map', lambda d: d.startswith(
     '(Ljava/nio/file/Path;Ljava/lang/String;Lorg/eclipse/collections/api/set/ImmutableSet;)'))
 truth['B5'] = {'from': '.'.join(A5), 'to': '.'.join(B5)}
+
+
+def source_file(n):
+    return n.rsplit('.', 1)[0].replace('.', '/') + '/' + C[n]['src']
+
+
+# a source file can declare several top-level types; answers are compared per file
+truth['files'] = {top(n): source_file(n) for n, c in C.items() if c.get('src')}
 json.dump(truth, sys.stdout, indent=1)

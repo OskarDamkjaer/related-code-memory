@@ -56,9 +56,15 @@ def score_question(task, res, truth, judge):
             return {'score': 0.0, 'note': 'no ANSWER_JSON'}
         got = [norm_path(x) if kind == 'file_list' else x.strip() for x in got
                if isinstance(x, str)]
-        p, r, f = prf(got, truth[task['id']])
+        want = truth[task['id']]
+        if task.get('batch') == 3:
+            # several top-level types can share a file: compare the files they are in
+            files = truth['files']
+            want = sorted({files[x] for x in want})
+            got = sorted({files.get(x.rstrip('$'), x) for x in got})
+        p, r, f = prf(got, want)
         out = {'precision': p, 'recall': r, 'score': f, 'answered': len(got),
-               'truth': len(truth[task['id']])}
+               'truth': len(want)}
     elif kind == 'authors':
         got = parse_answer_json(ans) or []
         best = 0.0
