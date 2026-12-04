@@ -70,8 +70,7 @@ codegraph --help   # it worked if this prints the commands
 ```
 
 `~/.local/bin` must be on your `PATH`. Keep the checkout where it is: the
-symlink and the `.mcp.json` that `codegraph install` writes both point into
-it.
+symlink points into it.
 
 ## Use
 
@@ -93,7 +92,10 @@ Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 
 `install` writes two files into the repository you run it in, `.mcp.json`
 and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
-them or not as you prefer. The graph itself is in `.codegraph/`, which ignores
+them or not as you prefer. With codegraph on your `PATH`, `.mcp.json` holds no
+paths of your machine (command `codegraph`, arguments `["mcp"]`; Claude Code
+tells the server the project directory), so it works for colleagues who have
+codegraph installed too. The graph itself is in `.codegraph/`, which ignores
 itself. To remove codegraph from a repository, delete `.codegraph/`,
 `.mcp.json` (or its `codegraph` entry) and the block between
 `<!-- codegraph:begin -->` and `<!-- codegraph:end -->` in CLAUDE.md (and

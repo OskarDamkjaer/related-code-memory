@@ -508,6 +508,11 @@ def cmd_install(argv):
     argv = [x for x in argv if x != '--no-instructions']
     repo, _ = split_repo_arg(argv)
     me = os.path.join(HERE, 'codegraph')
+    # portable when codegraph is on PATH: no paths of this machine in .mcp.json, and
+    # `codegraph mcp` without a repo takes the project from CLAUDE_PROJECT_DIR
+    on_path = shutil.which('codegraph')
+    command = 'codegraph' if on_path and os.path.realpath(on_path) == os.path.realpath(me) \
+        else me
     cfg_path = os.path.join(repo, '.mcp.json')
     cfg = {}
     if os.path.exists(cfg_path):
@@ -516,12 +521,14 @@ def cmd_install(argv):
                 cfg = json.load(f)
         except ValueError:
             die(f'{cfg_path} is not valid JSON; add the server by hand')
-    cfg.setdefault('mcpServers', {})['codegraph'] = {'command': me, 'args': ['mcp', repo]}
+    cfg.setdefault('mcpServers', {})['codegraph'] = {'command': command, 'args': ['mcp']}
     with open(cfg_path, 'w') as f:
         json.dump(cfg, f, indent=2)
         f.write('\n')
-    print(f'wrote {cfg_path} (Claude Code picks it up on next start).\n'
-          f'Other MCP clients: command `{me}`, args ["mcp", "{repo}"].')
+    print(f'wrote {cfg_path} (Claude Code picks it up on next start).')
+    if command == me:
+        print('codegraph is not on PATH, so .mcp.json holds its full path on this machine.')
+    print(f'Other MCP clients: command `{me}`, args ["mcp", "{repo}"].')
     if not no_steer:
         # agents keep to grep and file reads unless the project tells them otherwise
         files = [f for f in ('CLAUDE.md', 'AGENTS.md') if os.path.exists(os.path.join(repo, f))]
@@ -553,6 +560,8 @@ def main():
             return
     if cmd == 'mcp':
         import cg_mcp
+        if not argv and os.environ.get('CLAUDE_PROJECT_DIR'):   # set by Claude Code
+            argv = [os.environ['CLAUDE_PROJECT_DIR']]
         repo, _ = split_repo_arg(argv)
         cg_mcp.serve(repo, paths(repo), find_relate())
         return
