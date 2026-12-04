@@ -1080,8 +1080,14 @@ class Exporter:
             if self.max_commits:
                 args.append(f'--max-count={self.max_commits}')
             raw = git(self.repo, *args)
-        except (subprocess.CalledProcessError, FileNotFoundError) as e:
-            log(f'git history skipped: {e}')
+        except FileNotFoundError:
+            log('git history skipped: `git` is not on PATH')
+            return
+        except subprocess.CalledProcessError as e:
+            err = e.stderr.decode('utf-8', 'replace') if isinstance(e.stderr, bytes) else (e.stderr or '')
+            why = err.strip().splitlines()[-1:]
+            log('git history skipped: ' + (why[0] if why else f'git log exited with {e.returncode}')
+                + '. The graph has no commits, and staleness is not tracked.')
             return
         persons = {}
         pairs = Counter()

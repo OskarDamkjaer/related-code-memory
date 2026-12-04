@@ -76,8 +76,9 @@ def find_cbm():
     for c in cands:
         if c and os.path.exists(c):
             return os.path.abspath(c)
-    die('the indexer binary (codebase-memory-mcp) was not found. Build it with\n'
-        '  make -f Makefile.cbm cbm\nor install the upstream release and put it on PATH.')
+    die('the indexer binary was not found. Build it in the codegraph checkout:\n'
+        f'  make -C {os.path.dirname(HERE)} -f Makefile.cbm cbm\n'
+        'or set CODEGRAPH_INDEXER to its path.')
 
 
 def repo_root(path):
@@ -236,7 +237,13 @@ def cmd_index(argv):
         if a.bytecode and not bc:
             log('warning: no jars or class directories under ' + ', '.join(a.bytecode))
     if bc:
+        if not shutil.which('javap'):
+            die(f'found {len(bc)} jars / class directories, but `javap` is not on PATH.\n'
+                'Install a JDK, or index without bytecode: codegraph index --bytecode')
         log(f'bytecode: {len(bc)} jars / class directories')
+    elif a.bytecode is None:
+        log('no class files found (target/classes, build/classes). Build the project first '
+            '(mvn package, gradle assemble) for a complete graph; Kotlin and Scala need it.')
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
                             max_commits=a.max_commits, min_cochange=a.min_cochange,
                             bytecode_paths=bc,
@@ -486,11 +493,26 @@ def cmd_install(argv):
                   '(tells the agent to explore through the graph first; --no-instructions to skip).')
 
 
+SUBHELP = {
+    'query': ['Extra arguments go to `relate`, e.g. --json or --param name=value.'],
+    'refresh': ['--if-stale  only rebuild when the graph is stale'],
+    'install': ['--no-instructions     do not write the "Code graph" section into CLAUDE.md / AGENTS.md',
+                '--print-instructions  print that section and exit'],
+    'serve': ['Default ports: Bolt 7687, HTTP 7474. Extra arguments go to `relate serve`.'],
+    'check': ['Give rule files as arguments to run only those.'],
+}
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help', 'help'):
         print(__doc__)
         return
     cmd, argv = sys.argv[1], sys.argv[2:]
+    if cmd != 'index' and ('-h' in argv or '--help' in argv):
+        lines = [l for l in __doc__.splitlines() if l.startswith(f'  codegraph {cmd} ')]
+        if lines:
+            print('\n'.join(lines + [''] + SUBHELP.get(cmd, [])).rstrip())
+            return
     if cmd == 'mcp':
         import cg_mcp
         repo, _ = split_repo_arg(argv)
