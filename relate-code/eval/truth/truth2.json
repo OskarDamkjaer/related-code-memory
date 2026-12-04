@@ -1,0 +1,172 @@
+{
+ "scope_modules": [
+  "community/id-generator",
+  "community/index",
+  "community/io",
+  "community/kernel",
+  "community/kernel-api",
+  "community/lucene-index",
+  "community/record-storage-engine",
+  "community/wal"
+ ],
+ "H1": [
+  "org.neo4j.internal.kernel.api.NodeValueIndexCursor.Empty",
+  "org.neo4j.internal.kernel.api.RelationshipCursor.Empty",
+  "org.neo4j.internal.kernel.api.RelationshipValueIndexCursor.Empty",
+  "org.neo4j.kernel.impl.coreapi.DataLookup.FilteringCursor",
+  "org.neo4j.kernel.impl.newapi.DefaultRelationshipTraversalCursor",
+  "org.neo4j.kernel.impl.newapi.FilteringNodeCursorWrapper",
+  "org.neo4j.kernel.impl.newapi.FilteringRelationshipScanCursorWrapper",
+  "org.neo4j.kernel.impl.newapi.TraceableCursorImpl"
+ ],
+ "H2": [
+  "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexAccessor.java",
+  "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexPopulator.java",
+  "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/MinimalIndexAccessor.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/AbstractDelegatingIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/ContractCheckingIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FailedIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FlippableIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/IndexingService.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/MultipleIndexPopulator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/OnlineIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/PopulatingIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/RecoveringIndexProxy.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/BlockBasedIndexPopulator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/MultiVersionTokenIndexPopulator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexAccessor.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexPopulator.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeMinimalIndexAccessor.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/TokenIndexAccessor.java",
+  "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/TokenIndexPopulator.java",
+  "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/AbstractLuceneIndexAccessor.java",
+  "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/LuceneMinimalIndexAccessor.java",
+  "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/fulltext/FailedFulltextIndexPopulator.java",
+  "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/populator/LuceneIndexPopulator.java"
+ ],
+ "H2_detail": {
+  "declarations": [
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexAccessor.java",
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexPopulator.java",
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/MinimalIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/AbstractDelegatingIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/ContractCheckingIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FailedIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FlippableIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/OnlineIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/PopulatingIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/RecoveringIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/BlockBasedIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/MultiVersionTokenIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeMinimalIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/TokenIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/TokenIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/AbstractLuceneIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/LuceneMinimalIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/fulltext/FailedFulltextIndexPopulator.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/populator/LuceneIndexPopulator.java"
+  ],
+  "call_sites": [
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexAccessor.java",
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/AbstractDelegatingIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/ContractCheckingIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FailedIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/FlippableIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/IndexingService.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/MultipleIndexPopulator.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/OnlineIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/RecoveringIndexProxy.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/BlockBasedIndexPopulator.java"
+  ]
+ },
+ "H3": {
+  "files_F": [
+   "community/kernel-api/src/main/java/org/neo4j/kernel/api/index/IndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/PointIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/RangeIndexAccessor.java",
+   "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/TokenIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/AbstractLuceneIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/fulltext/FulltextIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/text/TextIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/trigram/TrigramIndexAccessor.java",
+   "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/schema/vector/VectorIndexAccessor.java"
+  ],
+  "top": [
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexPopulator.java",
+    "commits": 53
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndex.java",
+    "commits": 41
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/GenericNativeIndexAccessor.java",
+    "commits": 38
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/fusion/FusionIndexAccessor.java",
+    "commits": 37
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/BlockBasedIndexPopulator.java",
+    "commits": 36
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/IndexingService.java",
+    "commits": 35
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexProvider.java",
+    "commits": 35
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/NativeIndexReader.java",
+    "commits": 34
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/OnlineIndexProxy.java",
+    "commits": 30
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/api/index/IndexProxy.java",
+    "commits": 29
+   },
+   {
+    "file": "community/lucene-index/src/main/java/org/neo4j/kernel/api/impl/index/AbstractLuceneIndex.java",
+    "commits": 28
+   },
+   {
+    "file": "community/kernel/src/main/java/org/neo4j/kernel/impl/index/schema/DeferredConflictCheckingIndexUpdater.java",
+    "commits": 28
+   }
+  ]
+ },
+ "H4": {
+  "from": "org.neo4j.kernel.recovery.Recovery.performRecovery",
+  "to": "org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint",
+  "a_shortest_chain": [
+   "org.neo4j.kernel.recovery.Recovery.performRecovery",
+   "org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.forceCheckPoint",
+   "org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.checkpointByExternalParams",
+   "org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.doCheckpoint",
+   "org.neo4j.kernel.database.DefaultForceOperation.flushAndForce",
+   "org.neo4j.internal.recordstorage.RecordStorageEngine.checkpoint",
+   "org.neo4j.kernel.impl.store.NeoStores.checkpoint",
+   "org.neo4j.internal.id.IdGenerator.checkpoint"
+  ]
+ },
+ "H5": {
+  "class": "org.neo4j.kernel.impl.api.index.IndexingService",
+  "unused": [
+   "awaitFulltextIndexRefresh",
+   "forceIndexState",
+   "getIndexDropController",
+   "triggerIndexSampling"
+  ]
+ }
+}

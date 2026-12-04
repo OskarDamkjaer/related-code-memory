@@ -16,6 +16,8 @@ import sys
 import run as R
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+JAVAP = os.environ.get('JAVAP', '/home/user/work/bytecode/C5/javap.json')
+JAVAP_REPO = os.environ.get('JAVAP_REPO', '/home/user/work/bytecode/C5/neo4j')
 
 
 def parse_answer_json(answer):
@@ -48,7 +50,7 @@ def score_question(task, res, truth, judge):
     out = {}
     ans = res.get('answer') or ''
     kind = task['answer']
-    if kind in ('file_list', 'fqn_list'):
+    if kind in ('file_list', 'fqn_list', 'name_list'):
         got = parse_answer_json(ans)
         if got is None:
             return {'score': 0.0, 'note': 'no ANSWER_JSON'}
@@ -73,6 +75,25 @@ def score_question(task, res, truth, judge):
                 best, exact = max(best, hit / 3), exact or ex
         out = {'score': round(0.5 * best + (0.5 if exact else 0.0), 3),
                'names_right': round(best, 2), 'counts_right': exact}
+    elif kind == 'top_files':
+        got = [norm_path(x) for x in (parse_answer_json(ans) or []) if isinstance(x, str)][:5]
+        top = truth[task['id']]['top']
+        cut = top[4]['commits']                      # ties with rank 5 are acceptable
+        ok = {t['file'] for t in top if t['commits'] >= cut}
+        hit = len(set(got) & ok)
+        out = {'score': round(min(hit, 5) / 5, 3), 'right': hit, 'answered': len(got)}
+    elif kind == 'chain':
+        got = parse_answer_json(ans)
+        if not got:
+            return {'score': 0.0, 'note': 'no ANSWER_JSON'}
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'truth2.py'), JAVAP, JAVAP_REPO,
+                            '--check-chain', json.dumps(got)], capture_output=True, text=True)
+        try:
+            chk = json.loads(r.stdout)
+        except ValueError:
+            chk = {'valid': False, 'problem': 'checker failed'}
+        out = {'score': 1.0 if chk['valid'] else 0.0, 'hops': chk.get('hops'),
+               'note': chk.get('problem', '')}
     elif kind == 'rubric':
         out = {'score': None}
         cache = os.path.join(R.RESULTS, task['id'], res['setup'], 'judge.json')
@@ -160,6 +181,9 @@ def main():
     a = ap.parse_args()
     tasks = json.load(open(os.path.join(HERE, 'tasks.json')))['tasks']
     truth = json.load(open(os.path.join(HERE, 'truth', 'truth.json')))
+    t2 = json.load(open(os.path.join(HERE, 'truth', 'truth2.json')))
+    truth.update({k: v for k, v in t2.items() if k.startswith('H')})
+    truth['H5'] = t2['H5']['unused']
     rows = []
     for task in tasks:
         if a.tasks and task['id'] not in a.tasks.split(','):
@@ -198,6 +222,10 @@ def main():
             det = f"P {r['precision']} R {r['recall']} ({r['answered']}/{r['truth']})"
         elif 'names_right' in r:
             det = f"names {r['names_right']}, counts {'ok' if r['counts_right'] else 'off'}"
+        elif 'right' in r:
+            det = f"{r['right']}/5 of the top 5"
+        elif 'hops' in r:
+            det = f"{r['hops']} hops, " + ('valid' if r['score'] else f"invalid: {r.get('note')}")
         else:
             det = f"{r.get('points', '?')}/12" if r.get('score') is not None else (r.get('note') or '')
         print(f"| {r['task']} | {r['setup']} | {r.get('score')} | {det} | {r['turns']} | "

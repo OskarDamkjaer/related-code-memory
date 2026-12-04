@@ -258,6 +258,52 @@
    "base": "2994b43b44f35bf6520bd2667ab181bb76a45585",
    "prompt": "Architecture check: which source files under community/kernel-api/src/main/java import a type from the package `org.neo4j.kernel.impl` or one of its subpackages where that imported type is defined OUTSIDE the community/kernel-api module (i.e. in another Maven module)? For each, say which type and which module defines it.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of the repo-relative paths of the offending files.",
    "answer": "file_list"
+  },
+  {
+   "id": "H1",
+   "type": "question",
+   "kind": "hierarchy plus member: subtypes that declare a method themselves",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 2,
+   "prompt": "Scope for this question: only non-test code (`src/main`) of these Maven modules: `community/kernel`, `community/kernel-api`, `community/record-storage-engine`, `community/lucene-index`, `community/index`, `community/io`, `community/wal`, `community/id-generator`.\n\nList every named class, interface, enum or record in scope (nested types included, anonymous classes and lambdas excluded) that directly or indirectly implements or extends `org.neo4j.internal.kernel.api.Cursor` AND declares a method named `setTracer` in its own body (inherited declarations do not count).\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified type names (nested types as Outer.Inner).",
+   "answer": "fqn_list"
+  },
+  {
+   "id": "H2",
+   "type": "question",
+   "kind": "signature-change impact for a method with a very common name",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 2,
+   "prompt": "Scope for this question: only non-test code (`src/main`) of these Maven modules: `community/kernel`, `community/kernel-api`, `community/record-storage-engine`, `community/lucene-index`, `community/index`, `community/io`, `community/wal`, `community/id-generator`.\n\nSuppose the method `drop()` declared in the interface `org.neo4j.kernel.api.index.MinimalIndexAccessor` gets a new parameter. Which source files in scope would have to be edited? That is: every file that declares an implementation or override of that method (in any direct or indirect subtype, including the interface's own file), plus every file that contains a call to it (a call of `drop()` on an expression whose static type is `MinimalIndexAccessor` or one of its subtypes, including method references). Calls to unrelated methods that happen to be named `drop` do not count.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of repository-relative file paths.",
+   "answer": "file_list"
+  },
+  {
+   "id": "H3",
+   "type": "question",
+   "kind": "code joined with history: co-change with a type hierarchy",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 2,
+   "prompt": "Scope for this question: only non-test code (`src/main`) of these Maven modules: `community/kernel`, `community/kernel-api`, `community/record-storage-engine`, `community/lucene-index`, `community/index`, `community/io`, `community/wal`, `community/id-generator`.\n\nLet F be the set of source files in scope that declare `org.neo4j.kernel.api.index.IndexAccessor` or a type that directly or indirectly implements or extends it. Over the whole history reachable from HEAD, excluding merge commits (the commits `git log --no-merges` lists; a commit counts if it touches the file at its current path), which 5 Java files that are NOT in F and not under any `src/test` directory were changed in the largest number of commits that also changed at least one file of F? Any repository file qualifies, not only files in scope.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of the 5 repository-relative file paths, most commits first.",
+   "answer": "top_files"
+  },
+  {
+   "id": "H4",
+   "type": "question",
+   "kind": "multi-hop call chain across modules",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 2,
+   "prompt": "Find a chain of method calls in this repository's non-test code that leads from `org.neo4j.kernel.recovery.Recovery.performRecovery` to `org.neo4j.internal.id.indexed.IndexedIdGenerator.checkpoint`. Each method in the chain must call the next one directly in its body (code inside lambdas and anonymous classes counts as part of the enclosing method). A call made through an interface or superclass method may continue in an implementing or overriding method: list the implementing method as the next element. Every hop must be real; do not skip intermediate methods.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified method names (`package.Type.method`, nested types as Outer.Inner), starting with `org.neo4j.kernel.recovery.Recovery.performRecovery` and ending with the `checkpoint` method.",
+   "answer": "chain"
+  },
+  {
+   "id": "H5",
+   "type": "question",
+   "kind": "unreferenced methods of a large class",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 2,
+   "prompt": "Scope for this question: only non-test code (`src/main`) of these Maven modules: `community/kernel`, `community/kernel-api`, `community/record-storage-engine`, `community/lucene-index`, `community/index`, `community/io`, `community/wal`, `community/id-generator`.\n\nWhich non-private methods declared in the class `org.neo4j.kernel.impl.api.index.IndexingService` are not referenced anywhere in scope (no call and no method reference from any file in scope, `IndexingService` itself included) and do not implement or override a method of one of its supertypes? References from test code or from modules outside the scope do not count.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of method names.",
+   "answer": "name_list"
   }
- ]
+ ],
+ "batch2_note": "H1-H5 were added after the first batch (Q1-Q6, C1-C8) had been run and scored, to probe multi-hop / architecture / history-join questions. Ground truth: truth2.py (bytecode + git). Fixed before any H run."
 }
