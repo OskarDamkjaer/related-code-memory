@@ -95,7 +95,7 @@ Full output: `eval/results/bytecode.json`.
 | Methods | 99.9% | | misses are annotation members |
 | Fields | 78% | | missing: record components (2,404), interface constants (646), 2,128 others |
 | `EXTENDS`/`IMPLEMENTS` | 99.7% | 100% | 13 misses: nested types inherited from an outer type's superclass |
-| `INVOKES` | 93.3% | 96.2% strict, 98.4% lenient | 58,589 caller/callee pairs in bytecode; was 87.8% / 95.8% before round three |
+| `INVOKES` | 93.8% | 96.2% strict, 98.4% lenient | 58,589 caller/callee pairs in bytecode; was 87.8% / 95.8% before round three |
 | `CREATES` or constructor `INVOKES` | 97.9% | 94.6% | |
 | `READS` | 83% | 90% | was 63% / 83% before round three |
 | `WRITES` | 78% | 99.6% | was 70% / 89% before round three |
@@ -714,9 +714,12 @@ were concentrated, not spread out.
 | Before | 87.8% | 95.8% |
 | After fix 1 | 91.0% | 95.8% |
 | After fix 2 | 93.3% | 96.2% |
+| With `close()` from try-with-resources | 93.8% | 96.2% |
 
-Of the 2,730 calls still without an edge, 718 are `close()` calls the
-compiler generates for try-with-resources. ktor (Kotlin) and gatling (Scala)
+The last row is the export, not the indexer: it scans Java source for
+`try (Type x = ...)` and adds the `close()` call the compiler generates
+(6,703 edges, most of them in tests; 99.7% of those in the comparison are
+right). `try (var x = ...)` is not covered. ktor (Kotlin) and gatling (Scala)
 are unchanged within 1%.
 
 ### Field reads and writes
@@ -793,9 +796,8 @@ information parsed from source. The second and fifth remain.
 
 - Overloads are one `Method` node; self-calls and delegation between
   overloads are invisible.
-- About 7% of Java calls are missing from source: compiler-generated `close()`
-  from try-with-resources, and calls on intermediate results whose type the
-  resolver cannot work out.
+- About 6% of Java calls are missing from source, mostly calls on
+  intermediate results whose type the resolver cannot work out.
 - Field access is 78 to 83% complete. Record components and many constants
   are not `Field` nodes.
 - Scala and Kotlin from source alone: about half the calls or fewer, see

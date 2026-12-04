@@ -55,6 +55,9 @@ class FileInfo:
 # comments, string and char literals of a Java file (blanked before scanning it)
 RE_JAVA_NOISE = re.compile(
     r'''/\*.*?\*/|//[^\n]*|"""(?:.|\n)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+' ''', re.S | re.X)
+RE_TRY_RESOURCES = re.compile(r'\btry\s*\(')
+# one declared resource: `[final] Type[<...>] name =` (not `var`, whose type is not written)
+RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\s+\w+\s*=')
 # `Type.member` or `Outer.Inner.member` that is not a call and not an assignment target
 RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
@@ -753,9 +756,12 @@ class Exporter:
         # name alone, so most of these were dropped above. The type name in front of the
         # field resolves through the file's imports, which makes the reference exact.
         by_file = defaultdict(list)
+        close_of = {}                    # type -> its own close() method
         for nid, k in self.kind.items():
             if k == 'method' and N[nid][4] and N[nid][5]:
                 by_file[N[nid][3]].append((N[nid][4], N[nid][5], nid))
+            if k == 'method' and N[nid][1] == 'close' and self.parent.get(nid) is not None:
+                close_of.setdefault(self.parent[nid], nid)
         for path, fi in self.files.items():
             if fi.lang != 'Java' or path not in by_file:
                 continue
@@ -767,6 +773,28 @@ class Exporter:
             text = RE_JAVA_NOISE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
             spans = sorted(by_file[path], key=lambda x: x[1] - x[0])     # innermost first
             line_starts = [0] + [m.end() for m in re.finditer('\n', text)]
+            # try (Type x = ...) { }: the compiler calls x.close() at the end of the block
+            for m in RE_TRY_RESOURCES.finditer(text):
+                depth, i = 1, m.end()
+                while i < len(text) and depth:
+                    depth += {'(': 1, ')': -1}.get(text[i], 0)
+                    i += 1
+                line = bisect.bisect_right(line_starts, m.start())
+                src = next((n for a, b, n in spans if a <= line <= b), None)
+                if src is None:
+                    continue
+                for r in RE_RESOURCE.finditer(text, m.end() - 1, i):
+                    tnid, _ = self.resolve_type_name(fi, r.group(1), self.enclosing_type(src))
+                    if tnid is None:
+                        continue
+                    close = next((close_of[t] for t in [tnid] + list(self.super_closure(tnid))
+                                  if t in close_of), None)
+                    if close is None or close == src or ('INVOKES', src, close, line) in seen:
+                        continue
+                    seen.add(('INVOKES', src, close, line))
+                    st['close_from_try_with_resources'] += 1
+                    self.add_rel('INVOKES', src, close, line=line, confidence=0.9,
+                                 strategy='try_with_resources')
             for m in RE_QUALIFIED_MEMBER.finditer(text):
                 line = bisect.bisect_right(line_starts, m.start())
                 src = next((n for a, b, n in spans if a <= line <= b), None)
