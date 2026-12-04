@@ -122,3 +122,13 @@ Read this first after a context compaction.
   server.json + flock + clients/<pid>. neo4j, 3 sessions: 2.0 GB vs 5.7 GB.
   Swap during a session picked up. `CODEGRAPH_SHARED=0` for the old mode.
 - `path` speed: 3.2 s now; the 13 s was a loaded machine. Idea closed.
+
+## 12. Harder tasks, light: running
+
+- `codegraph/eval/light.py`: per commit, worktrees at the parent (plain /
+  source-only graph + install), `claude -p` sonnet once each, commit message
+  as task, no build. Records cost, turns, graph calls, files found vs the
+  real commit's main files.
+- Commits: a70dcb0226 (consensus index into rollback entry, 8 main files),
+  cba485c223 (last tx id in V11 log header). Results in
+  /home/user/work/light/results (not in the repo; rows copied to FINDINGS).
