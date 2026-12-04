@@ -207,3 +207,10 @@ Read this first after a context compaction.
 - Compile-scored runs (TESTS_OK): 4/4 compile, 0 errors. Hook shown -> kept
   old signature 5/5 overall; without 1/4. No correctness difference on this
   task. Hook idea parked in NEW_IDEAS with a better task shape.
+- Task where grep may miss: 7d4c232dc9 (remove autoFlush from
+  FileSystemAbstraction.openAsOutputStream; 6 implementations). Compile
+  worktree /home/user/work/compile-7d4: whole repo installed (genai-plugin
+  needs an enterprise artifact, skipped). Compile check over 21 modules
+  that implement or call the method (from the graph): real commit 0
+  errors, interface change alone 5 (Maven skips downstream modules, so
+  counts are a floor; read as pass/fail). Running graph vs hook x2.
