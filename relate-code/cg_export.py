@@ -135,7 +135,10 @@ def git(repo, *args):
 
 class Exporter:
     def __init__(self, db_path, repo, out_dir, with_git=True, max_changeset=50,
-                 min_cochange=2, max_commits=0):
+                 min_cochange=2, max_commits=0, bytecode_paths=None, bytecode_cache=None):
+        self.bytecode_paths = bytecode_paths or []
+        self.bytecode_cache = bytecode_cache
+        self.bytecode = None
         self.db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
         self.repo = os.path.abspath(repo)
         self.out = out_dir
@@ -833,7 +836,9 @@ class Exporter:
         # --- types
         f, wr, path = w('types.csv', [':ID', ':LABEL', 'name', 'fqn', 'path', 'startLine:int',
                                       'endLine:int', 'package', 'artifact', 'language',
-                                      'isTest:boolean', 'doc', 'superTypes'])
+                                      'isTest:boolean', 'doc', 'superTypes', 'compiled:boolean'])
+        compiled = self.bytecode['compiled_types'] if self.bytecode else ()
+        over = self.bytecode['overloads'] if self.bytecode else {}
         for nid, k in self.kind.items():
             if k != 'type':
                 continue
@@ -850,13 +855,15 @@ class Exporter:
                          sl, el, fi.package if fi else '', art, (fi.lang or '') if fi else '',
                          'true' if (p.get('is_test') or (fi and fi.is_test)) else 'false',
                          clean(p.get('docstring'), 400),
-                         clean(', '.join(dict.fromkeys(p.get('base_classes') or [])), 400)])
+                         clean(', '.join(dict.fromkeys(p.get('base_classes') or [])), 400),
+                         'true' if nid in compiled else ''])
         f.close()
         self.node_files.append(('Type', path))
         # --- methods
         f, wr, path = w('methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'signature', 'returnType',
                                         'path', 'startLine:int', 'endLine:int', 'lines:int',
-                                        'complexity:int', 'isTest:boolean', 'doc'])
+                                        'complexity:int', 'isTest:boolean', 'doc',
+                                        'overloadCount:int', 'overloads'])
         for nid, k in self.kind.items():
             if k != 'method':
                 continue
@@ -870,7 +877,9 @@ class Exporter:
             wr.writerow([nid, ';'.join(labels), name, self.fqn[nid], clean(p.get('signature'), 600),
                          clean(p.get('return_type'), 200), fp, sl, el, p.get('lines') or 0,
                          p.get('complexity') or 0,
-                         'true' if p.get('is_test') else 'false', clean(p.get('docstring'), 400)])
+                         'true' if p.get('is_test') else 'false', clean(p.get('docstring'), 400),
+                         len(over[nid]) if nid in over else '',
+                         ' | '.join(over[nid])[:1500] if nid in over else ''])
         f.close()
         self.node_files.append(('Method', path))
         # --- fields
@@ -963,6 +972,9 @@ class Exporter:
             wr.writerows(rows)
             f.close()
             self.node_files.append((label, path))
+        if self.bytecode:
+            import cg_bytecode
+            cg_bytecode.write_nodes(self, w)
         self._stringify_ids()
         self.exported_ids = set(self.kind) | {fi.id for fi in self.files.values()} | \
             set(dir_ids.values()) | {r[0] for rows in others.values() for r in rows}
@@ -1064,13 +1076,13 @@ class Exporter:
         valid = self.exported_ids
         for typ, rows in self.rel_rows.items():
             keys = []
-            for _, _, p in rows[:2000]:
+            for _, _, p in rows:
                 for k in p:
                     if k not in keys:
                         keys.append(k)
             header = [':START_ID', ':END_ID']
             for k in keys:
-                sample = next((p[k] for _, _, p in rows[:2000] if p.get(k) is not None), '')
+                sample = next((p[k] for _, _, p in rows if p.get(k) is not None), '')
                 if isinstance(sample, bool):
                     header.append(k + ':boolean')
                 elif isinstance(sample, int):
@@ -1120,6 +1132,10 @@ class Exporter:
         t = time.time()
         self.map_edges()
         self.import_edges()
+        if self.bytecode_paths:
+            import cg_bytecode
+            classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)
+            cg_bytecode.merge(self, classes)
         self.depends_on()
         log(f'mapped edges in {time.time()-t:.1f}s')
         self.write_nodes()

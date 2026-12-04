@@ -130,6 +130,10 @@ def cmd_index(argv):
     ap.add_argument('--mode', default='full', choices=['full', 'moderate', 'fast'],
                     help='indexer mode (default full)')
     ap.add_argument('--keep-csv', action='store_true')
+    ap.add_argument('--bytecode', nargs='*', default=None, metavar='PATH',
+                    help='jars, class directories or directories of jars built from this '
+                         'commit. Default: compiled classes found in the repository '
+                         '(target/classes, build/classes). `--bytecode` alone: none')
     ap.add_argument('--reuse-index', action='store_true',
                     help='skip the indexer run and re-export the existing index')
     a = ap.parse_args(argv)
@@ -168,8 +172,17 @@ def cmd_index(argv):
     import cg_export
     t1 = time.time()
     shutil.rmtree(p['csv'], ignore_errors=True)
+    import cg_bytecode
+    if a.bytecode is None:
+        bc = cg_bytecode.discover(repo)
+    else:
+        bc = cg_bytecode.expand([os.path.abspath(x) for x in a.bytecode])
+    if bc:
+        log(f'bytecode: {len(bc)} jars / class directories')
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
-                            max_commits=a.max_commits, min_cochange=a.min_cochange).run()
+                            max_commits=a.max_commits, min_cochange=a.min_cochange,
+                            bytecode_paths=bc,
+                            bytecode_cache=os.path.join(p['base'], 'bytecode-cache')).run()
     timings['export_s'] = round(time.time() - t1, 1)
 
     t2 = time.time()
