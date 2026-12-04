@@ -495,6 +495,26 @@ whether the action is better. Costs were lower with the hook ($0.27 to $0.29
 against $0.36 to $0.47, 22 to 27 turns against 38), because the compatible
 change is smaller.
 
+Judged by compiling (same commit, prompt now asks to update every caller,
+tests included; the agent's diff is applied to a worktree at the parent and
+the touched modules are test-compiled; the real commit gives 0 errors, the
+earlier graph run that left tests alone 19), two runs each:
+
+| setup | hook shown | design | test files changed | compile errors | cost |
+| --- | --- | --- | --- | --- | --- |
+| graph, run 1 | - | kept old signatures | 1 | 0 | $0.38 |
+| hook, run 1 | 2 messages | kept old signatures | 1 | 0 | $0.41 |
+| graph, run 2 | - | changed signatures, fixed all callers | 27 | 0 | $0.82 |
+| hook, run 2 | 2 messages | kept old signatures | 1 | 0 | $0.41 |
+
+Every run compiles: on this task grep finds all callers, so the graph has
+nothing to add to correctness. What the hook changes is the design: over all
+runs on this commit the agent kept the old signature in 5 of 5 runs that saw
+the hook output and in 1 of 4 that did not. The hook stays (opt-in,
+`install --hook`); it is not shown to improve results. A task where it could
+is one where grep misses callers: calls through an interface or a supertype,
+or a method name shared by many classes.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

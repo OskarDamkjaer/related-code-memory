@@ -204,3 +204,6 @@ Read this first after a context compaction.
   CREATES only; export now adds INVOKES to the constructor (ctor_of_new:*).
   +3,727 found (90.5 -> 91.9%), new edges 96-98% confirmed. Lambdas on the
   line: only 840, dropped.
+- Compile-scored runs (TESTS_OK): 4/4 compile, 0 errors. Hook shown -> kept
+  old signature 5/5 overall; without 1/4. No correctness difference on this
+  task. Hook idea parked in NEW_IDEAS with a better task shape.

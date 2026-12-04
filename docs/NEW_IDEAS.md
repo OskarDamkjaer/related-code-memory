@@ -42,17 +42,14 @@ called method's parameter, then pattern variables (`instanceof X x`,
 
 ## Put graph answers in front of the agent instead of waiting
 
-The post-edit hook works and is read (FINDINGS, "Post-edit hook"): with it
-the agent changed its design in 3 of 3 runs. Open:
+Post-edit hook built and tried (FINDINGS, "Post-edit hook"): it is read and
+changes the agent's design, but on cba485c223 every run compiles with or
+without it, because grep finds all callers there. Open:
 
-- A task where the outcome can be judged: allow test edits, or a change that
-  must break callers (rename, removed parameter), and score by compiling
-  the touched modules (neo4j builds in about 5 min) instead of by files.
+- A task where grep misses callers: a changed interface or supertype method
+  (callers call it through the interface), or a common method name. Find
+  one in neo4j's history: commits that change a method declared in an
+  interface with implementations in several modules.
 - Wording: say what the callers are for ("update them, or keep the old
-  signature on purpose"), so the hook informs rather than steers.
-- A pre-answer hook (Stop) that runs `impact` on the diff and lists callers
-  of changed methods the diff does not touch.
-- Sharper tool descriptions that name the moment.
-
-First step: same commit, prompt allows test edits, hook vs no hook, score by
-`mvn -pl <touched modules> -am compile` plus test-compile.
+  signature on purpose").
+- A Stop hook that runs `impact` on the diff.
