@@ -12,7 +12,9 @@ usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet;
        TESTS_OK=1: the agent may and should update tests;
        COMPILE_WT=path: a worktree at SHA^ whose modules were installed into ~/.m2
        (`mvn install -DskipTests -pl <touched> -am`); the agent's diff is applied there and
-       the touched modules are test-compiled on their own, errors counted)
+       the touched modules are test-compiled on their own, errors counted;
+       EXTRA_MODULES=a,b: compile these modules too, e.g. every module that implements
+       or calls the changed method, so a missed caller in an untouched module counts)
 """
 import json
 import os
@@ -53,7 +55,8 @@ def compile_errors(repo, sha, diff, out):
     cw = os.environ['COMPILE_WT']
     real = sh('git', 'diff', '--name-only', sha + '^', sha, cwd=repo).stdout.split()
     touched = [l[6:] for l in diff.splitlines() if l.startswith('+++ b/')]
-    mods = modules(real + touched)
+    mods = sorted(set(modules(real + touched)) |
+                  {m for m in os.environ.get('EXTRA_MODULES', '').split(',') if m})
     with open(os.path.join(out, 'agent.diff')) as f:
         ok = subprocess.run(['git', 'apply', '--whitespace=nowarn'], cwd=cw, stdin=f,
                             capture_output=True, text=True)
