@@ -89,8 +89,8 @@ a Kotlin user shows up.
 Two real multi-file commits, light run (FINDINGS, "Harder tasks, light"):
 zero graph calls with the CLAUDE.md section in place, the same as on small
 tasks. The graph cannot help on changes before an agent reaches for it.
-See NEW_IDEAS for ways to put its answers in front of the agent instead of
-waiting to be asked.
+A post-edit hook (`codegraph install --hook`) does get its answers read and
+acted on (FINDINGS, "Post-edit hook"); next steps in NEW_IDEAS.
 
 ## Refresh
 

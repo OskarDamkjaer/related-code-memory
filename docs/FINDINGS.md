@@ -394,6 +394,46 @@ run-to-run variation, not the graph. Same conclusion as on the small tasks,
 now on changes that span modules: steering by CLAUDE.md does not get the
 graph used. One run per cell.
 
+### Post-edit hook (2026-12-04)
+
+`codegraph hook`, written by `codegraph install --hook` as a Claude Code
+PostToolUse hook: after an Edit/MultiEdit/Write of a `.java`/`.scala`/`.kt`
+file it compares the declarations in the file before and after the edit, and
+for each changed method lists its callers in other files (main code by path
+and line, tests as a count) and its overrides, once per method per session.
+Silent otherwise. About 5 s when it has to start the shared graph server,
+well under 1 s when an MCP session already runs it.
+
+First version compared only old_string with new_string. Agents change one
+parameter line per edit, so the declaration was never in the fragment: the
+hook ran on all 26 edits of the first run and showed nothing. Comparing the
+whole file fixed that; replaying the same 26 edits then flagged `newHeader`
+(3 main callers, 26 test files) and the `LogHeader` constructor with its
+caller `TransactionLogFile`, the file every run had missed.
+
+cba485c223, Sonnet, same prompt as above ("change main sources only, do not
+build"), one run each:
+
+| setup | hook shown | design the agent chose | main files found |
+| --- | --- | --- | --- |
+| baseline (earlier) | - | | 2 / 6 |
+| graph, no hook (earlier) | - | changed `newHeader` and its callers | 5 / 6 |
+| hook, first version | nothing | changed `newHeader` and its callers | 5 / 6 |
+| hook, fixed, run 1 | both methods | kept old signatures, added overloads | 2 / 6 |
+| hook, fixed, runs 2 and 3 | both methods | kept old signatures, added overloads | 2 / 6, 2 / 6 |
+
+The agent read the hook output every time: in 3 of 3 runs it reacted by
+keeping the old `newHeader` and constructor and adding an overload with the
+new parameter, so no caller has to change ("left every existing caller
+untouched"). Without the hook output it changed the signature and fixed the
+callers it found by grep. With 26 test callers listed and a prompt that
+forbids test edits, keeping compatibility is a reasonable answer; scoring by
+the real commit's files calls it a miss. So: the hook gets graph answers
+read and acted on, which CLAUDE.md never did, but this task cannot say
+whether the action is better. Costs were lower with the hook ($0.27 to $0.29
+against $0.36 to $0.47, 22 to 27 turns against 38), because the compatible
+change is smaller.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

@@ -43,18 +43,17 @@ now 89%).
 
 ## Put graph answers in front of the agent instead of waiting
 
-Agents do not call the graph on change tasks, also with the CLAUDE.md
-section (two light runs, 0 calls each). Options, from least to most
-intrusive:
+The post-edit hook works and is read (FINDINGS, "Post-edit hook"): with it
+the agent changed its design in 3 of 3 runs. Open:
 
-- Sharper tool descriptions that name the moment ("before changing a
-  constructor or method signature, call `usages`").
-- A Claude Code hook (`codegraph install` could write it): after an Edit
-  that changes a method signature in a `.java`/`.scala` file, run `usages`
-  on that method and add the callers as hook output, so the agent sees the
-  call sites it must update without asking.
-- A hook before the final answer that runs `impact` on the diff and shows
-  callers of changed methods that the diff does not touch.
+- A task where the outcome can be judged: allow test edits, or a change that
+  must break callers (rename, removed parameter), and score by compiling
+  the touched modules (neo4j builds in about 5 min) instead of by files.
+- Wording: say what the callers are for ("update them, or keep the old
+  signature on purpose"), so the hook informs rather than steers.
+- A pre-answer hook (Stop) that runs `impact` on the diff and lists callers
+  of changed methods the diff does not touch.
+- Sharper tool descriptions that name the moment.
 
-First step: the post-edit hook on the cba485c223 task, where the agent
-missed callers of the changed header factory; one run with, one without.
+First step: same commit, prompt allows test edits, hook vs no hook, score by
+`mvn -pl <touched modules> -am compile` plus test-compile.

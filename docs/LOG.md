@@ -162,3 +162,17 @@ Read this first after a context compaction.
   compare), once per session, hook no longer stops the shared server.
   Replay of run 1's edits: would have flagged TransactionLogFile (missed in
   every run). Run 2 running.
+- Hook runs 1-3 (fixed): hook shown 2x each, agent kept old signatures
+  and added overloads in 3/3 (2/6 files). Without hook output: changed
+  callers (5/6). Written to FINDINGS "Post-edit hook". Next (NEW_IDEAS):
+  allow test edits, score by compiling.
+
+## 15. Java calls missed from source: bucketed
+
+- Source-only (sites-wt, 2994b43b) vs bytecode graph, pairs between source
+  nodes: 250,547 compiler pairs, 11.1% missing (matches the stored 89%).
+  Buckets: var.call 31%, call on a call's result 22%, constructor 14%,
+  name not on the line 11%, unqualified 10%, Type.call 4%.
+- Repro (scratchpad/chain): `config.build(null)` and `make().build("y")`
+  resolve only by unique_name while `.size()` on the same receivers is
+  lsp_type_dispatch. Calls with arguments look like the gap. Looking.
