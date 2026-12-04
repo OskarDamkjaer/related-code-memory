@@ -266,6 +266,23 @@ def test_scala_bases():
     assert f('extends _root_.routes.Product') == ['routes.Product']
 
 
+def test_service_providers():
+    import cg_export
+    from collections import Counter, defaultdict
+    with tempfile.TemporaryDirectory() as d:
+        svc = os.path.join(d, 'classes', 'META-INF', 'services')
+        os.makedirs(svc)
+        with open(os.path.join(svc, 'p.Ext'), 'w') as f:
+            f.write('# comment\np.impl.A\np.impl.B # trailing\nx.Unknown\n')
+        ex = cg_export.Exporter.__new__(cg_export.Exporter)
+        ex.repo, ex.files, ex.bytecode_paths = d, {}, [os.path.join(d, 'classes')]
+        ex.type_by_fqn = {'p.Ext': 1, 'p.impl.A': 2, 'p.impl.B': 3}
+        ex.rel_rows, ex.stats = defaultdict(list), Counter()
+        ex.service_providers()
+        assert sorted((s, t) for s, t, _ in ex.rel_rows['PROVIDED_BY']) == [(1, 2), (1, 3)]
+        assert ex.stats['service_provider_lines'] == 3
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

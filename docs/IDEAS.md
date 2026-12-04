@@ -64,17 +64,10 @@ First step: keep the sorted list of lines (`INVOKES.lines`), from source
 and from the bytecode line tables, and show them in `usages` and `path`.
 Check the size cost on neo4j (relationship count stays the same).
 
-### Dependency injection and service loading
+### Dependency injection
 
-README limit: no reflection or dependency injection, so a call through an
-interface that is wired at runtime ends at the interface. `OVERRIDDEN_BY`
-covers the "any implementation" case; what is missing is which
-implementation is actually bound.
-
-First step: the cheap, declarative part. `META-INF/services/<interface>`
-files (neo4j uses ServiceLoader widely) give `(:Type)-[:PROVIDES]->(:Type)`
-edges directly. Count them on neo4j and see whether `path` can use them.
-Spring/Guice bindings only if a test repository uses them.
+Service loading is done (`PROVIDED_BY`, see FINDINGS). Spring/Guice
+bindings only if a test repository uses them.
 
 ### Library types without bytecode
 

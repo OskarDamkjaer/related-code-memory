@@ -163,7 +163,7 @@ process holds the graph in memory (about 1.2 GB for neo4j/neo4j).
 (:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)        (:Method)-[:OVERRIDES|OVERRIDDEN_BY]->(:Method)
 (:Method)-[:INVOKES {line, confidence}]->(:Method)   (:Method)-[:CREATES|USES]->(:Type)
 (:Method)-[:READS|WRITES]->(:Field)           (:File)-[:IMPORTS]->(:Type)
-(:Type)-[:DEPENDS_ON {weight}]->(:Type)
+(:Type)-[:DEPENDS_ON {weight}]->(:Type)       (:Type)-[:PROVIDED_BY]->(:Type)   (ServiceLoader)
 (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)-[:CO_CHANGED {count}]-(:File)
 ```
 

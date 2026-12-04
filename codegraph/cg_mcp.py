@@ -49,6 +49,8 @@ Relationships
   (:Method)-[:THROWS]->(:Type)                 (:Method)-[:TESTS]->(:Method)
   (:File)-[:IMPORTS]->(:Type)                  from the import statements
   (:Type)-[:DEPENDS_ON {weight}]->(:Type)      any of the above, lifted to the enclosing types
+  (:Type)-[:PROVIDED_BY {file}]->(:Type)       interface -> implementation registered for
+        java.util.ServiceLoader in META-INF/services (also the files generated at build time)
   (:Package)-[:CONTAINS]->(:Package|:Type)     (:Artifact)-[:CONTAINS]->(:Artifact|:File|:Type)
   (:Directory)-[:CONTAINS]->(:Directory|:File)
   (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)

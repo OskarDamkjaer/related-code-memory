@@ -93,3 +93,8 @@ Read this first after a context compaction.
   log cache format v2 (`--name-status -M`). Matches `git log --follow` on
   5 of 5 files checked. Test `test_git_renames`.
 - Profiling of the 74 s export was interrupted by the user; not resumed yet.
+
+## 8. Service loading: done
+
+- `Exporter.service_providers`: META-INF/services in repo files, class dirs
+  and jars -> PROVIDED_BY. neo4j: 182 edges. In schema text and README.

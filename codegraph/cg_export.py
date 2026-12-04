@@ -939,6 +939,52 @@ class Exporter:
                     added += 1
         self.stats['scala_apply_calls'] = added
 
+    def service_providers(self):
+        """(:Type)-[:PROVIDED_BY {file}]->(:Type) from META-INF/services/<interface> files
+        (java.util.ServiceLoader), in the repository and in the class directories and jars
+        given for bytecode (annotation processors write them there at build time)."""
+        import zipfile
+        found = []                       # (interface fqn, provider fqn, where)
+        def parse(service, text, where):
+            for line in text.splitlines():
+                impl = line.split('#', 1)[0].strip()
+                if impl:
+                    found.append((service, impl, where))
+        for fi in self.files.values():
+            if '/META-INF/services/' in '/' + fi.path:
+                try:
+                    with open(os.path.join(self.repo, fi.path), encoding='utf-8',
+                              errors='replace') as f:
+                        parse(os.path.basename(fi.path), f.read(), fi.path)
+                except OSError:
+                    pass
+        for bp in self.bytecode_paths:
+            if os.path.isdir(bp):
+                d = os.path.join(bp, 'META-INF', 'services')
+                if os.path.isdir(d):
+                    for name in os.listdir(d):
+                        with open(os.path.join(d, name), encoding='utf-8', errors='replace') as f:
+                            parse(name, f.read(), os.path.relpath(os.path.join(d, name), self.repo))
+            elif bp.endswith('.jar'):
+                try:
+                    with zipfile.ZipFile(bp) as z:
+                        for n in z.namelist():
+                            if n.startswith('META-INF/services/') and not n.endswith('/'):
+                                parse(n.rsplit('/', 1)[1], z.read(n).decode('utf-8', 'replace'),
+                                      os.path.basename(bp))
+                except (OSError, zipfile.BadZipFile):
+                    pass
+        seen = set()
+        for service, impl, where in found:
+            a = self.type_by_fqn.get(service.replace('$', '.'))
+            b = self.type_by_fqn.get(impl.replace('$', '.'))
+            if a is None or b is None or (a, b) in seen:
+                continue
+            seen.add((a, b))
+            self.add_rel('PROVIDED_BY', a, b, file=where)
+        self.stats['service_providers'] = len(seen)
+        self.stats['service_provider_lines'] = len(found)
+
     def import_edges(self):
         n = 0
         for fi in self.files.values():
@@ -1365,6 +1411,7 @@ class Exporter:
         self.map_edges()
         self.import_edges()
         self.scala_apply_calls()
+        self.service_providers()
         if self.bytecode_paths:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)

@@ -863,6 +863,15 @@ path re-created after a rename is a new file. Five files checked against
 nodes for old paths are gone. The first log with rename detection takes
 about 17 s on neo4j instead of 13; after that the git log cache applies.
 
+### Service loading (2026-12-04)
+
+`(:Type)-[:PROVIDED_BY {file}]->(:Type)` from `META-INF/services` files, in
+the repository and in the class directories and jars given for bytecode,
+where annotation processors write them (neo4j's `@ServiceProvider`). neo4j:
+254 lines, 182 edges between types in the graph (most: 47 `AnalyzerProvider`,
+22 `CommandProvider`, 21 `NamedProvider`). Without a build only the 23
+committed service files count. Not yet tried in an agent run.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
