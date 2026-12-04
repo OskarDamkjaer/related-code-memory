@@ -9,6 +9,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cg_bytecode as bc
 import cg_stale
 
+import importlib.machinery
+import importlib.util
+import shutil
+
+_loader = importlib.machinery.SourceFileLoader(
+    'codegraph_cli', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph'))
+cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(_loader.name, _loader))
+_loader.exec_module(cli)
+
 
 def test_bytecode_names():
     assert bc.canon('a.Outer$Inner') == bc.canon('a.Outer.Inner') == bc.canon('a.Outer$.Inner')
@@ -66,6 +75,70 @@ def test_staleness():
         # lines in the numbering of the indexed commit; an insertion counts as the line before
         assert cg_stale.changed_lines(d, meta['commit']) == {'A.java': [(1, 1)], 'notes.txt': [(1, 1)]}, \
             cg_stale.changed_lines(d, meta['commit'])
+
+
+def test_instructions_block():
+    """codegraph install: insert the block, replace an older one, keep the user's text."""
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, 'CLAUDE.md')
+        assert cli.steer_file(f)                                  # new file
+        assert open(f).read().count(cli.STEER_BEGIN) == 1
+        assert not cli.steer_file(f)                              # second run: no change
+        with open(f, 'w') as fh:
+            fh.write('# Mine\n\nkeep me\n\n' + cli.STEER_BEGIN + '\nold text\n'
+                     + cli.STEER_END + '\n\nalso mine\n')
+        assert cli.steer_file(f)                                  # older block replaced
+        text = open(f).read()
+        assert text.startswith('# Mine\n\nkeep me\n') and text.rstrip().endswith('also mine')
+        assert 'old text' not in text and text.count(cli.STEER_BEGIN) == 1
+        assert '## Code graph' in text
+
+
+def test_bytecode_paths():
+    """Bytecode inputs: jar directories expand to their jars, and a refresh gets the
+    paths the index run was given, as absolute paths."""
+    with tempfile.TemporaryDirectory() as d:
+        jars, classes = os.path.join(d, 'jars'), os.path.join(d, 'm', 'target', 'classes')
+        os.makedirs(jars)
+        os.makedirs(classes)
+        for n in ('a.jar', 'a-sources.jar', 'b.jar'):
+            open(os.path.join(jars, n), 'w').close()
+        assert bc.expand([jars, classes]) == [os.path.join(jars, 'a.jar'),
+                                              os.path.join(jars, 'b.jar'), classes]
+        assert bc.discover(d) == [classes]
+        argv = cli.refresh_argv(d, {'options': {'bytecode': [jars]}})
+        assert argv[argv.index('--bytecode') + 1:] == [jars]
+        argv = cli.refresh_argv(d, {'options': {'bytecode': []}})   # indexed with bare --bytecode
+        assert argv[-1] == '--bytecode'
+        assert '--bytecode' not in cli.refresh_argv(d, {'options': {'bytecode': None}})
+
+
+def test_path_tool():
+    """The `path` MCP tool on a three-method graph (needs `relate`; skipped without it)."""
+    relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
+    if not os.path.exists(relate):
+        print('skip test_path_tool: relate not found')
+        return
+    import cg_mcp
+    with tempfile.TemporaryDirectory() as d:
+        p = cli.paths(d)
+        os.makedirs(p['base'])
+        subprocess.run([relate, '-d', p['graph'],
+                        "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1})"
+                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', path:'A.java', startLine:3}),"
+                        "(b:Method {name:'step', fqn:'p.B.step', path:'B.java', startLine:5}),"
+                        "(c:Method {name:'done', fqn:'p.C.done', path:'C.java', startLine:7}),"
+                        "(a)-[:INVOKES {line:4}]->(b), (b)-[:INVOKES {line:6}]->(c)"],
+                       check=True, capture_output=True, env=cli.ENV)
+        with open(p['meta'], 'w') as f:
+            f.write('{}')
+        tools = cg_mcp.Tools(d, p, cg_mcp.Relate(relate, p))
+        out = tools.path({'from': 'p.A.run', 'to': 'p.C.done'})
+        chain = out[out.index('Shortest chain: 2 call(s)'):]
+        assert chain.index('p.A.run  A.java:3') < chain.index('calls p.B.step  at A.java:4') \
+            < chain.index('calls p.C.done  at B.java:6'), out
+        out = tools.path({'from': 'p.C.done', 'to': 'p.A.run'})
+        assert 'No chain of calls' in out, out
 
 
 if __name__ == '__main__':
