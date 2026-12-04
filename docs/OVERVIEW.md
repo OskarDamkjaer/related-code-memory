@@ -47,7 +47,7 @@ picked up without redoing the analysis.
 | Overloads | Overloaded methods are one node. With bytecode, `overloads` on the node and on each call tells them apart. | Splitting the node changes method identity throughout the indexer. |
 | Evaluation | Steering and `path` were each measured with one run on one model. | Indications, not measurements. More benchmark runs will not answer the open question. |
 | Patched indexer | This repository carries about 400 changed lines in the upstream indexer (Kotlin declarations, Java nested types, calls into packages named like `gql` or `config`), listed in INDEXER_PATCHES.md. Upstream files codegraph does not use were removed. | Decided: hard fork at upstream commit 809b60f7, no further merges planned. The patches are ours to maintain. |
-| Indexer test suite | Last full run: 55 of about 11,000 tests failed, 41 of them not attributed. A few more upstream tests now fail by design: they read packaging files that were removed. Details in INDEXER_PATCHES.md. | Not needed for a first user. The suites that cover the patches pass. |
+| Indexer test suite | Full run after the cut: 11,026 passed, 16 failed. 6 read files that were removed with upstream's packaging, 10 are process-tree and deadline tests that failed before the patches too. Details in INDEXER_PATCHES.md. | Not needed for a first user. The suites that cover the patches pass. |
 
 ## The open question
 

@@ -89,29 +89,35 @@ types.
 
 ## The indexer's test suite
 
-The C test suite (`make -f Makefile.cbm test`) was last run in full before
-this repository was cut down to codegraph (see OVERVIEW.md): 10,987 passed,
-55 failed. 3 failures were the nested-name expectation, fixed since. 11 are
-process-tree and deadline tests that failed before the patches too. The other
-41 were not attributed; part of that run happened on a full disk.
+The C test suite (`make -f Makefile.cbm test`) was run in full after this
+repository was cut down to codegraph: 11,026 passed, 16 failed, 10 skipped.
+
+- 6 failures read files that were removed with upstream's packaging and
+  scripts (listed below).
+- 10 are process-tree and deadline tests (`test_subprocess.c`,
+  `test_index_supervisor.c`, one in `test_mcp.c`). Tests of this kind failed
+  before the patches too; they depend on the machine's process handling, not
+  on the indexer's output.
+
+An earlier full run, before the cut and partly on a full disk, had 55
+failures, 41 of them not attributed. They do not occur in this run.
 
 A full run takes about 45 minutes. One suite: `CBM_TEST_ONLY=<suite>` or
 `CBM_TEST_ONLY=<suite>:<test>` with the test runner
 (`make -f Makefile.cbm build/c/test-runner`, about 20 minutes on four cores).
-
-After the cut, the suites that cover the patches were run again and pass:
-`extraction` 592, `java_type_scope` 87, `doc_mentions_jvm` 44,
-`kotlin_typed_calls` 1. The full suite was not rerun.
+The suites that cover the patches pass: `extraction` 592, `java_type_scope`
+87, `doc_mentions_jvm` 44, `kotlin_typed_calls` 1.
 
 Removing upstream's packaging and scripts breaks a few upstream tests that
 read those files from the checkout, by design. They test upstream's release
-contract, not the indexer (checked after the cut: these 5 are the only
-failures in `cli`, `diagnostics` and `security`):
+contract, not the indexer (checked after the cut):
 
 - `tests/test_cli.c`: the supported-agent list must appear in `README.md`,
   `pkg/npm/README.md`, `docs/index.html` and `docs/llms.txt`.
 - `tests/test_diagnostics.c` `diagnostics_soak_discovers_daemon_emitted_paths`:
   reads `scripts/soak-test.sh`.
+- `tests/test_test_impact.c` `test_policy_repository_rules_map_every_kind_of_path`:
+  reads upstream's `.codebase-memory.json`.
 - `tests/test_security.c`, 3 tests: read or copy `scripts/vendored-checksums.txt`
   and `scripts/security-vendored.sh`.
 
