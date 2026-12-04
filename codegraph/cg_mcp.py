@@ -72,6 +72,7 @@ With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says wheth
                    name alone are already removed in this case; what is left was resolved through an
                    import or a type and is often a macro or an inlined call
         null       no class file for the source side (e.g. tests when only main classes were given)
+  INVOKES.lines       (bytecode) every call site line of this caller/callee pair; `line` is the first
   INVOKES.overloads   which overload(s) the call site binds to, e.g. "map(Path, String)"
   INVOKES.receiver    static type(s) the method is called on, " | " separated. The edge points at the
         method's declaration, which may sit in a supertype: `node.id()` and `rel.id()` can both point at
@@ -889,8 +890,12 @@ class Tools:
             n = section('Callers', f'''
                 MATCH (c)-[r:INVOKES]->{'(:Method)-[:OVERRIDES]->*' if rf else ''}(m:Method {{fqn:$f}}) WHERE true {tf}{rf}
                 WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
-                     collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov
-                RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, calls,
+                     collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov,
+                     reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
+                RETURN c.fqn AS caller, c.path + ':' + CASE WHEN size(ls) > 1
+                         THEN reduce(t = '', x IN ls | t + CASE WHEN t = '' THEN '' ELSE ',' END
+                                                         + toString(x))
+                         ELSE toString(line) END AS site, calls,
                        CASE WHEN 'both' IN origins OR 'bytecode' IN origins THEN 'compiled'
                             WHEN 'source' IN origins THEN 'unconfirmed'
                             WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how

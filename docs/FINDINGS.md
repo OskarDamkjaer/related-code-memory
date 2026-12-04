@@ -872,6 +872,15 @@ where annotation processors write them (neo4j's `@ServiceProvider`). neo4j:
 22 `CommandProvider`, 21 `NamedProvider`). Without a build only the 23
 committed service files count. Not yet tried in an agent run.
 
+### Every call site (2026-12-04)
+
+`INVOKES.line` was the first call site per caller/callee pair. With bytecode
+the merge now keeps every line the compiler recorded in `INVOKES.lines`
+(and `CREATES.lines`), and `usages` shows them (`Main.java:4,5`). On neo4j
+141,090 of 551,324 call edges with lines have more than one site; they hold
+831,081 sites, so about 690k call sites were not visible before. Without
+bytecode nothing changes: the indexer keeps one edge per pair.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

@@ -1361,7 +1361,9 @@ class Exporter:
             header = [':START_ID', ':END_ID']
             for k in keys:
                 sample = next((p[k] for _, _, p in rows if p.get(k) is not None), '')
-                if isinstance(sample, bool):
+                if isinstance(sample, list):
+                    header.append(k + ':int[]')
+                elif isinstance(sample, bool):
                     header.append(k + ':boolean')
                 elif isinstance(sample, int):
                     header.append(k + ':int')
@@ -1386,6 +1388,8 @@ class Exporter:
                         v = p.get(k)
                         if v is None:
                             v = ''
+                        elif isinstance(v, list):
+                            v = ';'.join(str(x) for x in v)
                         elif isinstance(v, bool):
                             v = 'true' if v else 'false'
                         elif isinstance(v, str):

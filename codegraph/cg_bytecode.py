@@ -731,6 +731,8 @@ def merge(ex, classes):
         elif p.get('origin') is None:
             p['origin'] = 'both'
             st[f'bytecode_confirmed_{typ}'] += 1
+        if line and typ in ('INVOKES', 'CREATES'):
+            p.setdefault('_lines', set()).add(line)
         if desc is not None:
             p.setdefault('_descs', set()).add(desc)
         if recv is not None:
@@ -918,6 +920,13 @@ def merge(ex, classes):
             rv = p.pop('_recv', None)
             if rv and typ == 'INVOKES':
                 p['receiver'] = ' | '.join(sorted(rv))[:500]
+            ls = p.pop('_lines', None)
+            if ls:
+                # every call site the compiler saw; `line` stays the first one
+                ls = sorted(ls)
+                p['lines'] = ls[:200]
+                if p.get('origin') == 'bytecode' or not p.get('line'):
+                    p['line'] = ls[0]
 
     ex.source_accuracy = source_accuracy(
         idx, dropped, lambda nid: SRC_LANG.get(os.path.splitext(N[nid][3] or '')[1].lower()))

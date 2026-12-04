@@ -98,3 +98,10 @@ Read this first after a context compaction.
 
 - `Exporter.service_providers`: META-INF/services in repo files, class dirs
   and jars -> PROVIDED_BY. neo4j: 182 edges. In schema text and README.
+
+## 9. Every call site (with bytecode): done
+
+- merge collects `_lines` per edge in `put`; written as `lines:int[]`
+  (Relate array, `;`-separated); `usages` shows `path:4,5`. neo4j: 26% of
+  call edges have several sites, ~690k sites were hidden. Source-only needs
+  an indexer patch (IDEAS).

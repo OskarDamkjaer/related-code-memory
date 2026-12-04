@@ -270,7 +270,8 @@ All optional.
   `git log -- <path>`, which simplifies history per path.
 - No reflection or dependency injection. Without bytecode also no generated
   code, and library/JDK types are not nodes.
-- `INVOKES.line` is the first call site per caller/callee pair.
+- `INVOKES.line` is the first call site per caller/callee pair; with bytecode
+  `INVOKES.lines` has all of them.
 - The indexer keeps a socket under `~/.cache/codegraph/rt/`, or under
   `/tmp/codegraph-<uid>/` when your home directory path is too long for a
   socket path. That directory must belong to you and be private (mode 700);

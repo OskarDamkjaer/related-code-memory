@@ -54,15 +54,14 @@ and `path` rest on a name guess. Then try either leaving `unique_name` out
 by default, or keeping the guesses but having the tools list them apart
 ("possibly also: ...") so an agent knows which callers to check.
 
-### Every call site, not only the first
+### Every call site without bytecode
 
-README limit: `INVOKES.line` is the first call site per caller/callee pair.
-`impact`, `path` and an agent about to change a signature want all of them;
-today they have to read the caller to find the others.
+With bytecode, `INVOKES.lines` has every call site (see FINDINGS). Without
+it the indexer keeps one edge per caller/callee pair with the first line
+only, so the other sites are lost before the export sees them.
 
-First step: keep the sorted list of lines (`INVOKES.lines`), from source
-and from the bytecode line tables, and show them in `usages` and `path`.
-Check the size cost on neo4j (relationship count stays the same).
+First step: a patch in the indexer's call extraction (C, `internal/cbm`) to
+keep the line list on the CALLS edge; check the size of the indexer DB.
 
 ### Dependency injection
 
