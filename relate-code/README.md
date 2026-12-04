@@ -9,9 +9,10 @@ the edits; this tells the agent where to look and what is affected.
 Background and goals: [docs/relate/VISION.md](../docs/relate/VISION.md).
 What was measured: [docs/relate/FINDINGS.md](../docs/relate/FINDINGS.md).
 
-## Install (a few minutes)
+## Install (about ten minutes, most of it the build)
 
-Needs `python3` (3.9+, standard library only), `git`, and two binaries:
+Needs `python3` (3.9+, standard library only), `git`, a C and C++ compiler
+with `make` for the build, and two binaries:
 
 ```bash
 # 1. Relate
@@ -19,16 +20,27 @@ curl -sSfL https://relatedb.ai/install.sh | bash
 ```
 
 ```bash
-# 2. The indexer. If you already have codebase-memory-mcp installed and on PATH,
-#    skip this: codegraph uses it (with its own cache directory, your existing
-#    indexes are not touched). Otherwise build it from this repository:
-make -f Makefile.cbm cbm
+# 2. The indexer, built from this repository. Run it in the repository root.
+#    About 8 minutes on one core; -j uses all of them.
+make -f Makefile.cbm cbm -j"$(nproc)"
 ```
+
+Build it here even if you already have codebase-memory-mcp installed: this
+copy has fixes the graph depends on (Kotlin declarations, Java nested types,
+calls into packages named like `gql` or `config`). The binary stays in
+`build/c/` of this checkout and codegraph finds it there. It uses its own
+cache directory, so the indexes of an installed codebase-memory-mcp are not
+touched. To use another binary, set `CODEGRAPH_INDEXER` to its path.
 
 ```bash
 # 3. Put codegraph on your PATH (or call it by its full path)
+mkdir -p ~/.local/bin
 ln -s "$PWD/relate-code/codegraph" ~/.local/bin/codegraph
 ```
+
+`~/.local/bin` must be on your `PATH`. Keep the checkout where it is: the
+symlink and the `.mcp.json` that `codegraph install` writes both point into
+it.
 
 ## Use
 
@@ -40,6 +52,11 @@ codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
 ```
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
+
+`install` writes two files into the repository you run it in, `.mcp.json`
+and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
+them or not as you prefer. The graph itself is in `.codegraph/`, which ignores
+itself.
 
 The CLAUDE.md section matters. An agent keeps to grep and file reads unless
 the project tells it otherwise: in the evaluation, a one-line hint was not

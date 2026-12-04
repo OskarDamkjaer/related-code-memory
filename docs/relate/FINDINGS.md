@@ -689,6 +689,20 @@ against an independent source.
 Without the instructions I did not run it, so this shows that the tool works
 when the agent is pointed at it, not that an agent finds it unprompted.
 
+### Install in a fresh environment
+
+A new cloud session on this repository's environment followed the README's
+"Install" and "Use" sections on spring-petclinic. Everything worked: Relate
+was already there from the environment's setup script (v1.5.0), the indexer
+built, `codegraph index` took 2 s (128 types, 245 calls, 969 commits), and
+`install`, `status` and two queries ran. So the setup script works, which
+had not been seen before.
+
+It did not test the Relate install command itself, since Relate was already
+installed. It found gaps in the README, now fixed there: the build takes
+about 8 minutes on one core and not "a few", it needs a C/C++ toolchain, and
+the checkout has to stay in place because `.mcp.json` points into it.
+
 ### Two indexer bugs behind most of the missing Java calls
 
 Grouping the 5,897 calls the source graph had no edge for showed that they
@@ -826,8 +840,6 @@ information parsed from source. The second and fifth remain.
 - Git history in the graph differs from `git log -- <path>` (full history,
   people by email). `CO_CHANGED` only covers changesets of at most 50 files
   with at least 2 shared commits; exact counts need `TOUCHED`.
-- The cloud environment's setup script that installs Relate has not yet run
-  in a fresh session.
 
 ## Reproducing
 
