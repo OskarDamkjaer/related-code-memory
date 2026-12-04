@@ -824,7 +824,6 @@ def merge(ex, classes):
     # the compiler puts a Scala closure's calls on the class, not on the method the
     # closure is written in: (type, callee) pairs it has seen anywhere in that type
     in_type = {(enc_of(s), t) for (s, t), p in idx['INVOKES'].items() if p.get('origin')}
-    keep_guesses = bool(os.environ.get('CODEGRAPH_KEEP_UNCONFIRMED'))
     dropped = set()
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         for (s, t), p in idx[typ].items():
@@ -834,8 +833,7 @@ def merge(ex, classes):
                     if typ == 'INVOKES' and (enc, t) in in_type:
                         p['origin'] = 'both'
                         st['bytecode_confirmed_INVOKES_in_type'] += 1
-                    elif typ == 'INVOKES' and not keep_guesses \
-                            and p.get('strategy') in ('suffix_match', 'unique_name'):
+                    elif typ == 'INVOKES' and p.get('strategy') in ('suffix_match', 'unique_name'):
                         # matched by method name alone and the compiler has no such call:
                         # no edge beats a wrong one. Import- and type-resolved edges stay,
                         # labelled 'source' (macros and inlined calls are real but not compiled)

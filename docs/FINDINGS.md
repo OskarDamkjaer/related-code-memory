@@ -712,7 +712,7 @@ were wrong (`a && b` linked to an unrelated `&&` method) and 8 or 9 of 10
 `suffix_match` were wrong. So a small number of true edges go too. I judged
 the samples by reading the source line, not against a reference.
 
-`CODEGRAPH_KEEP_UNCONFIRMED=1` at index time keeps them. Without class files
+(A switch to keep them, `CODEGRAPH_KEEP_UNCONFIRMED`, was removed later.) Without class files
 nothing changes: there is no compiler output to contradict a guess.
 
 Found on the way: `refresh` lost the bytecode when it was started from

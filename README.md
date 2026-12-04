@@ -245,7 +245,6 @@ All optional.
 | `CODEGRAPH_AUTO_REFRESH` | `commit` | when the MCP server rebuilds by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
 | `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
-| `CODEGRAPH_KEEP_UNCONFIRMED` | unset | `1`: keep name-matched calls that the class files contradict (see FINDINGS) |
 
 ## Known limits
 
