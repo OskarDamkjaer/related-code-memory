@@ -10,6 +10,8 @@ import os
 import subprocess
 import sys
 import threading
+import time
+import cg_stale
 
 SCHEMA = """\
 Code graph schema (Relate, full Cypher; read-only).
@@ -48,8 +50,24 @@ Relationships
   (:File)-[:CO_CHANGED {count}]-(:File)        changed in the same commit `count` times; stored once per pair, match undirected
   Code in field initializers / static blocks is attributed to the enclosing top-level type (source is a :Type).
 
-Known gaps: overloaded methods are one :Method node (signature of one overload); calls through
-reflection, DI or generated code are missing; types from libraries/JDK are not nodes.
+  Code in lambdas and anonymous classes is attributed to the enclosing method.
+
+With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says whether it is on)
+  (:Type {compiled:true})  a class file was read for this type.
+  (:Type:External), (:Method:External)   JDK / library symbols that this repo's compiled code extends,
+        implements, calls or instantiates. Only fqn, name (and package); no path. Lets you ask who calls
+        java.nio.channels.FileChannel.force or who implements java.lang.AutoCloseable.
+  origin on INVOKES, CREATES, READS, WRITES, EXTENDS, IMPLEMENTS:
+        'both'     in source and confirmed by the compiler's output: certain
+        'bytecode' only in the compiled code: certain (source parsing missed it, or the target is external)
+        'source'   the caller was compiled but the compiler has no such edge: usually a wrong name guess
+        null       no class file for the source side (e.g. tests when only main classes were given)
+  INVOKES.overloads   which overload(s) the call site binds to, e.g. "map(Path, String)"
+  (:Method).overloads, overloadCount   all overloads behind this one node, " | " separated
+
+Known gaps: overloaded methods are one :Method node (signature of one overload; see `overloads`
+with bytecode); calls through reflection, DI or generated code are missing; without bytecode,
+types from libraries/JDK are not nodes.
 
 Examples
   // who calls a method (type-resolved only), with call sites
@@ -66,6 +84,11 @@ Examples
   // who knows this file
   MATCH (p:Person)-[:AUTHORED]->(c:Commit)-[:TOUCHED]->(:File {path:$path})
   RETURN p.name, count(c) AS commits, max(c.authored_at) AS last ORDER BY commits DESC
+  // (bytecode) which of our methods end up in a JDK call, through any chain of calls
+  MATCH (m:Method)-[:INVOKES]->+(:Method {fqn:'java.lang.System.exit'}) RETURN DISTINCT m.fqn LIMIT 50
+  // (bytecode) callers of one specific overload
+  MATCH (c)-[r:INVOKES]->(:Method {fqn:'org.neo4j.io.pagecache.PageCache.map'})
+  WHERE r.overloads CONTAINS 'map(Path, String)' RETURN c.fqn, r.line
   // full-text over names and docs
   CALL db.index.fulltext.queryNodes('code_names', 'checkpoint AND lock') YIELD node, score
   RETURN labels(node), node.fqn, score LIMIT 20
@@ -76,8 +99,9 @@ INSTRUCTIONS = (
     "joined with its git history, queryable with full Cypher. Use it INSTEAD of grep/file reads "
     "to find where things are and what a change affects: `find` to locate a symbol, `usages` "
     "for callers/implementations/dependents, `cypher` for anything else (call `schema` once "
-    "first). Results give path:line so you can open exactly the right place. The graph is built "
-    "from source at index time; after larger edits it is stale until `codegraph index` is run.")
+    "first). Results give path:line so you can open exactly the right place. The graph is a "
+    "snapshot from index time: when files changed since, each answer ends with a [stale graph] "
+    "note naming them. Read those files directly, or call `refresh`.")
 
 TOOLS = [
     {'name': 'schema',
@@ -124,6 +148,12 @@ TOOLS = [
          'type': {'type': 'string', 'description': 'Type fqn or simple name.'},
          'limit': {'type': 'integer', 'description': 'Max subtypes listed (default 100).'}},
          'required': ['type']}},
+    {'name': 'refresh',
+     'description': 'Rebuild the graph from the current working tree (uncommitted edits '
+                    'included) in the background. Returns at once; answers keep coming from '
+                    'the old graph until the new one is swapped in, and say so. Use after '
+                    'edits when a [stale graph] note names files you need.',
+     'inputSchema': {'type': 'object', 'properties': {}}},
 ]
 
 
@@ -285,6 +315,84 @@ def table(cols, rows, cap=200, total_note=True):
 class Tools:
     def __init__(self, repo, p, db):
         self.repo, self.p, self.db = repo, p, db
+        self._st = (0, None)
+        self._last_auto = 0
+        # off | commit (default: rebuild when the checkout moved to another commit) | always
+        self.auto = os.environ.get('CODEGRAPH_AUTO_REFRESH', 'commit').lower()
+
+    # -- staleness
+    def meta(self):
+        try:
+            with open(self.p['meta']) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def running(self):
+        try:
+            with open(self.p['lock']) as f:
+                lk = json.load(f)
+            os.kill(lk['pid'], 0)
+            return lk
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def stale_state(self):
+        t, st = self._st
+        if st is None or time.time() - t > 3:
+            st = cg_stale.state(self.repo, self.meta())
+            self._st = (time.time(), st)
+        return st
+
+    def start_refresh(self):
+        if self.running():
+            return False
+        me = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'codegraph')
+        os.makedirs(self.p['base'], exist_ok=True)
+        with open(self.p['refresh_log'], 'w') as lg:
+            subprocess.Popen([me, 'refresh', self.repo], stdin=subprocess.DEVNULL, stdout=lg,
+                             stderr=lg, start_new_session=True)
+        return True
+
+    def took(self):
+        s = ((self.meta().get('timings') or {}).get('total_s'))
+        return f'about {s:.0f}s last time' if s else 'duration unknown'
+
+    def stale_note(self, text):
+        """The [stale graph] paragraph for an answer, starting a rebuild if configured."""
+        try:
+            st = self.stale_state()
+        except Exception:  # noqa: BLE001 - never fail an answer over the staleness check
+            return ''
+        if not st['stale']:
+            return ''
+        run = self.running()
+        if not run and (self.auto == 'always' or (self.auto == 'commit'
+                                                  and st['head'] != st['commit'])):
+            last = (self.meta().get('timings') or {}).get('total_s') or 60
+            if time.time() - self._last_auto > max(60, 3 * last):
+                self._last_auto = time.time()
+                if self.start_refresh():
+                    run = {'started': time.time()}
+        if run:
+            hint = (f'A rebuild is running ({time.time() - run["started"]:.0f}s so far, '
+                    f'{self.took()}); this note disappears when it is in.')
+        else:
+            hint = f'Call `refresh` to rebuild in the background ({self.took()}).'
+        mentioned = [f for f in st['files'] if f in text]
+        return cg_stale.describe(st, mentioned, hint)
+
+    def refresh(self, a):
+        run = self.running()
+        if run:
+            return (f'A rebuild is already running ({time.time() - run["started"]:.0f}s so '
+                    f'far, {self.took()}). Answers come from the old graph until it is in.')
+        self._st = (0, None)
+        st = self.stale_state()
+        self.start_refresh()
+        what = 'The graph was already current; rebuilding anyway. ' if not st['stale'] else ''
+        return (f'{what}Rebuild started in the background ({self.took()}). Answers keep '
+                'coming from the old graph, with a [stale graph] note, until it is swapped in.')
 
     # -- helpers
     def resolve(self, sym, kinds=('Type', 'Method', 'Field'), limit=25):
@@ -317,9 +425,13 @@ class Tools:
                 return k.lower()
         return (labels or ['?'])[0].lower()
 
+    @staticmethod
+    def at(path, line):
+        return f'{path}:{line}' if path else '(external: JDK/library, no source in this repo)'
+
     def fmt_candidates(self, rows):
         return '\n'.join(f'{self.kind_of(r[0])} {r[1]}{r[4] if "Method" in r[0] else ""}  '
-                         f'{r[2]}:{r[3]}' for r in rows)
+                         f'{self.at(r[2], r[3])}' for r in rows)
 
     def pick(self, sym, kinds):
         rows = self.resolve(sym, kinds)
@@ -401,8 +513,15 @@ class Tools:
             return err
         labels, fqn, path, line, sig, _ = row
         tf = '' if tests else 'AND NOT coalesce(c.isTest, false) AND NOT c.path CONTAINS "/test/" '
-        out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {path}:{line}']
+        out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
         P = {'f': fqn, 'limit': limit + 1}
+        over = False
+        if 'Method' in labels:
+            _, orow, _ = self.db.query(
+                'MATCH (m:Method {fqn:$f}) RETURN m.overloadCount, m.overloads', {'f': fqn})
+            if orow and (orow[0][0] or 0) > 1:
+                over = True
+                out.append(f'{orow[0][0]} overloads share this node: {orow[0][1]}')
 
         def section(title, q, cols_note=''):
             cols, rows, _ = self.db.query(q, P)
@@ -415,10 +534,17 @@ class Tools:
         if 'Method' in labels:
             n = section('Callers', f'''
                 MATCH (c)-[r:INVOKES]->(m:Method {{fqn:$f}}) WHERE true {tf}
-                WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf
+                WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
+                     collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov
                 RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, calls,
-                       CASE WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how
-                ORDER BY how DESC, caller LIMIT $limit''')
+                       CASE WHEN 'both' IN origins OR 'bytecode' IN origins THEN 'compiled'
+                            WHEN 'source' IN origins THEN 'unconfirmed'
+                            WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how
+                       {", reduce(s = '', o IN ov | s + CASE WHEN s = '' THEN '' ELSE ' | ' END + o) AS overload" if over else ''}
+                ORDER BY how = 'unconfirmed', how = 'name-match', caller LIMIT $limit''',
+                        '  [how: compiled = in the bytecode, certain; resolved = type-resolved '
+                        'from source; name-match = guess; unconfirmed = compiled caller without '
+                        'this call, likely wrong]')
             section('Callers through an overridden supertype method (dynamic dispatch may land here)',
                     f'''MATCH (m:Method {{fqn:$f}})-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
                 WHERE r.confidence >= 0.8 {tf}
@@ -466,11 +592,11 @@ class Tools:
 
     def hierarchy(self, a):
         limit = int(a.get('limit') or 100)
-        row, err = self.pick(a.get('type') or a.get('name') or '', ('Type',))
+        row, err = self.pick(a.get('type') or a.get('symbol') or a.get('name') or '', ('Type',))
         if err:
             return err
         labels, fqn, path, line, _, _ = row
-        out = [f'{self.kind_of(labels)} {fqn}  {path}:{line}']
+        out = [f'{self.kind_of(labels)} {fqn}  {self.at(path, line)}']
         cols, rows, _ = self.db.query('MATCH (t:Type {fqn:$f}) RETURN t.superTypes', {'f': fqn})
         if rows and rows[0][0]:
             out.append(f'declared supertypes (as written, includes library types): {rows[0][0]}')
@@ -479,7 +605,7 @@ class Tools:
             RETURN DISTINCT s.fqn AS supertype, min(length(p)) AS depth, s.artifact AS module,
                    s.path + ':' + toString(s.startLine) AS at ORDER BY depth, supertype''',
                                       {'f': fqn})
-        out.append(f'\nSupertypes in this repo ({len(rows)}):')
+        out.append(f'\nSupertypes ({len(rows)}):')
         if rows:
             out.append(table(cols, rows, 200, total_note=False))
         cols, rows, _ = self.db.query('''
@@ -535,6 +661,10 @@ def serve(repo, p, relate_bin):
                 text, is_err = fn(args), False
             except Exception as e:  # noqa: BLE001 - report every failure to the agent
                 text, is_err = f'Error: {e}', True
+            if name != 'refresh':
+                note = tools.stale_note(text)
+                if note:
+                    text += '\n\n' + note
             send({'jsonrpc': '2.0', 'id': mid,
                   'result': {'content': [{'type': 'text', 'text': text}], 'isError': is_err}})
         elif mid is not None:

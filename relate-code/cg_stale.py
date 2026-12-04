@@ -1,0 +1,99 @@
+"""Staleness: what changed in the repository since the graph was built.
+
+The graph is a snapshot of the working tree at index time (the indexer reads files,
+not commits). `snapshot` records that state; `state` compares it with now and names
+the source files whose content differs, so an answer can say exactly which of its
+rows to distrust.
+"""
+import os
+import subprocess
+
+SOURCE_EXT = ('.java', '.kt', '.kts', '.scala', '.groovy')
+
+
+def git(repo, *args, stdin=None):
+    try:
+        r = subprocess.run(['git', '-C', repo] + list(args), capture_output=True, text=True,
+                           input=stdin, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def differing(repo, commit):
+    """Source files whose working-tree content differs from `commit` (committed since,
+    staged, unstaged or untracked). None if git cannot tell."""
+    a = git(repo, 'diff', '--name-only', '-z', commit, '--')
+    b = git(repo, 'ls-files', '--others', '--exclude-standard', '-z')
+    if a is None or b is None:
+        return None
+    return sorted({p for p in (a + b).split('\0') if p.endswith(SOURCE_EXT)})
+
+
+def hashes(repo, paths):
+    """path -> content hash now ('' when the file is gone)."""
+    out = {p: '' for p in paths}
+    there = [p for p in paths if os.path.isfile(os.path.join(repo, p))]
+    if there:
+        r = git(repo, 'hash-object', '--stdin-paths', stdin='\n'.join(there) + '\n')
+        if r is not None:
+            out.update(zip(there, r.split()))
+    return out
+
+
+def snapshot(repo):
+    """Call right before indexing. Goes into meta.json."""
+    head = (git(repo, 'rev-parse', 'HEAD') or '').strip()
+    dirty = differing(repo, head) if head else None
+    return {'commit': head, 'dirty': hashes(repo, dirty or [])}
+
+
+def state(repo, meta):
+    """{'stale': bool, 'commit', 'head', 'behind', 'diverged', 'files': [...], 'unknown': bool}"""
+    commit = meta.get('commit') or ''
+    head = (git(repo, 'rev-parse', 'HEAD') or '').strip()
+    st = {'commit': commit, 'head': head, 'behind': 0, 'diverged': 0, 'files': [],
+          'unknown': False, 'stale': False}
+    if not commit or not head:
+        return st                                     # not a git repository: cannot tell
+    changed = differing(repo, commit)
+    if changed is None:                               # indexed commit is gone (gc, shallow)
+        st.update(unknown=True, stale=head != commit)
+        return st
+    was = meta.get('dirty') or {}
+    now = hashes(repo, sorted(set(changed) | set(was)))
+    st['files'] = sorted(p for p in now if p not in was or now[p] != was[p])
+    if head != commit:
+        st['behind'] = int((git(repo, 'rev-list', '--count', f'{commit}..{head}') or '0').strip() or 0)
+        st['diverged'] = int((git(repo, 'rev-list', '--count', f'{head}..{commit}') or '0').strip() or 0)
+    st['stale'] = bool(st['files'] or head != commit)
+    return st
+
+
+def describe(st, mentioned=None, refresh_hint=''):
+    """One paragraph for the end of an answer; '' when the graph is current."""
+    if not st.get('stale'):
+        return ''
+    parts = []
+    if st['head'] != st['commit']:
+        how = []
+        if st['behind']:
+            how.append(f"{st['behind']} commit(s) newer")
+        if st['diverged']:
+            how.append(f"{st['diverged']} indexed commit(s) not in it")
+        parts.append(f"indexed at {st['commit'][:10]}, the checkout is at {st['head'][:10]}"
+                     + (f" ({', '.join(how)})" if how else '')
+                     + '; newer commits are not in the git part of the graph')
+    if st.get('unknown'):
+        parts.append('the indexed commit is not in this clone, so changed files cannot be listed')
+    files = st['files']
+    if files:
+        shown = ', '.join(files[:12]) + (f', ... {len(files) - 12} more' if len(files) > 12 else '')
+        parts.append(f'{len(files)} source file(s) changed since indexing: {shown}')
+        if mentioned:
+            parts.append('THIS ANSWER uses ' + ', '.join(mentioned[:12])
+                         + ': line numbers, members and calls there may be off, read the file')
+        elif mentioned is not None:
+            parts.append('nothing in this answer comes from those files, but calls or types '
+                         'added in them are missing')
+    return '[stale graph] ' + '. '.join(parts) + '.' + (' ' + refresh_hint if refresh_hint else '')

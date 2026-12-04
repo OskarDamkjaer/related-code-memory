@@ -40,7 +40,7 @@ codegraph install      # writes .mcp.json so Claude Code starts the MCP server
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 
-The agent gets five tools:
+The agent gets six tools:
 
 | Tool | For |
 | --- | --- |
@@ -49,6 +49,7 @@ The agent gets five tools:
 | `find` | locate a type/method/field by name, `Type.member`, fqn or free text |
 | `usages` | callers / implementors / dependents / readers+writers of a symbol |
 | `hierarchy` | all supertypes and subtypes of a type |
+| `refresh` | rebuild the graph in the background after edits |
 
 You can use the same graph yourself, at the same time as the agent:
 
@@ -56,7 +57,8 @@ You can use the same graph yourself, at the same time as the agent:
 codegraph query "MATCH (t:Type {name:'StorageEngine'})<-[:IMPLEMENTS|EXTENDS]-+(i) RETURN i.fqn, i.artifact"
 codegraph shell        # interactive Cypher
 codegraph serve        # Bolt on 7687 + HTTP on 7474: open Neo4j Browser against it
-codegraph status       # which commit is indexed, is it stale
+codegraph status       # which commit is indexed, which files changed since
+codegraph refresh      # rebuild with the options used last time
 ```
 
 Everything opens the store read-only (Relate takes no lease for read-only
@@ -81,6 +83,51 @@ process holds the graph in memory (about 1.2 GB for neo4j/neo4j).
 git part has the same shape Relate's own `git-to-graph` importer writes
 (`Person.email`, `Commit.sha`, `File.path`, `CO_CHANGED.count`).
 
+## Bytecode (optional)
+
+```bash
+mvn -q -DskipTests package          # or gradle assemble: anything that leaves class files
+codegraph index                     # finds target/classes and build/classes by itself
+codegraph index --bytecode ~/jars   # or point it at jars / class directories
+codegraph index --bytecode          # bare flag: no bytecode
+```
+
+When class files are there, `javap` (from the JDK) reads them and the graph
+gets what source parsing cannot give and grep cannot find:
+
+- **Certainty.** Every call, instantiation, field access and supertype edge
+  carries `origin`: `both` (source and compiler agree), `bytecode` (only the
+  compiler saw it), `source` (the compiler does not have it: usually a wrong
+  name guess). On neo4j, calls from compiled Java go from 88% to 100% of what
+  the compiler emitted.
+- **The JDK and libraries.** `(:Type:External)` and `(:Method:External)` nodes
+  for what your code extends, implements, calls or instantiates. "Which of our
+  methods can reach `FileChannel.force`", "who implements
+  `java.lang.AutoCloseable`", "where do we call `System.exit`".
+- **Overloads.** `INVOKES.overloads` says which overload a call site binds to;
+  `Method.overloads` lists them.
+- **What the compiler added.** Calls in lambdas and anonymous classes are
+  attributed to the enclosing method; Scala and Kotlin calls are resolved by
+  the compiler instead of by name.
+
+The class files must come from the indexed commit; codegraph does not check.
+
+## Staleness
+
+The graph is a snapshot of the working tree at index time, uncommitted edits
+included. `meta.json` records the commit and a content hash of every file that
+was dirty, so codegraph knows exactly which source files differ now.
+
+- Every MCP answer ends with a `[stale graph]` note when something changed:
+  the indexed commit against the checkout, the changed files, and which of
+  them this particular answer uses. No note means the answer is current.
+- `refresh` (MCP tool) or `codegraph refresh` rebuilds in the background.
+  Readers keep the old graph until the new one is swapped in.
+- The MCP server starts a rebuild by itself when the checkout moves to another
+  commit (pull, checkout, commit). `CODEGRAPH_AUTO_REFRESH=always` also
+  rebuilds after uncommitted edits, `off` never does.
+- A rebuild is a full rebuild: REFRESH_COST.
+
 ## Architecture rules
 
 A rule is a Cypher file that returns the violations. Put rules in
@@ -97,14 +144,13 @@ codegraph check        # exit code 1 if any rule returns rows
   precision, `READS`/`WRITES` about 65% at 85%. Details in FINDINGS.md.
 - `INVOKES.strategy` says how a call was resolved: `lsp_*` is type-resolved
   (99% right), `suffix_match` is a name guess (30 to 60% right).
-- Overloaded methods are one `:Method` node; calls to any overload point at it.
+- Overloaded methods are one `:Method` node; calls to any overload point at it
+  (with bytecode, `overloads` tells them apart).
 - Scala calls are matched by name (the indexer has no Scala type resolver).
 - Commit counts from the graph can be slightly higher than `git log -- <path>`:
   the graph has every non-merge commit, git simplifies history per path.
-- Source-level only: no reflection, dependency injection or generated code,
-  and library/JDK types are not nodes.
+- No reflection or dependency injection. Without bytecode also no generated
+  code, and library/JDK types are not nodes.
 - `INVOKES.line` is the first call site per caller/callee pair.
-- The graph is a snapshot. Re-run `codegraph index` after pulling or after
-  larger edits (it always rebuilds; about 2 minutes on neo4j).
 - Kotlin goes through the same path as Java but has not been tested on a
   large Kotlin codebase.

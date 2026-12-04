@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """codegraph - a code graph of a (JVM) repository in Relate.
 
-  codegraph index [REPO]        build / refresh the graph        (.codegraph/ in the repo)
+  codegraph index [REPO]        build the graph                  (.codegraph/ in the repo)
+  codegraph refresh [REPO]      rebuild with the options used last time (--if-stale: only when needed)
   codegraph mcp [REPO]          MCP server on stdio for coding agents
   codegraph query [REPO] CYPHER run one read-only Cypher statement
   codegraph shell [REPO]        interactive read-only Cypher shell
@@ -92,7 +93,33 @@ def paths(repo):
     base = os.environ.get('CODEGRAPH_HOME') or os.path.join(repo, STORE_DIR)
     return {'base': base, 'graph': os.path.join(base, 'graph'),
             'meta': os.path.join(base, 'meta.json'), 'cbm': os.path.join(base, 'indexer'),
-            'csv': os.path.join(base, 'csv'), 'rules': os.path.join(base, 'rules')}
+            'csv': os.path.join(base, 'csv'), 'rules': os.path.join(base, 'rules'),
+            'lock': os.path.join(base, 'index.lock'),
+            'refresh_log': os.path.join(base, 'refresh.log')}
+
+
+def index_running(p):
+    """{'pid', 'started'} of a live index run for this store, else None."""
+    try:
+        with open(p['lock']) as f:
+            lk = json.load(f)
+        os.kill(lk['pid'], 0)
+        return lk
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def refresh_argv(repo, meta):
+    o = (meta or {}).get('options') or {}
+    argv = [repo, '--mode', o.get('mode') or 'full',
+            '--min-cochange', str(o.get('min_cochange') or 2)]
+    if o.get('no_git'):
+        argv.append('--no-git')
+    if o.get('max_commits'):
+        argv += ['--max-commits', str(o['max_commits'])]
+    if o.get('bytecode') is not None:
+        argv += ['--bytecode'] + list(o['bytecode'])
+    return argv
 
 
 def read_meta(repo):
@@ -141,6 +168,16 @@ def cmd_index(argv):
     p = paths(repo)
     relate, cbm = find_relate(), find_cbm()
     os.makedirs(p['base'], exist_ok=True)
+    import cg_stale
+    running = index_running(p)
+    if running:
+        die(f'an index run is already in progress (pid {running["pid"]}, started '
+            f'{time.time() - running["started"]:.0f}s ago)', 3)
+    with open(p['lock'], 'w') as f:
+        json.dump({'pid': os.getpid(), 'started': time.time()}, f)
+    import atexit
+    atexit.register(lambda: os.path.exists(p['lock']) and os.remove(p['lock']))
+    snap = cg_stale.snapshot(repo)       # before the indexer reads the files
     ignore = os.path.join(p['base'], '.gitignore')
     if not os.path.exists(ignore):
         with open(ignore, 'w') as f:
@@ -212,11 +249,16 @@ def cmd_index(argv):
     if not a.keep_csv:
         shutil.rmtree(p['csv'], ignore_errors=True)
     meta = {'repo': repo, 'indexed_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
-            'commit': head_sha(repo), 'nodes': report.get('nodes'),
+            'commit': snap['commit'], 'dirty': snap['dirty'],
+            'options': {'no_git': a.no_git, 'max_commits': a.max_commits,
+                        'min_cochange': a.min_cochange, 'mode': a.mode,
+                        'bytecode': a.bytecode},
+            'bytecode_inputs': len(bc), 'nodes': report.get('nodes'),
             'relationships': report.get('relationships'),
             'nodes_by_label': report.get('nodes_by_label'),
             'relationships_by_type': report.get('relationships_by_type'),
-            'timings': timings, 'export_stats': dict(ex.stats), 'git': not a.no_git}
+            'timings': dict(timings, total_s=round(time.time() - t0, 1)),
+            'export_stats': dict(ex.stats), 'git': not a.no_git}
     with open(p['meta'], 'w') as f:
         json.dump(meta, f, indent=1)
     os.makedirs(p['rules'], exist_ok=True)
@@ -264,13 +306,28 @@ def cmd_status(argv):
     meta = read_meta(repo)
     if not meta:
         die(f'no graph for {repo} yet. Run: codegraph index')
-    head = head_sha(repo)
-    meta['head'] = head
-    meta['stale'] = bool(head and head != meta.get('commit'))
-    meta.pop('nodes_by_label', None)
-    meta.pop('relationships_by_type', None)
-    meta.pop('export_stats', None)
+    import cg_stale
+    st = cg_stale.state(repo, meta)
+    for k in ('nodes_by_label', 'relationships_by_type', 'export_stats', 'dirty'):
+        meta.pop(k, None)
+    meta.update(head=st['head'], stale=st['stale'], commits_behind=st['behind'],
+                changed_files=st['files'], index_running=bool(index_running(paths(repo))))
     print(json.dumps(meta, indent=1))
+    if st['stale']:
+        print(cg_stale.describe(st, refresh_hint='Run: codegraph refresh'), file=sys.stderr)
+
+
+def cmd_refresh(argv):
+    """Rebuild with last time's options. Readers keep the old graph until the swap."""
+    if_stale = '--if-stale' in argv
+    repo, _ = split_repo_arg([x for x in argv if x != '--if-stale'])
+    meta = read_meta(repo)
+    if if_stale and meta:
+        import cg_stale
+        if not cg_stale.state(repo, meta)['stale']:
+            log('graph is current')
+            return
+    cmd_index(refresh_argv(repo, meta))
 
 
 # ---------------------------------------------------------------------- rules
@@ -342,7 +399,8 @@ def main():
         cg_mcp.serve(repo, paths(repo), find_relate())
         return
     fn = {'index': cmd_index, 'query': cmd_query, 'shell': cmd_shell, 'serve': cmd_serve,
-          'check': cmd_check, 'install': cmd_install, 'status': cmd_status}.get(cmd)
+          'check': cmd_check, 'install': cmd_install, 'status': cmd_status,
+          'refresh': cmd_refresh}.get(cmd)
     if not fn:
         die(f'unknown command {cmd!r}. Try: codegraph --help', 2)
     fn(argv)
