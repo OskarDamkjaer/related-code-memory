@@ -8,7 +8,10 @@ main files it changed against the ones the real commit changed. One run per cell
 indication, not a measurement.
 
 usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet;
-       SETUPS env, default baseline,graph; `hook` = graph plus `install --hook`)
+       SETUPS env, default baseline,graph; `hook` = graph plus `install --hook`;
+       TESTS_OK=1: the agent may and should update tests;
+       COMPILE_WT=path: a worktree at SHA^ already built with `mvn test-compile` for the
+       touched modules; the agent's diff is compiled there and errors counted)
 """
 import json
 import os
@@ -33,6 +36,41 @@ def main_files(repo, rev_range):
     return sorted(f for f in out if f.endswith(('.java', '.scala')) and '/test/' not in f)
 
 
+MVN = ['mvn', '-o', '-B', '-T', '4', '-Dlicense.skip=true', '-Dcheckstyle.skip=true',
+       '-Dspotless.check.skip=true', '-Dspotless.apply.skip=true', '-Dmaven.javadoc.skip=true',
+       '-Denforcer.skip=true', '-DskipTests']
+
+
+def modules(paths):
+    return sorted({p.split('/src/')[0] for p in paths if '/src/' in p})
+
+
+def compile_errors(repo, sha, diff, out):
+    """Apply the agent's diff to COMPILE_WT (a worktree at sha^ already built with
+    test-compile for the modules the real commit touched) and count compile errors over
+    those modules and the ones the agent touched. Reverted afterwards."""
+    cw = os.environ['COMPILE_WT']
+    real = sh('git', 'diff', '--name-only', sha + '^', sha, cwd=repo).stdout.split()
+    touched = [l[6:] for l in diff.splitlines() if l.startswith('+++ b/')]
+    mods = modules(real + touched)
+    with open(os.path.join(out, 'agent.diff')) as f:
+        ok = subprocess.run(['git', 'apply', '--whitespace=nowarn'], cwd=cw, stdin=f,
+                            capture_output=True, text=True)
+    if ok.returncode != 0:
+        return f'diff did not apply: {ok.stderr[:200]}'
+    try:
+        r = subprocess.run(MVN + ['-pl', ','.join(mods), '-am', 'test-compile'], cwd=cw,
+                           capture_output=True, text=True, timeout=3600)
+        with open(os.path.join(out, 'compile.log'), 'w') as f:
+            f.write(r.stdout[-200000:])
+        errs = sorted({l for l in r.stdout.splitlines()
+                       if l.startswith('[ERROR]') and '.java:[' in l})
+        return len(errs) if errs or r.returncode == 0 else f'build failed, exit {r.returncode}'
+    finally:
+        sh('git', 'checkout', '-q', '--', '.', cwd=cw)
+        sh('git', 'clean', '-fdq', cwd=cw)
+
+
 def run(repo, work, sha, setup):
     wt = os.path.join(work, f'{sha[:10]}-{setup}')
     out = os.path.join(work, 'results', f'{sha[:10]}-{setup}')
@@ -52,9 +90,15 @@ def run(repo, work, sha, setup):
     with open(mcp, 'w') as f:
         json.dump(cfg, f)
     msg = sh('git', 'show', '-s', '--format=%s%n%n%b', sha, cwd=repo).stdout.strip()
-    prompt = (f'Task for this repository (neo4j):\n\n{msg}\n\nMake the change in the main '
-              '(non-test) sources. Do not build and do not run tests. When done, reply with a '
-              'short summary of the files you changed and why.')
+    if os.environ.get('TESTS_OK'):
+        prompt = (f'Task for this repository (neo4j):\n\n{msg}\n\nMake the change, and update '
+                  'every caller, tests included, so that the code compiles. Do not build and do '
+                  'not run tests. When done, reply with a short summary of the files you changed '
+                  'and why.')
+    else:
+        prompt = (f'Task for this repository (neo4j):\n\n{msg}\n\nMake the change in the main '
+                  '(non-test) sources. Do not build and do not run tests. When done, reply with a '
+                  'short summary of the files you changed and why.')
     allowed = ALLOWED + (['mcp__codegraph'] if setup != 'baseline' else [])
     cmd = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose',
            '--model', MODEL, '--max-turns', '120', '--mcp-config', mcp, '--strict-mcp-config',
@@ -81,14 +125,20 @@ def run(repo, work, sha, setup):
     real = main_files(repo, [sha + '^', sha])
     sh('git', 'add', '-A', cwd=wt)
     got = main_files(wt, ['--cached', sha + '^'])
+    diff = sh('git', 'diff', '--cached', '--binary', sha + '^', '--', '.',
+              ':(exclude).codegraph', ':(exclude).claude', ':(exclude).mcp.json',
+              ':(exclude)CLAUDE.md', cwd=wt).stdout
     sh('git', 'reset', '-q', cwd=wt)
+    with open(os.path.join(out, 'agent.diff'), 'w') as f:
+        f.write(diff)
+    errors = compile_errors(repo, sha, diff, out) if os.environ.get('COMPILE_WT') else None
     row = {'sha': sha[:10], 'setup': setup, 'cost': round(result.get('total_cost_usd') or 0, 2),
            'turns': result.get('num_turns'), 'wall_s': round(wall),
            'tool_calls': sum(tools.values()),
            'graph_calls': sum(v for k, v in tools.items() if k.startswith('mcp__codegraph')),
            'graph_tools': {k.split('__')[-1]: v for k, v in tools.items()
                            if k.startswith('mcp__codegraph')},
-           'hook_msgs': hook_msgs, 'real_files': len(real), 'found': len(set(real) & set(got)),
+           'hook_msgs': hook_msgs, 'compile_errors': errors, 'real_files': len(real), 'found': len(set(real) & set(got)),
            'extra': len(set(got) - set(real)), 'missed': sorted(set(real) - set(got)),
            'answer': (result.get('result') or '')[:1500]}
     with open(os.path.join(out, 'row.json'), 'w') as f:
