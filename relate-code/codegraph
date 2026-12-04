@@ -8,7 +8,7 @@
   codegraph shell [REPO]        interactive read-only Cypher shell
   codegraph serve [REPO]        Bolt + HTTP for Neo4j Browser / drivers (read-only)
   codegraph check [REPO]        run architecture rules (.codegraph/rules/*.cypher)
-  codegraph install [REPO]      register the MCP server with Claude Code (.mcp.json)
+  codegraph install [REPO]      register the MCP server (.mcp.json) and tell the agent to use it (CLAUDE.md)
   codegraph status [REPO]       what is indexed, and is it stale
   codegraph stats [REPO]        MCP tool calls so far: count, errors, time, answer size
 
@@ -403,7 +403,47 @@ def cmd_check(argv):
 
 
 # -------------------------------------------------------------------- install
+STEER_BEGIN, STEER_END = '<!-- codegraph:begin -->', '<!-- codegraph:end -->'
+STEER = """## Code graph
+
+This repository has a code graph, the MCP server `codegraph`: types, methods,
+calls, inheritance, module dependencies and git history, queryable with Cypher.
+Explore through it first:
+
+- Where something is, or what a name refers to: `find`.
+- Who calls, implements, overrides or depends on something: `usages`, `hierarchy`.
+- Anything over several hops, across modules, or about history (who changed
+  it, what changes together with it): `cypher`. Call `schema` once first.
+- Before changing a signature or moving or deleting a type or method: `usages`
+  on it, so that no caller is missed.
+- After editing: `impact` lists what the diff reaches and which tests cover it.
+
+Use grep and file reads to search for strings (messages, config keys, comments)
+and to read the code the graph points to. When an answer ends with
+`[stale graph]`, read the files it names or call `refresh`.
+"""
+
+
+def steer_file(path):
+    """Put the instruction block into a project instruction file, replacing an older one."""
+    block = f'{STEER_BEGIN}\n{STEER}{STEER_END}\n'
+    old = open(path).read() if os.path.exists(path) else ''
+    if STEER_BEGIN in old and STEER_END in old:
+        new = old[:old.index(STEER_BEGIN)] + block + old[old.index(STEER_END) + len(STEER_END):].lstrip('\n')
+    else:
+        new = old + ('\n' if old and not old.endswith('\n\n') else '') + block
+    if new != old:
+        with open(path, 'w') as f:
+            f.write(new)
+    return new != old
+
+
 def cmd_install(argv):
+    if '--print-instructions' in argv:
+        print(STEER, end='')
+        return
+    no_steer = '--no-instructions' in argv
+    argv = [x for x in argv if x != '--no-instructions']
     repo, _ = split_repo_arg(argv)
     me = os.path.join(HERE, 'codegraph')
     cfg_path = os.path.join(repo, '.mcp.json')
@@ -420,6 +460,13 @@ def cmd_install(argv):
         f.write('\n')
     print(f'wrote {cfg_path} (Claude Code picks it up on next start).\n'
           f'Other MCP clients: command `{me}`, args ["mcp", "{repo}"].')
+    if not no_steer:
+        # agents keep to grep and file reads unless the project tells them otherwise
+        files = [f for f in ('CLAUDE.md', 'AGENTS.md') if os.path.exists(os.path.join(repo, f))]
+        for f in files or ['CLAUDE.md']:
+            did = steer_file(os.path.join(repo, f))
+            print(f'{"wrote" if did else "kept"} the "Code graph" instructions in {f} '
+                  '(tells the agent to explore through the graph first; --no-instructions to skip).')
 
 
 def main():

@@ -25,8 +25,11 @@ MODEL = os.environ.get('MODEL', 'sonnet')
 # NOSHELL=1: the agent has no Bash in any setup (search and read tools only), to see what
 # the graph is worth to an agent that cannot script grep/awk/git itself
 NOSHELL = os.environ.get('NOSHELL') == '1'
+# STEER=1: the codegraph setups also get the project instructions `codegraph install` writes
+STEER = os.environ.get('STEER') == '1'
 RESULTS = os.environ.get('RESULTS', os.path.join(
-    WORK, 'results' + ('' if MODEL == 'sonnet' else '-' + MODEL) + ('-noshell' if NOSHELL else '')))
+    WORK, 'results' + ('' if MODEL == 'sonnet' else '-' + MODEL) + ('-noshell' if NOSHELL else '')
+    + ('-steer' if STEER else '')))
 CODEGRAPH = os.path.join(ROOT, 'relate-code', 'codegraph')
 CBM = os.environ.get('CBM') or os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
 SETUPS = ['baseline', 'cbm', 'codegraph']
@@ -163,9 +166,13 @@ def run_one(task, setup, max_turns, force=False):
     if NOSHELL:
         allowed.remove('Bash')
         blocked += ',Bash'
+    steer = None
     if setup != 'baseline':
         server = 'codegraph' if setup.startswith('codegraph') else setup
         prompt += GRAPH_HINT.format(name=server)
+        if STEER and server == 'codegraph':
+            # what `codegraph install` writes into CLAUDE.md, given as project instructions
+            steer = sh([CODEGRAPH, 'install', '--print-instructions']).stdout
         allowed.append(f'mcp__{server}')
     cmd = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose',
            '--model', MODEL, '--max-turns', str(max_turns),
@@ -173,6 +180,8 @@ def run_one(task, setup, max_turns, force=False):
            '--permission-mode', 'acceptEdits',
            '--allowedTools', ','.join(allowed),
            '--disallowedTools', blocked]
+    if steer:
+        cmd += ['--append-system-prompt', steer]
     t0 = time.time()
     log(f'{task["id"]}/{setup}: start')
     with open(os.path.join(d['out'], 'transcript.jsonl'), 'w') as out, \

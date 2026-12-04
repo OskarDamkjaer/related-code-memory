@@ -35,10 +35,17 @@ ln -s "$PWD/relate-code/codegraph" ~/.local/bin/codegraph
 ```bash
 cd ~/src/neo4j
 codegraph index        # ~2 min for neo4j/neo4j (13k files, 71k commits)
-codegraph install      # writes .mcp.json so Claude Code starts the MCP server
+codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
+                       # and a "Code graph" section in CLAUDE.md
 ```
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
+
+The CLAUDE.md section matters. An agent keeps to grep and file reads unless
+the project tells it otherwise: in the evaluation, a one-line hint was not
+enough for it to call the graph even once on code changes. The section says
+when to use which tool (also written to AGENTS.md if the repository has one;
+`--no-instructions` skips it, `--print-instructions` shows it).
 
 The agent gets seven tools:
 

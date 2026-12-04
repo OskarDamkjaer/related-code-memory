@@ -292,10 +292,11 @@ the graph as with it, and on the code-change tasks never called a graph tool.
 That says as much about habit as about the graph: an agent uses its built-in
 tools unless it is told otherwise. In real use someone will tell it.*
 
-**Point the agent at the graph.** So far every setup got the same neutral
-prompt. That measures whether an agent discovers the graph on its own, which
-is not how the colleague would use it. From now on the Relate setup gets what
-a user would put in their project instructions: explore through the graph
+**Point the agent at the graph.** So far the graph setups got one sentence
+at the end of the task ("prefer it over grep and file reads"). That was not
+enough to change what the agent does, and it is not how the colleague would
+use it. From now on the Relate setup gets what a user would put in their
+project instructions: a short working method, explore through the graph
 first, fall back to grep and file reads. Something like this:
 
 - `codegraph install` writes that instruction next to the MCP registration,
