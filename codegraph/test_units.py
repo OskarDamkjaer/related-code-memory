@@ -225,9 +225,7 @@ def test_git_log_cache():
         ex = cg_export.Exporter.__new__(cg_export.Exporter)
         ex.repo, ex.max_commits, ex.stats = d, 0, Counter()
         ex.git_cache = os.path.join(d, '.cache')
-        full = lambda: cg_export.git(d, 'log', '--no-merges', '--no-color', '--no-ext-diff',
-                                     '--no-textconv', '--name-only',
-                                     '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s')
+        full = lambda: cg_export.git(d, *cg_export.GIT_LOG_ARGS)
         assert ex.git_log() == full()
         commit('c')
         assert ex.git_log() == full() and ex.stats['git_log_new_only'] == 1
@@ -235,6 +233,26 @@ def test_git_log_cache():
         run('git', 'reset', '-q', '--hard', 'HEAD~2')        # history rewritten
         commit('d')
         assert ex.git_log() == full()
+
+
+def test_git_renames():
+    """Older commits count for the file's current path; a re-created path is a new file."""
+    import cg_export
+    from collections import Counter
+    ex = cg_export.Exporter.__new__(cg_export.Exporter)
+    ex.stats = Counter()
+    alias = {}
+    log = [                                  # newest first
+        'M\tsrc/b/C.java',
+        'A\tsrc/a/C.java',                  # a new file where C used to be
+        'R100\tsrc/a/C.java\tsrc/b/C.java',
+        'M\tsrc/a/C.java\nM\tother.txt',
+        'R090\tsrc/old/C.java\tsrc/a/C.java',
+        'M\tsrc/old/C.java',
+    ]
+    got = [ex.current_paths(b, alias) for b in log]
+    assert got == [['src/b/C.java'], ['src/a/C.java'], ['src/b/C.java'],
+                   ['src/b/C.java', 'other.txt'], ['src/b/C.java'], ['src/b/C.java']], got
 
 
 def test_scala_bases():

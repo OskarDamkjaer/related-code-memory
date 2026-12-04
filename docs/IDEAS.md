@@ -112,21 +112,6 @@ About half of the calls (ktor: 52% found, 71% right). Needs real type
 resolution in the indexer's Kotlin resolver. Lower priority than Scala until
 a Kotlin user shows up.
 
-## Git history
-
-### File history across renames
-
-README limit: commit counts per file can differ from `git log -- <path>`.
-The bigger gap behind it: `TOUCHED` is per path, so a file that was moved
-(neo4j moves packages often) has its history split between two `File`
-nodes, and "who changed this" or "what changes with this" stops at the
-move.
-
-First step: read the log with `--name-status -M` and add
-`(:File)-[:RENAMED_FROM]->(:File)` or merge the old path's commits into the
-current file. Check on neo4j how many current files have history under
-another path.
-
 ## Usefulness
 
 ### Harder tasks on neo4j and a Scala project

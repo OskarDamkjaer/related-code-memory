@@ -160,6 +160,11 @@ def parse_source(repo, fi):
                 fi.imports[alias or name.rsplit('.', 1)[-1]] = name
 
 
+GIT_LOG_VERSION = 'v2'          # cache format: --name-status with rename detection
+GIT_LOG_ARGS = ['log', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
+                '--name-status', '-M', '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s']
+
+
 def git(repo, *args):
     return subprocess.run(['git', '-C', repo, '-c', 'core.quotepath=off', '-c',
                            'log.showSignature=false', '--no-pager', *args],
@@ -1158,8 +1163,7 @@ class Exporter:
         """`git log` of HEAD in the format write_git parses. With a cache, only the commits
         that are new since the cached head are read: on neo4j the full log takes about
         13 s, the commits of a pull well under one."""
-        args = ['log', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
-                '--name-only', '--format=%x1e%H%x1f%aN%x1f%aE%x1f%aI%x1f%s']
+        args = list(GIT_LOG_ARGS)
         if self.max_commits or not self.git_cache:
             if self.max_commits:
                 args.append(f'--max-count={self.max_commits}')
@@ -1168,8 +1172,11 @@ class Exporter:
         old_head, cached = None, ''
         try:
             with open(self.git_cache, encoding='utf-8') as f:
-                old_head = f.readline().strip()
-                cached = f.read()
+                ver, _, old_head = f.readline().strip().partition(' ')
+                if ver == GIT_LOG_VERSION:
+                    cached = f.read()
+                else:
+                    old_head = None                 # other format: read from scratch
         except OSError:
             pass
         if old_head == head:
@@ -1186,9 +1193,34 @@ class Exporter:
         raw = new + cached if new is not None else git(self.repo, *args)
         tmp = self.git_cache + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
-            f.write(head + '\n' + raw)
+            f.write(f'{GIT_LOG_VERSION} {head}\n' + raw)
         os.replace(tmp, self.git_cache)
         return raw
+
+    def current_paths(self, body, alias):
+        """Paths a commit touched, each under the name the file has now. The log is read
+        newest first: a rename old -> new makes older commits on `old` count for the file
+        that `new` became; a file added at `p` ends the aliasing of `p` for older commits
+        (whatever was at `p` before is another file)."""
+        out, renames = [], []
+        for line in body.split('\n'):
+            f = line.split('\t')
+            if len(f) < 2:
+                continue
+            st = f[0][:1]
+            if st in 'RC' and len(f) == 3:
+                p = f[2]
+                if st == 'R':
+                    renames.append((f[1], p))
+            else:
+                p = f[1]
+            out.append(alias.get(p, p))
+            if st == 'A':
+                alias.pop(p, None)
+        for old_p, new_p in renames:
+            alias[old_p] = alias.get(new_p, new_p)
+            self.stats['git_renames'] += 1
+        return out
 
     def write_git(self):
         if not self.with_git:
@@ -1212,13 +1244,14 @@ class Exporter:
         wc = csv.writer(fc)
         wc.writerow([':ID', 'sha', 'subject', 'authored_at:datetime', 'files_changed:int'])
         ncommits = 0
+        alias = {}               # path in older commits -> the file's current path
         for rec in raw.split('\x1e')[1:]:
             head, _, body = rec.partition('\n')
             parts = head.split('\x1f')
             if len(parts) < 5:
                 continue
             sha, an, ae, ad, subj = parts[0], parts[1], parts[2], parts[3], parts[4]
-            paths = [p for p in body.split('\n') if p.strip()]
+            paths = self.current_paths(body, alias)
             ae = ae or an or 'unknown'
             if ae not in persons:
                 persons[ae] = an   # newest first: keeps the newest name

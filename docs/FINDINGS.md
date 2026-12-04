@@ -850,6 +850,19 @@ or jar's mtime against the source file's, with one second of slack: a
 checkout that rewrites a file without changing it also counts as newer, which
 only costs that file its compiled edges until the next build.
 
+### File history across renames (2026-12-04)
+
+`TOUCHED` used to be per path, so a moved file's history stopped at the
+move. On neo4j 6,075 of 12,520 current source files (49%) have history under
+older paths, and more file changes sat under old paths (178k) than under
+current ones (169k). The git log is now read with `--name-status -M` and each
+change is counted for the file's current path, following rename chains; a
+path re-created after a rename is a new file. Five files checked against
+`git log --follow`: same commit counts (e.g. `RelationshipRecordFormat.java`
+9 -> 42). Kept co-change pairs went from 407,740 to 435,046; 35k `File`
+nodes for old paths are gone. The first log with rename detection takes
+about 17 s on neo4j instead of 13; after that the git log cache applies.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

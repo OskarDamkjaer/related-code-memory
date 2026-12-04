@@ -265,8 +265,9 @@ All optional.
   of the calls (Kotlin, measured on ktor: 52% found, 71% right; Scala calls
   are matched by name only). With class files, 94 to 99% of the compiler's
   calls land on a source node.
-- Commit counts from the graph can be slightly higher than `git log -- <path>`:
-  the graph has every non-merge commit, git simplifies history per path.
+- A file's history follows renames, like `git log --follow`; commits are
+  every non-merge commit, so counts can be slightly higher than plain
+  `git log -- <path>`, which simplifies history per path.
 - No reflection or dependency injection. Without bytecode also no generated
   code, and library/JDK types are not nodes.
 - `INVOKES.line` is the first call site per caller/callee pair.

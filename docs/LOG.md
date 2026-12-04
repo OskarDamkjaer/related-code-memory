@@ -84,3 +84,12 @@ Read this first after a context compaction.
   version without the pattern rule: 77%).
 - Scala calls 36 -> 38% found. Remaining misses are parameterless members
   and name guesses that need types. Stopped; SemanticDB went to NEW_IDEAS.
+
+## 7. File history across renames: done (from the README limits ideas)
+
+- 49% of neo4j's current source files had history under older paths.
+  `Exporter.current_paths` maps every change to the file's current path
+  (newest-first log, rename chains, re-created paths are new files). Git
+  log cache format v2 (`--name-status -M`). Matches `git log --follow` on
+  5 of 5 files checked. Test `test_git_renames`.
+- Profiling of the 74 s export was interrupted by the user; not resumed yet.
