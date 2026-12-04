@@ -394,6 +394,24 @@ run-to-run variation, not the graph. Same conclusion as on the small tasks,
 now on changes that span modules: steering by CLAUDE.md does not get the
 graph used. One run per cell.
 
+### Return types of a file's own methods (2026-12-04)
+
+Bucketing the Java calls that source misses on neo4j (source-only graph
+against the bytecode graph of the same commit, pairs between source nodes,
+one run): 11.1% missing, of which `var x = f(); x.m()` 31% and `f().m()` 22%.
+A repro showed the cause for part of it: a method declared in the file being
+resolved had its return type read without the file's imports (the cross-file
+routes register the file before reading its imports), so `Cfg make()` with
+`import b.Cfg` had an unknown return type and every call on its result fell
+back to a name guess (`make().size()` came out `unique_name`, `config.build()`
+`suffix_match`). The indexer now resolves those return types once the imports
+are read (`java_fix_local_returns` in `internal/cbm/lsp/java_lsp.c`).
+
+neo4j with bytecode, merge counters, before and after: Java calls found
+88.8% -> 89.7%, confirmed 97.2% -> 97.6%; `lsp_type_dispatch` +3,071 edges,
+`suffix_match` -1,148, `unique_name` -294. Source only: missing pairs 11.1%
+-> 10.2%. What remains in those buckets is in NEW_IDEAS.
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code

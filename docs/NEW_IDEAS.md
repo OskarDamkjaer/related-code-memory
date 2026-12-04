@@ -24,22 +24,21 @@ call in the class file and the merge turns it into READS when the callee is
 an accessor. The source graph has neither. Probably follows from the
 SemanticDB idea; not worth a text heuristic.
 
-## Java calls on the result of another call
+## Java calls on the result of another call: what is left
 
-Of 3,000 sampled Java calls only the compiler has (neo4j), 81% have the
-callee's name followed by `(` on the call line, so the parser saw the call
-and could not resolve it. Samples: `getDependencyResolver().resolveDependency(...)`,
-AssertJ chains (`assertThat(x).hasStatus(...)`), `code().serialize()`,
-Mockito's generic `when(reader).readMap()`, and unqualified calls to
-inherited helpers (`next(current++)`). 12% are on lines with a lambda or a
-method reference.
+Partly done (FINDINGS, "Return types of a file's own methods"). Source only
+against bytecode on neo4j, the 25,519 compiler call pairs source still
+misses (10.2%): `var.call` 34%, call on a call's result 20%, constructor 16%,
+callee name not on the line 12%, unqualified 12%. Samples of the first two:
+Mockito and AssertJ generics that return their argument (`verify(dumper).dump`,
+`inOrder.verify(locks).releaseExclusive`, `assertThat(x).hasStatus`), lambda
+parameters (`tx -> tx.traversalDescription()`), pattern variables
+(`instanceof RelationshipValue rel && rel.id()`), test builder chains.
 
-The export cannot fix this: unresolved calls never reach the indexer DB.
-First step: in the indexer's Java resolver (`internal/cbm`), resolve a call
-whose receiver is another call by taking that call's resolved method's
-return type (the `Method` node already has `returnType`), generics left out
-at first. Measure with the per-language accuracy line (Java calls found,
-now 89%).
+First step: in the Java resolver, give known identity generics a return type
+equal to their first argument's type (`Mockito.verify/spy/when`,
+`InOrder.verify`, `Objects.requireNonNull`); count with the same bucket
+script (in LOG item 15) before going after lambdas or patterns.
 
 ## Put graph answers in front of the agent instead of waiting
 

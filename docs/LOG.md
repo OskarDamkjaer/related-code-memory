@@ -176,3 +176,9 @@ Read this first after a context compaction.
 - Repro (scratchpad/chain): `config.build(null)` and `make().build("y")`
   resolve only by unique_name while `.size()` on the same receivers is
   lsp_type_dispatch. Calls with arguments look like the gap. Looking.
+- Cause found for part of it: own-file methods registered before imports
+  are read -> unknown return type. Fix java_fix_local_returns. neo4j:
+  calls found 88.8 -> 89.7%, confirmed 97.2 -> 97.6%. Source-only missing
+  11.1 -> 10.2%. Left: generics (Mockito verify), lambda params, patterns.
+  (Commit message of that fix lost its code examples to shell backticks;
+  FINDINGS has the full text.)

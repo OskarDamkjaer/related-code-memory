@@ -20,15 +20,11 @@ None open.
 
 ### Java from source: the last 6% of calls, field access
 
-Calls from source are 94% of what the compiler emitted at 96 to 98% right;
-field reads 83%, writes 78%. A quarter of the missing calls sit in lambdas
-whose parameter type comes from a project interface; the rest has no single
-cause (see FINDINGS, "What is still missing from Java calls").
-
-First step: rerun the source-against-bytecode comparison on neo4j
-(`codegraph/eval/truth*.py`, or the bytecode merge counters below), bucket
-the misses by construct and pick the largest bucket that the export step
-can repair without touching the indexer.
+Calls from source are now 89.7% found / 97.6% confirmed by the merge
+counters (FINDINGS, "Return types of a file's own methods"); field reads
+83%, writes 78%. The misses are bucketed; the largest groups are receivers
+whose type comes from generics, lambda parameters and pattern variables.
+Next step in NEW_IDEAS ("Java calls on the result of another call").
 
 ### The bytecode merge as a free accuracy measure
 
