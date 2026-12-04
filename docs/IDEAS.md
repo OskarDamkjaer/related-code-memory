@@ -20,7 +20,7 @@ None open.
 
 ### Java from source: the last 6% of calls, field access
 
-Calls from source are now 89.7% found / 97.6% confirmed by the merge
+Calls from source are now 90.2% found / 97.8% confirmed by the merge
 counters (FINDINGS, "Return types of a file's own methods"); field reads
 83%, writes 78%. The misses are bucketed; the largest groups are receivers
 whose type comes from generics, lambda parameters and pattern variables.

@@ -1995,6 +1995,72 @@ static const CBMType *substitute_generic_return(JavaLSPContext *ctx, const char 
     return fallback;
 }
 
+/* Library generics that hand back their argument: `verify(mock).m()`,
+ * `inOrder.verify(mock).m()`, `doReturn(x).when(mock).m()`, `spy(obj).m()`,
+ * `requireNonNull(x).m()`. Library classes are not in the registry, so the
+ * call on the result had no receiver type and fell to a name guess (mostly
+ * Mockito in tests: about a fifth of the neo4j calls on a call's result that
+ * source missed). Returns the first argument's type, or NULL when `node` is
+ * not one of these. Recognized by name and by where the method comes from:
+ * a static import from the class, the class name as receiver, or (for
+ * InOrder.verify and Stubber.when) the receiver's shape. */
+static bool java_static_import_from(JavaLSPContext *ctx, const char *mname, const char *cls) {
+    size_t cl = strlen(cls);
+    for (int i = 0; i < ctx->import_count; i++) {
+        const char *t = ctx->import_target_qns[i];
+        int k = ctx->import_kinds[i];
+        if (!t || strncmp(t, cls, cl) != 0)
+            continue;
+        if (k == CBM_JAVA_IMPORT_STATIC_OD && t[cl] == '\0')
+            return true;
+        if ((k == CBM_JAVA_IMPORT_STATIC || k == CBM_JAVA_IMPORT_IDENTITY) && t[cl] == '.' &&
+            strcmp(t + cl + 1, mname) == 0)
+            return true;
+    }
+    return false;
+}
+
+static const CBMType *java_identity_generic(JavaLSPContext *ctx, TSNode node, TSNode obj,
+                                            const char *mname) {
+    bool verify = strcmp(mname, "verify") == 0, spy = strcmp(mname, "spy") == 0;
+    bool when = strcmp(mname, "when") == 0;
+    bool rnn = strcmp(mname, "requireNonNull") == 0;
+    if (!verify && !spy && !when && !rnn)
+        return NULL;
+    bool hit = false;
+    if (ts_node_is_null(obj)) {
+        hit = ((verify || spy) && (java_static_import_from(ctx, mname, "org.mockito.Mockito") ||
+                                   java_static_import_from(ctx, mname, "org.mockito.BDDMockito"))) ||
+              (rnn && java_static_import_from(ctx, mname, "java.util.Objects"));
+    } else if (strcmp(ts_node_type(obj), "identifier") == 0) {
+        char *o = java_node_text(ctx, obj);
+        if (o && (verify || spy) && (strcmp(o, "Mockito") == 0 || strcmp(o, "BDDMockito") == 0))
+            hit = true;
+        else if (o && rnn && strcmp(o, "Objects") == 0)
+            hit = true;
+        else if (o && verify) {
+            const CBMType *t = java_eval_expr_type(ctx, obj);
+            hit = t && t->kind == CBM_TYPE_NAMED && t->data.named.qualified_name &&
+                  strcmp(t->data.named.qualified_name, "org.mockito.InOrder") == 0;
+        }
+    } else if (when && strcmp(ts_node_type(obj), "method_invocation") == 0) {
+        /* doReturn(x).when(mock), Mockito.doThrow(e).when(mock), ... (Stubber) */
+        TSNode inner = ts_node_child_by_field_name(obj, "name", 4);
+        char *in = ts_node_is_null(inner) ? NULL : java_node_text(ctx, inner);
+        hit = in && strncmp(in, "do", 2) == 0 &&
+              (strcmp(in, "doReturn") == 0 || strcmp(in, "doThrow") == 0 ||
+               strcmp(in, "doAnswer") == 0 || strcmp(in, "doNothing") == 0 ||
+               strcmp(in, "doCallRealMethod") == 0);
+    }
+    if (!hit)
+        return NULL;
+    TSNode args = ts_node_child_by_field_name(node, "arguments", 9);
+    if (ts_node_is_null(args) || ts_node_named_child_count(args) < 1)
+        return NULL;
+    const CBMType *t = java_eval_expr_type(ctx, ts_node_named_child(args, 0));
+    return (t && !cbm_type_is_unknown(t)) ? t : NULL;
+}
+
 static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     TSNode obj = ts_node_child_by_field_name(node, "object", 6);
     TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
@@ -2027,7 +2093,8 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
             if (f)
                 return java_return_type_of(f);
         }
-        return cbm_type_unknown();
+        const CBMType *same = java_identity_generic(ctx, node, obj, mname);
+        return same ? same : cbm_type_unknown();
     }
 
     /* `super.method()` */
@@ -2055,6 +2122,12 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
                 }
             }
         }
+    }
+
+    {
+        const CBMType *same = java_identity_generic(ctx, node, obj, mname);
+        if (same)
+            return same;
     }
 
     /* Instance call. */

@@ -35,10 +35,10 @@ Mockito and AssertJ generics that return their argument (`verify(dumper).dump`,
 parameters (`tx -> tx.traversalDescription()`), pattern variables
 (`instanceof RelationshipValue rel && rel.id()`), test builder chains.
 
-First step: in the Java resolver, give known identity generics a return type
-equal to their first argument's type (`Mockito.verify/spy/when`,
-`InOrder.verify`, `Objects.requireNonNull`); count with the same bucket
-script (in LOG item 15) before going after lambdas or patterns.
+Identity generics (Mockito, `Objects.requireNonNull`) are done: calls found
+90.2%. Next: lambda parameters typed from the functional interface of the
+called method's parameter, then pattern variables (`instanceof X x`,
+`case X x ->`). Count with the bucket comparison of LOG item 15 first.
 
 ## Put graph answers in front of the agent instead of waiting
 

@@ -182,3 +182,5 @@ Read this first after a context compaction.
   11.1 -> 10.2%. Left: generics (Mockito verify), lambda params, patterns.
   (Commit message of that fix lost its code examples to shell backticks;
   FINDINGS has the full text.)
+- Identity generics (Mockito verify/spy, InOrder.verify, doX().when(x),
+  Objects.requireNonNull): calls found 89.7 -> 90.2%, confirmed 97.8%.

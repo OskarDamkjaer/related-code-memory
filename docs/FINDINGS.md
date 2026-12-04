@@ -412,6 +412,15 @@ neo4j with bytecode, merge counters, before and after: Java calls found
 `suffix_match` -1,148, `unique_name` -294. Source only: missing pairs 11.1%
 -> 10.2%. What remains in those buckets is in NEW_IDEAS.
 
+Second step, same day: library generics that return their argument
+(Mockito `verify`/`spy` from a static import or `Mockito.`, `InOrder.verify`,
+`doReturn(..).when(x)`, `Objects.requireNonNull`) now give the call on their
+result the argument's type (`java_identity_generic`). neo4j with bytecode,
+one run: Java calls found 89.7% -> 90.2%, confirmed 97.6% -> 97.8%;
+`lsp_type_dispatch` +1,891, `suffix_match` -734. (The compiler count moved
+from 250,771 to 251,592 with the same class files; the merge pairs a few
+edges differently, not a different input.)
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code
