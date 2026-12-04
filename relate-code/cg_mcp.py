@@ -401,6 +401,9 @@ class Tools:
         else:
             hint = f'Call `refresh` to rebuild in the background ({self.took()}).'
         mentioned = [f for f in st['files'] if f in text]
+        if st['files'] and self.meta().get('bytecode_inputs'):
+            hint += (' A rebuild re-reads the class files as they are: build first if the '
+                     'compiled edges of the changed files matter.')
         return cg_stale.describe(st, mentioned, hint)
 
     def refresh(self, a):
