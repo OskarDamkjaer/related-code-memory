@@ -83,7 +83,7 @@ def source_names(name):
 
 SYNTHETIC = re.compile(r'^(copy|.+\$default\$\d+|unapply|unapplySeq|canEqual|productArity|'
                        r'productElement|productPrefix|productIterator|productElementName|'
-                       r'productElementNames|component\d+|\$init\$|invokeSuspend|'
+                       r'productElementNames|component\d+|_\d+|\$init\$|invokeSuspend|'
                        r'\$values|values|valueOf|readResolve|writeReplace|andThen|compose|'
                        r'curried|tupled|\$deserializeLambda\$|hashCode|equals|toString)$')
 
