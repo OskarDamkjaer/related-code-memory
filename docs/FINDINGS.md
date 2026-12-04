@@ -515,6 +515,25 @@ the hook output and in 1 of 4 that did not. The hook stays (opt-in,
 is one where grep misses callers: calls through an interface or a supertype,
 or a method name shared by many classes.
 
+Interface change, 7d4c232dc9 (remove the `autoFlush` parameter from
+`FileSystemAbstraction.openAsOutputStream`: 6 implementations, 8 main
+files). Compile check over the 21 modules the graph lists as implementing
+or calling the method; real commit 0 errors, interface change alone 5. Two
+runs each:
+
+| setup | hook messages | main files found | compile errors | turns | cost |
+| --- | --- | --- | --- | --- | --- |
+| graph, run 1 | - | 8 / 8 | 0 | 40 | $0.27 |
+| hook, run 1 | 1 | 8 / 8 | 0 | 19 | $0.24 |
+| graph, run 2 | - | 8 / 8 | 0 | 42 | $0.26 |
+| hook, run 2 | 10 | 8 / 8 | 0 | 38 | $0.26 |
+
+All perfect again. Calls through the interface do not hide anything from
+grep when the method name is unique in the repository: `openAsOutputStream`
+appears only where it matters. The hook repeats what grep found. For the
+hook (or the graph at all) to help on correctness, the changed method needs
+a name that grep cannot narrow down, such as `write`, `close` or `apply`.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

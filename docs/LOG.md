@@ -214,3 +214,5 @@ Read this first after a context compaction.
   that implement or call the method (from the graph): real commit 0
   errors, interface change alone 5 (Maven skips downstream modules, so
   counts are a floor; read as pass/fail). Running graph vs hook x2.
+  Result: 4 of 4 runs 8/8 files, 0 compile errors; hook adds nothing when
+  the method name is unique. Next: a common-name method (FINDINGS).

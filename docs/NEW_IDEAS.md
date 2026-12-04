@@ -46,10 +46,11 @@ Post-edit hook built and tried (FINDINGS, "Post-edit hook"): it is read and
 changes the agent's design, but on cba485c223 every run compiles with or
 without it, because grep finds all callers there. Open:
 
-- A task where grep misses callers: a changed interface or supertype method
-  (callers call it through the interface), or a common method name. Find
-  one in neo4j's history: commits that change a method declared in an
-  interface with implementations in several modules.
+- A task where grep misses callers. An interface method with a unique name
+  is not one (7d4c232dc9: 8 of 8 files found in 4 of 4 runs, with or
+  without the hook). Next: a commit that changes the signature of a method
+  with a common name (`write`, `apply`, `visit`, `get`) declared in an
+  interface, where `grep -w name` returns hundreds of unrelated hits.
 - Wording: say what the callers are for ("update them, or keep the old
   signature on purpose").
 - A Stop hook that runs `impact` on the diff.
