@@ -30,6 +30,9 @@ RESULTS = os.environ.get('RESULTS', os.path.join(
 CODEGRAPH = os.path.join(ROOT, 'relate-code', 'codegraph')
 CBM = os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
 SETUPS = ['baseline', 'cbm', 'codegraph']
+# codegraph-bc: the same tool with bytecode merged in (jars built at the task's base commit)
+ALL_SETUPS = SETUPS + ['codegraph-bc']
+BYTECODE_JARS = os.environ.get('BYTECODE_JARS', '/home/user/work/bytecode/C5/jars')
 MVN_SKIP = ['-Dspotless.check.skip=true', '-Dlicense.skip=true', '-Dlicensing.skip=true',
             '-Dmaven.javadoc.skip=true', '-Dmaven.source.skip=true', '-Dcheckstyle.skip=true']
 M2 = os.path.expanduser('~/.m2/repository')
@@ -80,13 +83,18 @@ def prepare(task, setups):
             sh(['git', '-C', d['wt'], 'clean', '-fdq', '-e', 'target'])
         cfg = {'mcpServers': {}}
         t0 = time.time()
-        if setup == 'codegraph':
-            env = dict(os.environ, CODEGRAPH_HOME=d['cg_home'])
-            if not os.path.exists(os.path.join(d['cg_home'], 'meta.json')):
-                sh([CODEGRAPH, 'index', d['wt']], env=env, timeout=3600)
-                log(f'{task["id"]}: codegraph index {time.time()-t0:.0f}s')
+        if setup in ('codegraph', 'codegraph-bc'):
+            home = d['cg_home'] if setup == 'codegraph' else d['cg_home'] + '-bc'
+            env = dict(os.environ, CODEGRAPH_HOME=home)
+            if not os.path.exists(os.path.join(home, 'meta.json')):
+                # bare --bytecode: none (a prebuilt worktree must not change the plain setup)
+                extra = ['--bytecode'] + ([BYTECODE_JARS] if setup == 'codegraph-bc' else [])
+                sh([CODEGRAPH, 'index', d['wt']] + extra, env=env, timeout=3600)
+                log(f'{task["id"]}: {setup} index {time.time()-t0:.0f}s')
+            # no rebuilds while an agent works: every setup sees the graph it was given
             cfg['mcpServers']['codegraph'] = {'command': CODEGRAPH, 'args': ['mcp', d['wt']],
-                                              'env': {'CODEGRAPH_HOME': d['cg_home']}}
+                                              'env': {'CODEGRAPH_HOME': home,
+                                                      'CODEGRAPH_AUTO_REFRESH': 'off'}}
         elif setup == 'cbm':
             os.makedirs(d['cbm_rt'], mode=0o700, exist_ok=True)
             env = dict(os.environ, CBM_CACHE_DIR=d['cbm_cache'], CBM_RUNTIME_DIR=d['cbm_rt'])

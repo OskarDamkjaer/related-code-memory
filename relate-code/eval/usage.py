@@ -14,7 +14,7 @@ errs = collections.defaultdict(collections.Counter)
 queries = []
 for tp in sorted(glob.glob(os.path.join(R.RESULTS, '*', '*', 'transcript.jsonl'))):
     task, setup = tp.split(os.sep)[-3:-1]
-    if setup not in R.SETUPS:
+    if setup not in R.ALL_SETUPS:
         continue
     ids = {}
     for line in open(tp):
@@ -37,7 +37,7 @@ for tp in sorted(glob.glob(os.path.join(R.RESULTS, '*', '*', 'transcript.jsonl')
                 txt = txt if isinstance(txt, str) else json.dumps(txt)
                 if c.get('is_error') or txt.lstrip('[{"tex: ').startswith('Error'):
                     errs[setup][ids[c['tool_use_id']]] += 1
-for setup in R.SETUPS:
+for setup in R.ALL_SETUPS:
     print(f'## {setup}')
     for (kind, name), n in sorted(per[setup].items(), key=lambda kv: (kv[0][0], -kv[1])):
         e = errs[setup].get((kind, name), 0)

@@ -303,7 +303,53 @@
    "batch": 2,
    "prompt": "Scope for this question: only non-test code (`src/main`) of these Maven modules: `community/kernel`, `community/kernel-api`, `community/record-storage-engine`, `community/lucene-index`, `community/index`, `community/io`, `community/wal`, `community/id-generator`.\n\nWhich non-private methods declared in the class `org.neo4j.kernel.impl.api.index.IndexingService` are not referenced anywhere in scope (no call and no method reference from any file in scope, `IndexingService` itself included) and do not implement or override a method of one of its supertypes? References from test code or from modules outside the scope do not count.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of method names.",
    "answer": "name_list"
+  },
+  {
+   "id": "B1",
+   "type": "question",
+   "kind": "callers by receiver type and overload (Java)",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 3,
+   "answer": "fqn_list",
+   "prompt": "Scope: all non-test code of this repository, i.e. everything under a `src/main` directory, including the modules under `community/testing`. Only Java source.\n\nWhich code calls the no-argument method `next()` on an `org.neo4j.io.pagecache.PageCursor`, that is on an expression whose declared (static) type is `PageCursor` or one of its subtypes? Calls to `next(long pageId)` do not count, and neither do calls to `next()` on anything else (iterators, other cursors).\n\nAnswer with the top-level types that contain such a call: the class, interface, object or trait declared at the top level of the source file (a call inside a nested class, lambda or anonymous class counts for the top-level type around it; a Scala class and its companion object are one name).\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified type names."
+  },
+  {
+   "id": "B2",
+   "type": "question",
+   "kind": "callers by receiver type (Scala calling Java)",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 3,
+   "answer": "fqn_list",
+   "prompt": "Scope: all non-test code of this repository, i.e. everything under a `src/main` directory, including the modules under `community/testing`. Only Scala source.\n\nWhich Scala code calls `id()` (written `x.id` or `x.id()`) on an expression whose static type is `org.neo4j.values.virtual.VirtualNodeValue` or one of its subtypes (for example `NodeValue`, `NodeReference`)? Calls to `id` on relationships, plans, variables or anything else do not count.\n\nAnswer with the top-level types that contain such a call: the class, interface, object or trait declared at the top level of the source file (a call inside a nested class, lambda or anonymous class counts for the top-level type around it; a Scala class and its companion object are one name).\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified type names."
+  },
+  {
+   "id": "B3",
+   "type": "question",
+   "kind": "callers by receiver type and overload (Scala calling Java)",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 3,
+   "answer": "fqn_list",
+   "prompt": "Scope: all non-test code of this repository, i.e. everything under a `src/main` directory, including the modules under `community/testing`. Only Scala source.\n\nWhich Scala code calls `get(String key)` on an expression whose static type is `org.neo4j.values.virtual.MapValue` or one of its subtypes? `get` on Scala or Java collections, on `Option`, on `Config` or on anything else does not count.\n\nAnswer with the top-level types that contain such a call: the class, interface, object or trait declared at the top level of the source file (a call inside a nested class, lambda or anonymous class counts for the top-level type around it; a Scala class and its companion object are one name).\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified type names."
+  },
+  {
+   "id": "B4",
+   "type": "question",
+   "kind": "callers of one overload",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 3,
+   "answer": "fqn_list",
+   "prompt": "Scope: all non-test code of this repository, i.e. everything under a `src/main` directory, including the modules under `community/testing`. `org.neo4j.io.pagecache.PageCache.map` has several overloads.\n\nWhich code calls exactly the three-argument overload `map(Path path, String databaseName, ImmutableSet<OpenOption> openOptions)` on a `PageCache` or one of its subtypes? Calls to the other overloads do not count; an overload that delegates to this one does.\n\nAnswer with the top-level types that contain such a call: the class, interface, object or trait declared at the top level of the source file (a call inside a nested class, lambda or anonymous class counts for the top-level type around it; a Scala class and its companion object are one name).\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified type names."
+  },
+  {
+   "id": "B5",
+   "type": "question",
+   "kind": "call chain through dynamic dispatch into the JDK",
+   "base": "c91c0f6b6d0257718dd8f396debee669b3ad497c",
+   "batch": 3,
+   "answer": "chain3",
+   "prompt": "Find a chain of method calls in this repository's non-test code that leads from `org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.forceCheckPoint` to the JDK method `java.nio.channels.FileChannel.force`. Each method in the chain must call the next one directly in its body (code inside lambdas and anonymous classes counts as part of the enclosing method). A call made through an interface or superclass method may continue in an implementing or overriding method: list the interface method and then the implementing method as the next element. Every hop must be real; do not skip intermediate methods.\n\nEnd your answer with a line `ANSWER_JSON:` followed by a JSON array of fully qualified method names (`package.Type.method`, nested types as Outer.Inner), starting with `org.neo4j.kernel.impl.transaction.log.checkpoint.CheckPointerImpl.forceCheckPoint` and ending with `java.nio.channels.FileChannel.force`."
   }
  ],
- "batch2_note": "H1-H5 were added after the first batch (Q1-Q6, C1-C8) had been run and scored, to probe multi-hop / architecture / history-join questions. Ground truth: truth2.py (bytecode + git). Fixed before any H run."
+ "batch2_note": "H1-H5 were added after the first batch (Q1-Q6, C1-C8) had been run and scored, to probe multi-hop / architecture / history-join questions. Ground truth: truth2.py (bytecode + git). Fixed before any H run.",
+ "batch3_note": "Batch 3 was written after bytecode went into the graph, to test what it is for: answers that depend on receiver types, overloads, Scala call resolution and JDK methods. Truth comes from javap (truth3.py), not from any graph. These questions were chosen because a text search should find them hard; they are not a neutral sample."
 }

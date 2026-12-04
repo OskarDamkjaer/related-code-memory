@@ -86,6 +86,18 @@ def score_question(task, res, truth, judge):
                 hit, reading = len(set(got) & ok), variant
         out = {'score': round(min(hit, 5) / 5, 3), 'right': hit, 'answered': len(got),
                'reading': reading}
+    elif kind == 'chain3':
+        got = parse_answer_json(ans)
+        if not got:
+            return {'score': 0.0, 'note': 'no ANSWER_JSON'}
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'truth3.py'), JAVAP,
+                            '--check-chain', json.dumps(got)], capture_output=True, text=True)
+        try:
+            chk = json.loads(r.stdout)
+        except ValueError:
+            chk = {'valid': False, 'problem': 'checker failed'}
+        out = {'score': 1.0 if chk['valid'] else 0.0, 'hops': chk.get('hops'),
+               'note': chk.get('problem', '')}
     elif kind == 'chain':
         got = parse_answer_json(ans)
         if not got:
@@ -188,11 +200,12 @@ def main():
     t2 = json.load(open(os.path.join(HERE, 'truth', 'truth2.json')))
     truth.update({k: v for k, v in t2.items() if k.startswith('H')})
     truth['H5'] = t2['H5']['unused']
+    truth.update(json.load(open(os.path.join(HERE, 'truth', 'truth3.json'))))
     rows = []
     for task in tasks:
         if a.tasks and task['id'] not in a.tasks.split(','):
             continue
-        for setup in R.SETUPS:
+        for setup in R.ALL_SETUPS:
             rp = os.path.join(R.RESULTS, task['id'], setup, 'result.json')
             if not os.path.exists(rp):
                 continue
