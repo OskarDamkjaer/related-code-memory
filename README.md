@@ -77,6 +77,18 @@ Java is about 94% complete, Kotlin and Scala about half. See
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 
+`install` writes two files into the repository you run it in, `.mcp.json`
+and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
+them or not as you prefer. The graph itself is in `.codegraph/`, which ignores
+itself.
+
+The CLAUDE.md section is there because an agent keeps to grep and file reads
+unless the project tells it otherwise. It says when to use which tool (also
+written to AGENTS.md if the repository has one; `--no-instructions` skips it,
+`--print-instructions` shows it). How much it helps is not measured: in one
+smoke test it did not make the agent use the graph for small code changes,
+where one grep was enough.
+
 ### Try it
 
 Start Claude Code in the repository and ask questions like these (neo4j names;
@@ -89,19 +101,9 @@ use your own):
 - "Which files change together with the file I am working on, without a code
   dependency between them?" (git history joined with the code)
 
-The agent should answer each with one or two graph calls. Ask it which tools
-it used, or run `codegraph stats` afterwards.
-
-`install` writes two files into the repository you run it in, `.mcp.json`
-and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
-them or not as you prefer. The graph itself is in `.codegraph/`, which ignores
-itself.
-
-The CLAUDE.md section matters. An agent keeps to grep and file reads unless
-the project tells it otherwise: in the evaluation, a one-line hint was not
-enough for it to call the graph even once on code changes. The section says
-when to use which tool (also written to AGENTS.md if the repository has one;
-`--no-instructions` skips it, `--print-instructions` shows it).
+In the evaluation, questions like these took the agent one or two graph calls
+when the graph had bytecode. Ask it which tools it used, or run
+`codegraph stats` afterwards.
 
 The agent gets eight tools:
 
