@@ -174,7 +174,7 @@ git part has the same shape Relate's own `git-to-graph` importer writes
 mvn -q -DskipTests package          # or gradle assemble: anything that leaves class files
 codegraph index                     # finds target/classes and build/classes by itself
 codegraph index --bytecode ~/jars   # or point it at jars / class directories
-codegraph index --bytecode          # bare flag: no bytecode
+codegraph index --no-bytecode       # source only, even if class files are there
 ```
 
 When class files are there, `javap` (from the JDK) reads them and the graph

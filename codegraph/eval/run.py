@@ -91,8 +91,9 @@ def prepare(task, setups):
             home = d['cg_home'] if setup == 'codegraph' else d['cg_home'] + '-bc'
             env = dict(os.environ, CODEGRAPH_HOME=home)
             if not os.path.exists(os.path.join(home, 'meta.json')):
-                # bare --bytecode: none (a prebuilt worktree must not change the plain setup)
-                extra = ['--bytecode'] + ([BYTECODE_JARS] if setup == 'codegraph-bc' else [])
+                # no bytecode in the plain setup, even where a prebuilt worktree has classes
+                extra = ['--bytecode', BYTECODE_JARS] if setup == 'codegraph-bc' \
+                    else ['--no-bytecode']
                 sh([CODEGRAPH, 'index', d['wt']] + extra, env=env, timeout=3600)
                 log(f'{task["id"]}: {setup} index {time.time()-t0:.0f}s')
             # no rebuilds while an agent works: every setup sees the graph it was given

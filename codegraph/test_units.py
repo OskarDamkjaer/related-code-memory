@@ -108,9 +108,10 @@ def test_bytecode_paths():
         assert bc.discover(d) == [classes]
         argv = cli.refresh_argv(d, {'options': {'bytecode': [jars]}})
         assert argv[argv.index('--bytecode') + 1:] == [jars]
-        argv = cli.refresh_argv(d, {'options': {'bytecode': []}})   # indexed with bare --bytecode
-        assert argv[-1] == '--bytecode'
-        assert '--bytecode' not in cli.refresh_argv(d, {'options': {'bytecode': None}})
+        argv = cli.refresh_argv(d, {'options': {'bytecode': []}})   # indexed with --no-bytecode
+        assert argv[-1] == '--no-bytecode' and '--bytecode' not in argv
+        argv = cli.refresh_argv(d, {'options': {'bytecode': None}})
+        assert '--bytecode' not in argv and '--no-bytecode' not in argv
 
 
 def test_path_tool():

@@ -114,8 +114,10 @@ def refresh_argv(repo, meta):
         argv.append('--no-git')
     if o.get('max_commits'):
         argv += ['--max-commits', str(o['max_commits'])]
-    if o.get('bytecode') is not None:
+    if o.get('bytecode'):
         argv += ['--bytecode'] + list(o['bytecode'])
+    elif o.get('bytecode') is not None:          # stored [] = indexed without bytecode
+        argv.append('--no-bytecode')
     return argv
 
 
@@ -171,13 +173,18 @@ def cmd_index(argv):
     ap.add_argument('--mode', default='full', choices=['full', 'moderate', 'fast'],
                     help='indexer mode (default full)')
     ap.add_argument('--keep-csv', action='store_true')
-    ap.add_argument('--bytecode', nargs='*', default=None, metavar='PATH',
-                    help='jars, class directories or directories of jars built from this '
-                         'commit. Default: compiled classes found in the repository '
-                         '(target/classes, build/classes). `--bytecode` alone: none')
+    bgroup = ap.add_mutually_exclusive_group()
+    bgroup.add_argument('--bytecode', nargs='+', default=None, metavar='PATH',
+                        help='jars, class directories or directories of jars built from this '
+                             'commit. Default: compiled classes found in the repository '
+                             '(target/classes, build/classes)')
+    bgroup.add_argument('--no-bytecode', action='store_true',
+                        help='index from source only, even if class files are there')
     ap.add_argument('--reuse-index', action='store_true',
                     help='skip the indexer run and re-export the existing index')
     a = ap.parse_args(argv)
+    if a.no_bytecode:
+        a.bytecode = []
     repo = repo_root(a.repo)
     p = paths(repo)
     relate, cbm = find_relate(), find_cbm()
@@ -247,7 +254,7 @@ def cmd_index(argv):
     if bc:
         if not shutil.which('javap'):
             die(f'found {len(bc)} jars / class directories, but `javap` is not on PATH.\n'
-                'Install a JDK, or index without bytecode: codegraph index --bytecode')
+                'Install a JDK, or index without bytecode: codegraph index --no-bytecode')
         log(f'bytecode: {len(bc)} jars / class directories')
     elif a.bytecode is None:
         log('no class files found (target/classes, build/classes). Build the project first '
