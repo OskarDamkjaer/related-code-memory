@@ -111,7 +111,7 @@ def score_question(task, res, truth, judge):
                       'Reply with only a JSON object: {"points": <int>, "max": 12, '
                       '"missing": [...], "wrong": [...]}')
             r = subprocess.run(['claude', '-p', prompt, '--output-format', 'json', '--model',
-                                R.MODEL, '--max-turns', '1'], capture_output=True, text=True,
+                                os.environ.get('JUDGE_MODEL', 'sonnet'), '--max-turns', '1'], capture_output=True, text=True,
                                cwd='/tmp')
             try:
                 txt = json.loads(r.stdout)['result']

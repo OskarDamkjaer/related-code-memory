@@ -22,7 +22,11 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 NEO4J = os.environ.get('NEO4J', '/home/user/ext/neo4j')
 WORK = os.environ.get('WORK', '/home/user/work/eval')
 MODEL = os.environ.get('MODEL', 'sonnet')
-RESULTS = os.environ.get('RESULTS', os.path.join(WORK, 'results'))
+# NOSHELL=1: the agent has no Bash in any setup (search and read tools only), to see what
+# the graph is worth to an agent that cannot script grep/awk/git itself
+NOSHELL = os.environ.get('NOSHELL') == '1'
+RESULTS = os.environ.get('RESULTS', os.path.join(
+    WORK, 'results' + ('' if MODEL == 'sonnet' else '-' + MODEL) + ('-noshell' if NOSHELL else '')))
 CODEGRAPH = os.path.join(ROOT, 'relate-code', 'codegraph')
 CBM = os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
 SETUPS = ['baseline', 'cbm', 'codegraph']
@@ -146,6 +150,10 @@ def run_one(task, setup, max_turns, force=False):
         sh(['git', '-C', d['wt'], 'clean', '-fdxq'])
     prompt = task['prompt']
     allowed = ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write']
+    blocked = 'Agent,Task,WebSearch,WebFetch,Skill,TodoWrite,NotebookEdit'
+    if NOSHELL:
+        allowed.remove('Bash')
+        blocked += ',Bash'
     if setup != 'baseline':
         prompt += GRAPH_HINT.format(name=setup)
         allowed.append(f'mcp__{setup}')
@@ -154,7 +162,7 @@ def run_one(task, setup, max_turns, force=False):
            '--mcp-config', d['mcp'], '--strict-mcp-config',
            '--permission-mode', 'acceptEdits',
            '--allowedTools', ','.join(allowed),
-           '--disallowedTools', 'Agent,Task,WebSearch,WebFetch,Skill,TodoWrite,NotebookEdit']
+           '--disallowedTools', blocked]
     t0 = time.time()
     log(f'{task["id"]}/{setup}: start')
     with open(os.path.join(d['out'], 'transcript.jsonl'), 'w') as out, \
