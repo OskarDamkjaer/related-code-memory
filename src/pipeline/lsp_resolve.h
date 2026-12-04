@@ -1336,6 +1336,8 @@ static inline const cbm_gbuf_node_t *cbm_pipeline_lsp_target_node_policy(
 
     const cbm_gbuf_node_t *match = NULL;
     const cbm_gbuf_node_t *unique_callable = NULL;
+    const cbm_gbuf_node_t *whole = NULL;
+    bool whole_ambiguous = false;
     bool tail_ambiguous = false;
     bool callable_ambiguous = false;
     for (int i = 0; i < hit_count; i++) {
@@ -1362,11 +1364,26 @@ static inline const cbm_gbuf_node_t *cbm_pipeline_lsp_target_node_policy(
         if (!cbm_pipeline_qn_class_method_tail_eq(cand->qualified_name, callee_tail)) {
             continue;
         }
+        /* The graph QN ends with the whole package-shaped QN
+         * (`<project>.<source root>.p.a.Outer.Inner.m` for `p.a.Outer.Inner.m`):
+         * that names one declaration even when many classes share the
+         * Class.method tail, as every `Builder.build` of a project does. */
+        size_t cand_len = strlen(cand->qualified_name);
+        if (cand_len > callee_len && cand->qualified_name[cand_len - callee_len - 1U] == '.' &&
+            strcmp(cand->qualified_name + cand_len - callee_len, callee_qn) == 0) {
+            if (whole && whole->id != cand->id) {
+                whole_ambiguous = true;
+            }
+            whole = cand;
+        }
         if (match && match->id != cand->id) {
             tail_ambiguous = true;
             continue;
         }
         match = cand;
+    }
+    if (match && tail_ambiguous && whole && !whole_ambiguous) {
+        return whole;
     }
     if (match) {
         return tail_ambiguous ? NULL : match;

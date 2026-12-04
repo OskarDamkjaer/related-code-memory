@@ -11,7 +11,7 @@ raw results in [`relate-code/eval/`](../../relate-code/eval/).
   about 2 minutes, queried in milliseconds.
 - **The graph is accurate where the indexer resolves types, and weak where it
   matches names.** Checked against bytecode for 7,074 Java types: inheritance
-  99.7% recall at 100% precision, calls 88% recall at 96% precision, field
+  99.7% recall at 100% precision, calls 93% recall at 96% precision, field
   reads and writes clearly worse.
 - **The vision's success criterion is not met.** On 19 tasks the Relate setup
   did not clearly beat grep and did not beat upstream codebase-memory-mcp.
@@ -95,8 +95,8 @@ Full output: `eval/results/bytecode.json`.
 | Methods | 99.9% | | misses are annotation members |
 | Fields | 78% | | missing: record components (2,404), interface constants (646), 2,128 others |
 | `EXTENDS`/`IMPLEMENTS` | 99.7% | 100% | 13 misses: nested types inherited from an outer type's superclass |
-| `INVOKES` | 87.8% | 95.8% strict, 98.3% lenient | 58,589 caller/callee pairs in bytecode |
-| `CREATES` or constructor `INVOKES` | 97.4% | 94.7% | |
+| `INVOKES` | 93.3% | 96.2% strict, 98.4% lenient | 58,589 caller/callee pairs in bytecode; was 87.8% / 95.8% before round three |
+| `CREATES` or constructor `INVOKES` | 97.9% | 94.6% | |
 | `READS` | 63% | 83% | was 59% / 64% before the fix below |
 | `WRITES` | 70% | 89% | was 53% / 67% before the fix below |
 
@@ -646,6 +646,65 @@ in the background after a pull is cheap. It is not cheap enough to run
 after every edit, which is why uncommitted edits are reported per answer
 instead of triggering a rebuild.
 
+## Round three: steering, and two indexer bugs
+
+### Telling the agent to use the graph
+
+`codegraph install` now also writes a "Code graph" section into CLAUDE.md: a
+short working method (which tool for which question, `usages` before changing
+a signature, `impact` after editing). Until now the graph setups only got one
+sentence at the end of the task.
+
+Smoke test, not evidence: sonnet, one run, the codegraph setup with that
+section as project instructions, against the earlier run without it.
+
+| Task | Graph calls without | Graph calls with | Note |
+|---|---|---|---|
+| C1 (code change) | 0 | 0 | done in 2 tool calls, 21 s |
+| C3 (code change) | 0 | 0 | done in 8 tool calls, 67 s |
+| Q2 (who calls) | 1 | 1 | one `usages` call both times |
+| H4 (call chain) | 16 | 35 | more `cypher` calls, 86 s against 58 s |
+
+The instructions did not make the agent use the graph on the two code
+changes. Both are small enough that the agent knows where to edit after one
+grep, so there was nothing for the graph to do. That is a statement about
+these tasks, not about steering: whether it changes behaviour on work where
+the agent has to explore first is still untested here. On H4 the steered run
+used the graph more and was slower.
+
+### Two indexer bugs behind most of the missing Java calls
+
+Grouping the 5,897 calls the source graph had no edge for showed that they
+were concentrated, not spread out.
+
+1. **Calls into a package with "gql" or "config" in its name lost their
+   edge.** The indexer classifies calls as service calls (GraphQL, config,
+   gRPC, HTTP) by name, and a classified call got a `GRAPHQL_CALLS` or
+   `CONFIGURES` edge instead of a call edge. In neo4j, every call into
+   `org.neo4j.gqlstatus` was affected. JVM calls now keep their call edge
+   next to the service edge.
+2. **A nested type stopped resolving across files as soon as another class
+   had a nested type of the same name.** Two things combined: nested types
+   were named `<package>.<Name>` without their owner, and the step that maps
+   a resolved name to a graph node matched on `Class.method` alone, which is
+   ambiguous for every `Builder.build` in a project. Java nested types now
+   keep their owner chain, and when the short match is ambiguous the node
+   whose full name matches wins. Kotlin is left as it was: its resolver lost
+   about 1% of calls with the new names.
+
+| neo4j, Java, against bytecode | Call recall | Precision |
+|---|---|---|
+| Before | 87.8% | 95.8% |
+| After fix 1 | 91.0% | 95.8% |
+| After fix 2 | 93.3% | 96.2% |
+
+Of the 2,730 calls still without an edge, 718 are `close()` calls the
+compiler generates for try-with-resources. ktor (Kotlin) and gatling (Scala)
+are unchanged within 1%. Field reads and writes did not move.
+
+Not done: the indexer's own test suite has not been rerun after these two
+changes.
+
 ## Relate: what was found
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens
@@ -692,7 +751,9 @@ information parsed from source. The second and fifth remain.
 
 - Overloads are one `Method` node; self-calls and delegation between
   overloads are invisible.
-- About 12% of Java calls are missing, mostly calls on intermediate results.
+- About 7% of Java calls are missing from source: compiler-generated `close()`
+  from try-with-resources, and calls on intermediate results whose type the
+  resolver cannot work out.
 - Field access is 63 to 70% complete. Record components and many constants
   are not `Field` nodes.
 - Scala and Kotlin from source alone: about half the calls or fewer, see

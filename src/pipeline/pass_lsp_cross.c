@@ -1398,6 +1398,14 @@ static int pxc_scope_imports_from_rows(const cbm_pipeline_ctx_t *ctx, const cbm_
     return m.count;
 }
 
+/* Nested JVM types keep their owner chain in the namespace form
+ * (`p.Outer.Inner`) instead of being flattened to `p.Inner`. Flattened, every
+ * `Builder` of a package shared one QN, was marked ambiguous, and no call on
+ * one resolved across files. Java files only: the Kotlin resolver keys nested
+ * types by the flat form and lost calls with the chain. Set per file by the
+ * two callers below, before they name that file's defs and identities. */
+static _Thread_local bool g_pxc_jvm_nested_chain = false;
+
 /* ── Identities in the namespace form of the JVM registries ────────────
  *
  * The collector names a JVM def `<package>.<name>` (pxc_jvm_def_qn) after the
@@ -1421,12 +1429,14 @@ static const char *pxc_jvm_identity(CBMArena *arena, const char *qn, size_t len,
     size_t leaf_len = len - (size_t)(leaf - qn);
     const char *ns = NULL;
     bool found = false;
+    const char *tail = NULL; /* what follows the module: Outer.Inner */
     size_t mod_len = module_qn ? strlen(module_qn) : 0;
     /* The longest prefix that is a module: the own module, or a table one. */
     for (size_t cut = leaf > qn ? (size_t)(leaf - qn) - 1 : 0; !found && cut > 0; cut--) {
         if (qn[cut] != '.') {
             continue;
         }
+        tail = qn + cut + 1;
         if (cut == mod_len && strncmp(qn, module_qn, mod_len) == 0) {
             found = true;
             ns = own_ns;
@@ -1442,6 +1452,10 @@ static const char *pxc_jvm_identity(CBMArena *arena, const char *qn, size_t len,
     }
     if (!ns || !ns[0]) {
         return cbm_arena_strndup(arena, qn, len);
+    }
+    if (g_pxc_jvm_nested_chain && tail && tail < leaf) {
+        /* a nested type keeps its owners: p.Outer.Inner, not p.Inner */
+        return cbm_arena_sprintf(arena, "%s.%.*s", ns, (int)(len - (size_t)(tail - qn)), tail);
     }
     return cbm_arena_sprintf(arena, "%s.%.*s", ns, (int)leaf_len, leaf);
 }
@@ -1520,14 +1534,34 @@ static void pxc_java_type_owner(CBMArena *arena, CBMLSPDef *d, const char *modul
     }
 }
 
-static void pxc_jvm_rename(CBMArena *arena, CBMLSPDef *d, const char *namespace_name) {
+/* `<namespace>.<what follows the module in a graph QN>`, or NULL when the QN
+ * is not inside the module. */
+static const char *pxc_jvm_chain_qn(CBMArena *arena, const char *namespace_name,
+                                    const char *module_qn, const char *qn) {
+    size_t mod_len = module_qn ? strlen(module_qn) : 0;
+    if (!qn || !mod_len || strncmp(qn, module_qn, mod_len) != 0 || qn[mod_len] != '.' ||
+        !qn[mod_len + 1]) {
+        return NULL;
+    }
+    return cbm_arena_sprintf(arena, "%s.%s", namespace_name, qn + mod_len + 1);
+}
+
+static void pxc_jvm_rename(CBMArena *arena, CBMLSPDef *d, const char *namespace_name,
+                           const char *module_qn) {
     CBMDefinition src;
     memset(&src, 0, sizeof(src));
     src.name = d->short_name;
     src.qualified_name = d->qualified_name;
     src.parent_class = d->receiver_type;
-    d->qualified_name = pxc_jvm_def_qn(arena, &src, namespace_name, d->label);
-    d->receiver_type = pxc_jvm_type_qn(arena, namespace_name, src.parent_class);
+    const char *chain_recv = g_pxc_jvm_nested_chain && src.parent_class
+                                 ? pxc_jvm_chain_qn(arena, namespace_name, module_qn,
+                                                    src.parent_class)
+                                 : NULL;
+    const char *chain_qn =
+        chain_recv && src.name ? cbm_arena_sprintf(arena, "%s.%s", chain_recv, src.name) : NULL;
+    d->qualified_name = chain_qn ? chain_qn : pxc_jvm_def_qn(arena, &src, namespace_name, d->label);
+    d->receiver_type =
+        chain_recv ? chain_recv : pxc_jvm_type_qn(arena, namespace_name, src.parent_class);
 }
 
 static const char *pxc_qn_leaf(const char *name) {
@@ -2473,6 +2507,7 @@ CBMLSPDef *cbm_pxc_collect_all_defs_ex(const cbm_pipeline_ctx_t *ctx, CBMArena *
         /* JVM defs take the namespace form their registries key (the fold
          * and the attach above read their graph QNs), and their identities
          * with them. */
+        g_pxc_jvm_nested_chain = files[fi].language == CBM_LANG_JAVA;
         for (int di = file_start; pxc_is_jvm_lang(files[fi].language) && di < idx; di++) {
             if (files[fi].language == CBM_LANG_JAVA) {
                 pxc_java_type_owner(arena, &defs[di], def_modules[fi]);
@@ -2482,7 +2517,7 @@ CBMLSPDef *cbm_pxc_collect_all_defs_ex(const cbm_pipeline_ctx_t *ctx, CBMArena *
                                                          def_modules[fi], namespace_name, packages);
             }
             if (namespace_name && namespace_name[0]) {
-                pxc_jvm_rename(arena, &defs[di], namespace_name);
+                pxc_jvm_rename(arena, &defs[di], namespace_name, def_modules[fi]);
             }
         }
         cbm_pxc_free_import_map(bs.imp_keys, bs.imp_vals, bs.imp_count); /* NULL-safe */
@@ -3501,7 +3536,8 @@ static int pxc_jvm_file_imports(const pxc_file_t *f, CBMArena *scratch, const ch
     int kept = 0;
     for (int i = 0; out_l && out_q && i < n; i++) {
         const char *qn =
-            pxc_jvm_identity(scratch, qns[i], strlen(qns[i]), f->module_qn, own_ns, f->packages);
+            (g_pxc_jvm_nested_chain = f->lang == CBM_LANG_JAVA,
+             pxc_jvm_identity(scratch, qns[i], strlen(qns[i]), f->module_qn, own_ns, f->packages));
         if (qn) {
             out_l[kept] = cbm_arena_strdup(scratch, locals[i]);
             out_q[kept] = qn;
