@@ -52,17 +52,13 @@ First step: count how often it matters on neo4j and on a Scala project
 
 ## Scala and Kotlin from source
 
-### Scala from source on a few small projects
+### Scala from source
 
-From source Scala calls are matched by name only, many of them wrong; with
-class files 94 to 99% map to source nodes. Measured on one project so far.
-
-First step: index two or three small sbt projects with and without class
-files and compare (the merge counters above give the numbers). Look at the
-wrong edges by hand: are they implicits, extension methods, `apply`, name
-clashes across packages? Decide whether a few export-side heuristics (prefer
-same package, prefer imported types) are worth it, or whether the answer is
-simply "build first".
+Done on neo4j's Cypher modules (Maven compiles them, no sbt needed):
+supertypes 1% -> 68% found (97% of declared ones), `apply`/`unapply` calls
+added; calls overall 38% found. See FINDINGS. What remains needs types; a
+small project would not change that. Not worth more without a new angle (see
+NEW_IDEAS: SemanticDB).
 
 ### Kotlin from source
 

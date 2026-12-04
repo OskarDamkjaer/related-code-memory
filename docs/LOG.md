@@ -75,3 +75,12 @@ Read this first after a context compaction.
 - neo4j Scala supertypes: 1/99 -> 68/97 (found/confirmed). 93% of the rest
   are compiler-added inherited traits, not declared in source.
 - Next for Scala: calls (36/55) and reads/writes (0).
+
+## 6. Scala calls: apply/unapply rule, then stopped
+
+- `Exporter.scala_apply_calls`: `Foo(` / `Foo[` in a Scala method that uses
+  type Foo -> INVOKES `Foo$.apply`; in a pattern (`case Foo(`, `x @ Foo(`)
+  -> `unapply`. 1,514 edges on neo4j, 96% confirmed by the compiler (first
+  version without the pattern rule: 77%).
+- Scala calls 36 -> 38% found. Remaining misses are parameterless members
+  and name guesses that need types. Stopped; SemanticDB went to NEW_IDEAS.

@@ -809,6 +809,23 @@ source clause; the rest are traits the compiler adds as direct interfaces
 because a parent mixes them in. Against declared supertypes the source
 graph is at about 97%.
 
+### Scala calls from source (2026-12-04)
+
+`Foo(x)` and `Foo[T](x)` call `object Foo`'s `apply`, and `case Foo(x) =>`
+calls its `unapply`. The indexer records both as a use of the type. The
+export now adds the call when the caller's text has the name followed by `(`
+or `[` (not after `new`, `:`, `extends`, `with`), and when `object Foo`
+defines the method in source (a case class's generated apply has no node).
+On neo4j: 1,514 edges, 1,446 confirmed by the compiler (96%). A first
+version that ignored patterns linked `case Foo(...)` to `apply`: 77%.
+
+Scala calls overall moved from 36% to 38% found (56% confirmed). The rest
+does not look reachable from source text: the most common callees the source
+graph misses are parameterless members (`x.name`, `pos.line`, `ast`), which
+read like field access, and the unconfirmed edges are name guesses
+(`unique_name`, `suffix_match`) that need the receiver's type. For Scala the
+answer stays: build first.
+
 ### Kotlin: looked at, not changed (round three)
 
 In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls

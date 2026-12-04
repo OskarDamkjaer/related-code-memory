@@ -875,6 +875,65 @@ class Exporter:
                 added += 1
         self.stats['supertypes_linked_by_exporter'] = added
 
+    def scala_apply_calls(self):
+        """Scala `Foo(x)` and `Foo[T](x)` call `object Foo`'s apply. The indexer records
+        them as a use of the type Foo; add the call when the method's text has the name
+        followed by `(` or `[`, and not as `new Foo(`, a type ascription or a parent."""
+        N = self.nodes
+        apply_of, unapply_of = {}, {}
+        for nid, k in self.kind.items():
+            if k == 'method' and N[nid][1] in ('apply', 'unapply', 'unapplySeq'):
+                p = self.parent.get(nid)
+                if p is not None and self.fqn.get(p, '').endswith('$'):
+                    (apply_of if N[nid][1] == 'apply' else unapply_of).setdefault(p, nid)
+        if not apply_of and not unapply_of:
+            return
+        target = {}                      # type node -> (its object's apply, its unapply)
+        for obj in set(apply_of) | set(unapply_of):
+            pair = (apply_of.get(obj), unapply_of.get(obj))
+            target[obj] = pair
+            cls = self.type_by_fqn.get(self.fqn[obj][:-1])
+            if cls is not None:
+                target[cls] = pair
+        lines_of, added = {}, 0
+        have = {(s, t) for s, t, _ in self.rel_rows['INVOKES']}
+        for typ in ('USES', 'CREATES'):
+            for s, t, _ in list(self.rel_rows[typ]):
+                pair = target.get(t)
+                if pair is None or self.kind.get(s) != 'method':
+                    continue
+                path = N[s][3]
+                if not path.endswith('.scala'):
+                    continue
+                if path not in lines_of:
+                    try:
+                        with open(os.path.join(self.repo, path), encoding='utf-8',
+                                  errors='replace') as f:
+                            lines_of[path] = f.read().split('\n')
+                    except OSError:
+                        lines_of[path] = []
+                lines = lines_of[path]
+                a, b = N[s][4] or 0, N[s][5] or 0
+                body = '\n'.join(lines[max(0, a - 1):b])
+                name = re.escape(N[t][1].rstrip('$'))
+                for m in re.finditer(r'(?<![\w.$])' + name + r'\s*[\[(]', body):
+                    before = body[:m.start()].rstrip()
+                    if before.endswith(('new', ':', 'extends', 'with', '[', 'classOf')):
+                        continue
+                    line_start = body.rfind('\n', 0, m.start()) + 1
+                    head = body[line_start:m.start()]
+                    pattern = before.endswith(('case', '@')) or (
+                        head.lstrip().startswith('case ') and '=>' not in head)
+                    callee = pair[1] if pattern else pair[0]   # case Foo(x) is Foo.unapply
+                    if callee is None or (s, callee) in have:
+                        continue
+                    self.add_rel('INVOKES', s, callee, line=a + body[:m.start()].count('\n'),
+                                 confidence=0.8,
+                                 strategy='scala_unapply' if pattern else 'scala_apply')
+                    have.add((s, callee))
+                    added += 1
+        self.stats['scala_apply_calls'] = added
+
     def import_edges(self):
         n = 0
         for fi in self.files.values():
@@ -1272,6 +1331,7 @@ class Exporter:
         t = time.time()
         self.map_edges()
         self.import_edges()
+        self.scala_apply_calls()
         if self.bytecode_paths:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)
