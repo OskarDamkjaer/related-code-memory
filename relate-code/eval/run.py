@@ -53,6 +53,7 @@ def dirs(task, setup):
     g = os.path.join(WORK, group(task))
     return {'group': g, 'wt': os.path.join(g, setup, 'neo4j'),
             'cg_home': os.path.join(g, 'codegraph-home'), 'cbm_cache': os.path.join(g, 'cbm-cache'),
+            'cbm_rt': os.path.join(os.path.dirname(WORK), 'rt', group(task)),
             'mcp': os.path.join(g, f'mcp-{setup}.json'),
             'out': os.path.join(RESULTS, task['id'], setup)}
 
@@ -76,7 +77,8 @@ def prepare(task, setups):
             cfg['mcpServers']['codegraph'] = {'command': CODEGRAPH, 'args': ['mcp', d['wt']],
                                               'env': {'CODEGRAPH_HOME': d['cg_home']}}
         elif setup == 'cbm':
-            env = dict(os.environ, CBM_CACHE_DIR=d['cbm_cache'])
+            os.makedirs(d['cbm_rt'], mode=0o700, exist_ok=True)
+            env = dict(os.environ, CBM_CACHE_DIR=d['cbm_cache'], CBM_RUNTIME_DIR=d['cbm_rt'])
             marker = os.path.join(d['cbm_cache'], '.indexed')
             if not os.path.exists(marker):
                 os.makedirs(d['cbm_cache'], exist_ok=True)
@@ -85,7 +87,8 @@ def prepare(task, setups):
                 open(marker, 'w').close()
                 log(f'{task["id"]}: cbm index {time.time()-t0:.0f}s')
             cfg['mcpServers']['cbm'] = {'command': CBM, 'args': [],
-                                        'env': {'CBM_CACHE_DIR': d['cbm_cache']}}
+                                        'env': {'CBM_CACHE_DIR': d['cbm_cache'],
+                                                'CBM_RUNTIME_DIR': d['cbm_rt']}}
         with open(d['mcp'], 'w') as f:
             json.dump(cfg, f)
     if task['type'] == 'change':
@@ -128,7 +131,8 @@ def run_one(task, setup, max_turns, force=False):
             open(os.path.join(d['out'], 'stderr.log'), 'w') as err:
         try:
             p = subprocess.run(cmd, cwd=d['wt'], stdout=out, stderr=err, timeout=3600,
-                               env=dict(os.environ, CBM_CACHE_DIR=d['cbm_cache']))
+                               env=dict(os.environ, CBM_CACHE_DIR=d['cbm_cache'],
+                                        CBM_RUNTIME_DIR=d['cbm_rt']))
             rc = p.returncode
         except subprocess.TimeoutExpired:
             rc = -9

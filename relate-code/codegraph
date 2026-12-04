@@ -144,7 +144,13 @@ def cmd_index(argv):
     timings = {}
     t0 = time.time()
     log(f'indexing {repo}')
-    env = dict(ENV, CBM_CACHE_DIR=p['cbm'])
+    # own cache AND own daemon rendezvous: the indexer allows one cache directory per
+    # rendezvous, and a colleague's regular codebase-memory-mcp must keep working
+    import hashlib
+    rt = os.path.join(os.path.expanduser('~/.cache/codegraph/rt'),
+                      hashlib.sha1(p['base'].encode()).hexdigest()[:10])
+    os.makedirs(rt, mode=0o700, exist_ok=True)
+    env = dict(ENV, CBM_CACHE_DIR=p['cbm'], CBM_RUNTIME_DIR=rt)
     os.makedirs(p['cbm'], exist_ok=True)
     if not a.reuse_index:
         r = subprocess.run([cbm, 'cli', '--quiet', 'index_repository', '--repo-path', repo,

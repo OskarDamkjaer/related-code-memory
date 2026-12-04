@@ -205,6 +205,10 @@ class Relate:
         res = msg['result']
         text = res['content'][0]['text'] if res.get('content') else ''
         if res.get('isError'):
+            if text.startswith('Only MATCH queries are allowed'):
+                # relate 1.5.0's MCP classifier rejects some pure reads (CALL {} subqueries);
+                # the CLI accepts them, and --read-only still makes writes impossible
+                return self._cli_query(statement, params or {}, timeout)
             raise RuntimeError(text)
         env = json.loads(text)
         if env.get('error'):
@@ -212,6 +216,36 @@ class Relate:
         cols = env.get('columns', [])
         rows = [[r.get(c) for c in cols] for r in env.get('rows', [])]
         return cols, rows, env.get('elapsed_ms', 0)
+
+
+def _cli_query(self, statement, params, timeout):
+    import tempfile
+    args = [self.bin, '-d', self.p['graph'], '--read-only', '--json', '--max-rows', '0']
+    tmp = []
+    for k, v in params.items():
+        f = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False)
+        json.dump(v, f)
+        f.close()
+        tmp.append(f.name)
+        args += ['--fetch-params', f'{k}={f.name}']
+    try:
+        r = subprocess.run(args + [statement], capture_output=True, text=True,
+                           timeout=timeout + 30, env=dict(os.environ, RELATE_TELEMETRY='0'))
+    finally:
+        for t in tmp:
+            os.unlink(t)
+    try:
+        doc = json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError((r.stdout + r.stderr).strip()[:1500] or 'query failed')
+    if isinstance(doc, dict) and doc.get('error'):
+        raise RuntimeError(doc['error'].get('message', 'query failed'))
+    data = doc.get('data', []) if isinstance(doc, dict) else doc
+    cols = list(data[0].keys()) if data else []
+    return cols, [[row.get(c) for c in cols] for row in data], 0
+
+
+Relate._cli_query = _cli_query
 
 
 def compact(v):
