@@ -29,7 +29,71 @@ RE_POOL = re.compile(r'= (?:Interface)?Methodref\s+\S+\s+// (\S+)')
 RE_LINE = re.compile(r'^\s+line (\d+): (\d+)$')
 RE_ENCL = re.compile(r'^EnclosingMethod: \S+\s+// (\S+)$')
 RE_ANON = re.compile(r'\$\d')
-PARSER_VERSION = 3
+RE_INLINED = re.compile(r'^\s+\d+\s+\d+\s+\d+\s+\$i\$f\$(\S+)\s')
+PARSER_VERSION = 4
+
+# compiler plumbing nobody asks about
+NOISE = ('kotlin.jvm.internal.', 'scala.runtime.', 'kotlin.coroutines.jvm.internal.',
+         'kotlin.coroutines.intrinsics.', 'java.lang.invoke.')
+NOISE_SUPERS = ('scala.Product', 'scala.Equals', 'scala.Serializable', 'kotlin.jvm.internal.',
+                'kotlin.coroutines.jvm.internal.', 'scala.runtime.')
+SCALA_OPS = {'$plus': '+', '$minus': '-', '$times': '*', '$div': '/', '$bang': '!',
+             '$eq': '=', '$less': '<', '$greater': '>', '$colon': ':', '$amp': '&',
+             '$bar': '|', '$percent': '%', '$up': '^', '$tilde': '~', '$qmark': '?',
+             '$at': '@', '$hash': '#', '$bslash': '\\'}
+RE_SCALA_OP = re.compile('|'.join(re.escape(k) for k in sorted(SCALA_OPS, key=len, reverse=True)))
+RE_ANONFUN = re.compile(r'^\$anonfun\$(.+?)\$\d+(?:\$adapted)?$')
+RE_KT_LAMBDA = re.compile(r'^(.+?)\$lambda\$\d+.*$')
+
+
+def lang_of(c):
+    src = c.get('src') or ''
+    return 'kotlin' if src.endswith('.kt') else 'scala' if src.endswith('.scala') else 'java'
+
+
+def canon(n):
+    """One key for a.Outer$Inner (bytecode), a.Outer.Inner and a.Outer$.Inner (graph)."""
+    n = n.replace('$', '.')
+    while '..' in n:
+        n = n.replace('..', '.')
+    return n.strip('.')
+
+
+def source_names(name):
+    """Names a compiled method can have in source: default-argument stubs, trait
+    forwarders, value-class mangling, encoded operators."""
+    out = [name]
+    n = name
+    if '-' in n:                                       # Kotlin value classes: foo-WZ4Q5Ns
+        n = n.split('-')[0]
+    if '$' in n:
+        n = re.sub(r'\$default(\$\d+)?$', '', n)       # Kotlin foo$default, Scala foo$default$2
+        n = re.sub(r'\$(extension|suspendImpl|annotations)$', '', n)
+        if n.endswith('$') and len(n) > 1:             # Scala trait forwarder foo$
+            n = n[:-1]
+        n = RE_SCALA_OP.sub(lambda m: SCALA_OPS[m.group(0)], n)
+    if n != name and n:
+        out.append(n)
+    if '$' in n and not n.startswith('$') and n.split('$')[0] not in out:
+        out.append(n.split('$')[0])                    # Kotlin internal: foo$module_name
+    return out
+
+
+SYNTHETIC = re.compile(r'^(copy|copy\$default\$\d+|unapply|unapplySeq|canEqual|productArity|'
+                       r'productElement|productPrefix|productIterator|productElementName|'
+                       r'productElementNames|component\d+|\$init\$|invokeSuspend|'
+                       r'\$values|values|valueOf|readResolve|writeReplace|andThen|compose|'
+                       r'curried|tupled|\$deserializeLambda\$|hashCode|equals|toString)$')
+
+
+def accessor_of(name):
+    """(property name candidates, 'READS' | 'WRITES') for an accessor-looking method."""
+    if name.endswith('_$eq'):
+        return [name[:-4]], 'WRITES'
+    for pre, op in (('get', 'READS'), ('set', 'WRITES')):
+        if name.startswith(pre) and len(name) > 3 and name[3].isupper():
+            return [name[3].lower() + name[4:], name[3:]], op
+    return [name], 'READS'
 
 
 def log(msg):
@@ -185,6 +249,11 @@ def javap(classpath, names):
                 m = RE_LINE.match(line)
                 if m:
                     meth['_lines'].append((int(m.group(2)), int(m.group(1))))
+                    continue
+                if '$i$f$' in line:
+                    m = RE_INLINED.match(line)
+                    if m:
+                        meth.setdefault('inlined', []).append(m.group(1))
             elif '= ' in line:
                 m = RE_POOL.search(line)
                 if m:
@@ -284,19 +353,24 @@ def merge(ex, classes):
     N, kind, parent, fqn = ex.nodes, ex.kind, ex.parent, ex.fqn
     st = ex.stats
     t0 = time.time()
-    type_by_fqn = {}
+    cls_by, obj_by = {}, {}              # canonical name -> type node (class / Scala object)
     for nid, k in kind.items():
         if k == 'type':
-            type_by_fqn.setdefault(fqn[nid], nid)
+            (obj_by if fqn[nid].endswith('$') else cls_by).setdefault(canon(fqn[nid]), nid)
     methods_of, fields_of = defaultdict(dict), defaultdict(dict)
+    top_methods, top_fields = {}, {}     # package-level functions and properties, by fqn
     for nid, k in kind.items():
         p = parent.get(nid)
-        if p is None:
-            continue
         if k == 'method':
-            methods_of[p].setdefault(N[nid][1], nid)
+            if p is not None and kind.get(p) == 'type':
+                methods_of[p].setdefault(N[nid][1], nid)
+            else:
+                top_methods.setdefault(fqn[nid], nid)
         elif k == 'field':
-            fields_of[p].setdefault(N[nid][1], nid)
+            if p is not None and kind.get(p) == 'type':
+                fields_of[p].setdefault(N[nid][1], nid)
+            else:
+                top_fields.setdefault(fqn[nid], nid)
 
     # javap prints nested supertypes of generic classes as a.Outer.Inner
     for c in classes.values():
@@ -312,27 +386,70 @@ def merge(ex, classes):
             fixed.append(s)
         c['supers'] = fixed
 
-    def gname(n):
-        return n.replace('$', '.')
-
     def tnode(n):
-        """graph Type node of a bytecode class: exact, or Scala object (Foo$ kept as is)"""
-        t = type_by_fqn.get(gname(n))
-        if t is None and n.endswith('$'):
-            t = type_by_fqn.get(gname(n[:-1]) + '$')
+        """Graph type of a compiled class. Scala: Foo$ is the object, Foo the class, and
+        either stands in when the other does not exist in source. Kotlin: members of a
+        companion or of an interface's DefaultImpls belong to the outer type when the
+        indexer has no node for them."""
+        c = canon(n)
+        a, b = (obj_by, cls_by) if n.endswith('$') else (cls_by, obj_by)
+        t = a.get(c)
+        if t is None:
+            t = b.get(c)
+        if t is None and c.endswith(('.Companion', '.DefaultImpls')):
+            t = cls_by.get(c.rsplit('.', 1)[0])
         return t
 
-    node_of = {}
-    for n in classes:
-        if not RE_ANON.search(n):
-            t = tnode(n)
-            if t is not None:
-                node_of[n] = t
+    node_of, facade = {}, {}
+    for n, c in classes.items():
+        if RE_ANON.search(n) or '$$anon' in n:
+            continue
+        t = tnode(n)
+        if t is not None:
+            node_of[n] = t
+        elif c['src'].endswith('.kt') and '$' not in n.rsplit('.', 1)[-1]:
+            facade[n] = n.rsplit('.', 1)[0] if '.' in n else ''   # FooKt: top-level code
     st['bytecode_classes'] = len(classes)
     st['bytecode_classes_matched_to_types'] = len(node_of)
+    st['bytecode_kotlin_file_facades'] = len(facade)
+    for n, c in classes.items():
+        st[f'bytecode_{lang_of(c)}_classes'] += 1
+        if n in node_of or n in facade:
+            st[f'bytecode_{lang_of(c)}_classes_mapped'] += 1
+        elif RE_ANON.search(n) or '$$anon' in n:
+            st[f'bytecode_{lang_of(c)}_classes_anonymous'] += 1
     if not node_of:
         log('no compiled class matches a type in the graph; nothing merged')
         return
+
+    # Properties the source graph has no node for (Kotlin `val x` in a class or
+    # constructor, Scala vals and case class parameters): take them from the class file.
+    props = {}                           # id -> (type node, name, jvm type, line)
+    for n, c in classes.items():
+        t = node_of.get(n)
+        lang = lang_of(c)
+        if t is None or lang == 'java':
+            continue
+        names = {}
+        for f in c['fields']:
+            if '$' not in f and f not in ('INSTANCE', 'Companion', 'MODULE'):
+                names[f] = 0
+        if lang == 'kotlin':
+            for mname, ms in c['methods'].items():
+                base = mname.split('-')[0].split('$')[0]
+                if re.match(r'^get[A-Z]', base) and ms[0]['desc'].startswith('()'):
+                    names.setdefault(base[3].lower() + base[4:], ms[0].get('line') or 0)
+        for name, line in names.items():
+            if name in fields_of[t] or name in methods_of[t]:
+                continue
+            for mname in (name, 'get' + name[:1].upper() + name[1:]):
+                for m in c['methods'].get(mname, ()):
+                    line = line or m.get('line') or 0
+            key = f'bf:{t}:{name}'
+            props[key] = (t, name, line)
+            fields_of[t][name] = key
+            ex.add_rel('DECLARES', t, key)
+    st['bytecode_properties_added'] = len(props)
 
     supers = {n: [s for s in c['supers'] if s in classes] for n, c in classes.items()}
 
@@ -363,15 +480,45 @@ def merge(ex, classes):
     def simple(n):
         return n.rsplit('.', 1)[-1].rsplit('$', 1)[-1]
 
-    def member_node(cls, name):
-        """Source node for method `name` of compiled class `cls` (or the type for code
-        without a source method: initializers, implicit members)."""
+    def find_member(cls, name):
+        """(source node, 'INVOKES' | 'READS' | 'WRITES') for method `name` of compiled
+        class `cls`; (None, None) when the source has no such member."""
+        if cls in facade:
+            pre = facade[cls] + '.' if facade[cls] else ''
+            for cand in source_names(name):
+                m = top_methods.get(pre + cand)
+                if m is not None:
+                    return m, 'INVOKES'
+            for nm in source_names(name):
+                props, op = accessor_of(nm)
+                for cand in props:
+                    f = top_fields.get(pre + cand)
+                    if f is not None:
+                        return f, op
+            return None, None
         t = node_of.get(cls)
         if t is None:
-            return None
-        if name == '<init>':
+            return None, None
+        for cand in source_names(name):
+            m = methods_of[t].get(cand)
+            if m is not None:
+                return m, 'INVOKES'
+        for nm in source_names(name):
+            props, op = accessor_of(nm)
+            for cand in props:
+                f = fields_of[t].get(cand)
+                if f is not None:
+                    return f, op
+        return None, None
+
+    def member_node(cls, name):
+        """Source node for the code of method `name` of compiled class `cls` (the type
+        for code without a source method: initializers, implicit members)."""
+        t = node_of.get(cls)
+        if name == '<init>' and t is not None:
             return methods_of[t].get(simple(cls).rstrip('$')) or t
-        return methods_of[t].get(name) or t
+        m, op = find_member(cls, name)
+        return m if op == 'INVOKES' else t
 
     def caller_node(cls, name, depth=0):
         """Where code of method `name` in class `cls` lives in the source graph. Lambdas
@@ -381,12 +528,24 @@ def merge(ex, classes):
             parts = name.split('$')
             name = {'new': '<init>', 'static': '<clinit>'}.get(parts[1], parts[1]) \
                 if len(parts) > 1 else name
-        if cls in node_of:
+        elif name.startswith('$anonfun$'):                 # Scala lambda body
+            m = RE_ANONFUN.match(name)
+            if m:
+                name = '<init>' if m.group(1) == 'new' else m.group(1)
+        elif '$lambda$' in name:                           # Kotlin 2 lambda body
+            name = RE_KT_LAMBDA.sub(r'\1', name)
+        if cls in node_of or cls in facade:
             if name == '<clinit>' or name.startswith('access$'):
-                return node_of[cls]
+                return node_of.get(cls)
             return member_node(cls, name)
         if depth > 6:
             return None
+        if '$$anon' in cls:                                # Scala: Foo$$anon$1, Foo$$anonfun$bar$1
+            outer, _, rest = cls.partition('$$anon')
+            m = re.match(r'^fun\$(.+?)\$\d+$', rest)
+            for o in (outer, outer + '$'):
+                if o in classes:
+                    return caller_node(o, m.group(1) if m else '<clinit>', depth + 1)
         enc = classes[cls].get('enclosing') if cls in classes else None
         if enc:
             ec, _, em = enc.rpartition('.') if '.' in enc and enc not in classes else (enc, '', '')
@@ -395,8 +554,14 @@ def merge(ex, classes):
             ec = ec.replace('/', '.')
             if ec in classes:
                 return caller_node(ec, em.replace('"', '') or '<clinit>', depth + 1)
-        if '$' in cls:
-            return caller_node(cls.rsplit('$', 1)[0], '<clinit>', depth + 1)
+        # no EnclosingMethod: Kotlin names lambda classes Outer$method$1
+        parts = cls.split('$')
+        for k in range(len(parts) - 1, 0, -1):
+            outer = '$'.join(parts[:k])
+            if outer in classes:
+                nxt = parts[k]
+                return caller_node(outer, '<clinit>' if nxt.isdigit() or not nxt else nxt,
+                                   depth + 1)
         return None
 
     # index the rows the indexer produced
@@ -436,6 +601,12 @@ def merge(ex, classes):
         if desc is not None:
             p.setdefault('_descs', set()).add(desc)
 
+    out_calls = defaultdict(list)        # caller -> [(callee, props)] from the indexer
+    if any(c['src'].endswith('.kt') for c in classes.values()):
+        for (s0, t0_), p0 in idx['INVOKES'].items():
+            if isinstance(t0_, int):
+                out_calls[s0].append((t0_, p0))
+    dbg = Counter() if os.environ.get('CODEGRAPH_BYTECODE_DEBUG') else None
     overloads = defaultdict(set)         # method node -> readable signatures
     for n, c in classes.items():
         t = node_of.get(n)
@@ -450,26 +621,38 @@ def merge(ex, classes):
                     else:
                         put(typ, t, node_of[s])
                 elif s not in classes and s not in ('java.lang.Object', 'java.lang.Record') \
-                        and not s.startswith('java.lang.Enum'):
+                        and not s.startswith('java.lang.Enum') \
+                        and not s.startswith(NOISE_SUPERS):
                     put('IMPLEMENTS' if c['kind'] != 'interface' else 'EXTENDS', t, ext_type(s))
             for name, ms in c['methods'].items():
-                mn = methods_of[t].get(simple(n).rstrip('$') if name == '<init>' else name)
-                if mn is not None:
+                mn = methods_of[t].get(simple(n).rstrip('$')) if name == '<init>' \
+                    else find_member(n, name)[0]
+                if mn is not None and kind.get(mn) == 'method':
                     for m in ms:
                         if 'ACC_SYNTHETIC' not in m['flags'] and 'ACC_BRIDGE' not in m['flags']:
                             overloads[mn].add(readable(m['desc'], N[mn][1]))
+        lang = lang_of(c)
         for name, ms in c['methods'].items():
             src = caller_node(n, name)
             if src is None:
+                st[f'bytecode_{lang}_methods_without_source_node'] += len(ms)
                 continue
             for m in ms:
                 if 'ACC_BRIDGE' in m['flags']:
                     continue
+                for inl in m.get('inlined', ()):                  # Kotlin inline fun bodies
+                    for t2, p2 in out_calls.get(src, ()):
+                        if p2.get('origin') is None and N[t2][1] == inl:
+                            p2['origin'] = 'both'
+                            p2['inlined'] = True
+                            st['bytecode_confirmed_INVOKES_inlined'] += 1
                 for ref, line in m['calls']:
                     rc, rn, rd = split_ref(ref, n)
-                    if rn.startswith(('lambda$', 'access$')):
+                    if rn.startswith(('lambda$', 'access$', '$anonfun$')) or '$lambda$' in rn:
                         continue
                     if rc not in classes:                         # library / JDK
+                        if rc.startswith(NOISE):
+                            continue
                         if rn == '<init>':
                             if rc != 'java.lang.Object':
                                 put('CREATES', src, ext_type(rc), line)
@@ -495,19 +678,34 @@ def merge(ex, classes):
                     if d is None:
                         # declared by a library supertype of a repo class
                         continue
-                    dt = node_of.get(d)
-                    if dt is None:
+                    st[f'bytecode_{lang}_calls'] += 1
+                    callee, op = find_member(d, rn)
+                    if op == 'INVOKES':
+                        put('INVOKES', src, callee, line, readable(rd, rn))
+                    elif op is not None:                          # property accessor
+                        if kind.get(src) == 'method':
+                            put(op, src, callee)
+                    elif rn == 'apply' and d.endswith('$') and cls_by.get(canon(d)) is not None:
+                        put('CREATES', src, cls_by[canon(d)], line)   # Scala case class Foo(...)
+                    elif SYNTHETIC.match(rn) or d not in node_of and d not in facade:
+                        st[f'bytecode_{lang}_calls_compiler_generated'] += 1
                         continue
-                    callee = methods_of[dt].get(rn)
-                    if callee is None:
-                        st['bytecode_callee_without_source_node'] += 1
+                    else:
+                        st[f'bytecode_{lang}_calls_without_source_node'] += 1
+                        if dbg is not None:
+                            dbg[f'{lang} {d} . {rn}'] += 1
                         continue
-                    put('INVOKES', src, callee, line, readable(rd, rn))
+                    st[f'bytecode_{lang}_calls_mapped'] += 1
                 for op, ref, line in m['fields']:
                     rc, rn, _ = split_ref(ref, n)
                     d = declaring_field(rc, rn) if rc in classes else None
                     dt = node_of.get(d) if d else None
                     f = fields_of[dt].get(rn) if dt is not None else None
+                    if f is None and d in facade:
+                        f = top_fields.get((facade[d] + '.' if facade[d] else '') + rn)
+                    if f is None and dt is not None:              # Kotlin: companion state
+                        ct = cls_by.get(canon(d) + '.Companion')  # lives in the outer class
+                        f = fields_of[ct].get(rn) if ct is not None else None
                     if f is not None and kind.get(src) == 'method':
                         put('READS' if op == 'get' else 'WRITES', src, f)
 
@@ -523,7 +721,12 @@ def merge(ex, classes):
             if ds and typ == 'INVOKES':
                 p['overloads'] = ' | '.join(sorted(ds))[:500]
 
+    if dbg is not None:
+        with open(os.environ['CODEGRAPH_BYTECODE_DEBUG'], 'w') as f:
+            for k, v in dbg.most_common():
+                f.write(f'{v}\t{k}\n')
     ex.bytecode = {'overloads': {k: sorted(v) for k, v in overloads.items()},
+                   'props': props,
                    'compiled_types': compiled_nodes,
                    'ext_types': ext_types, 'ext_methods': ext_methods}
     st['bytecode_external_types'] = len(ext_types)
@@ -544,6 +747,13 @@ def write_nodes(ex, w):
                      n.rsplit('.', 1)[0] if '.' in n else '', 'true'])
     f.close()
     ex.node_files.append(('Type', path))
+    f, wr, path = w('bc_fields.csv', [':ID', ':LABEL', 'name', 'fqn', 'path', 'startLine:int',
+                                      'compiled:boolean'])
+    for key, (t, name, line) in bc['props'].items():
+        wr.writerow([key, '', name, f'{ex.fqn[t]}.{name}', ex.nodes[t][3], line or ex.nodes[t][4],
+                     'true'])
+    f.close()
+    ex.node_files.append(('Field', path))
     f, wr, path = w('ext_methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'external:boolean'])
     for key, (cls, name) in bc['ext_methods'].items():
         wr.writerow([key, 'External', name, f'{cls.replace("$", ".")}.{name}', 'true'])

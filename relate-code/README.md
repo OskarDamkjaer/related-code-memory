@@ -126,7 +126,9 @@ was dirty, so codegraph knows exactly which source files differ now.
 - The MCP server starts a rebuild by itself when the checkout moves to another
   commit (pull, checkout, commit). `CODEGRAPH_AUTO_REFRESH=always` also
   rebuilds after uncommitted edits, `off` never does.
-- A rebuild is a full rebuild: REFRESH_COST.
+- A rebuild is a full rebuild and takes as long as the first index (about 2 minutes
+  on neo4j without bytecode; javap adds to that only when class files changed,
+  its output is cached per jar or class directory).
 
 ## Architecture rules
 
