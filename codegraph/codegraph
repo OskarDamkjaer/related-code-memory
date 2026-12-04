@@ -60,7 +60,30 @@ def find_relate():
     if not p or not os.path.exists(p):
         die('the `relate` binary was not found. Install it:\n'
             '  curl -sSfL https://relatedb.ai/install.sh | bash')
+    check_relate_version(p)
     return p
+
+
+RELATE_MIN = (1, 5, 0)   # the version codegraph was built and tested against
+
+
+def check_relate_version(p):
+    import re
+    try:
+        out = subprocess.run([p, '--version'], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        out = ''
+    m = re.search(r'v?(\d+)\.(\d+)\.(\d+)', out)
+    if not m:
+        log(f'warning: could not read the version of {p}; codegraph needs Relate '
+            f'{".".join(map(str, RELATE_MIN))} or later')
+        return
+    have = tuple(int(x) for x in m.groups())
+    if have < RELATE_MIN:
+        die(f'{p} is Relate {".".join(map(str, have))}; codegraph needs '
+            f'{".".join(map(str, RELATE_MIN))} or later. Update it:\n'
+            '  curl -sSfL https://relatedb.ai/install.sh | bash')
 
 
 def find_cbm():

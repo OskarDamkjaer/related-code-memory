@@ -114,6 +114,23 @@ def test_bytecode_paths():
         assert '--bytecode' not in argv and '--no-bytecode' not in argv
 
 
+def test_relate_version():
+    """Relate older than RELATE_MIN stops codegraph; newer or unreadable does not."""
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, 'relate')
+        for out, ok in (('Relate v1.4.9', False), ('Relate v1.5.0', True),
+                        ('Relate v2.0.1', True), ('no version here', True)):
+            with open(fake, 'w') as f:
+                f.write(f'#!/bin/sh\necho "{out}"\n')
+            os.chmod(fake, 0o755)
+            try:
+                cli.check_relate_version(fake)
+                passed = True
+            except SystemExit:
+                passed = False
+            assert passed == ok, out
+
+
 def test_path_tool():
     """The `path` MCP tool on a three-method graph (needs `relate`; skipped without it)."""
     relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
