@@ -26,10 +26,18 @@ not merge from upstream. What differs is listed in
 | `Makefile.cbm`, `src/`, `internal/`, `vendored/`, `tests/` | the indexer (C), built into `build/c/` |
 | `LICENSE`, `THIRD_PARTY.md` | upstream's licence and the vendored components' licences |
 
-## Install (about ten minutes, most of it the build)
+Four names, one tool: this repository is `related-code-memory`, the tool is
+`codegraph`, the database is Relate, and the indexer binary it builds is
+`codebase-memory-mcp` (upstream's name).
+
+## Install (about ten minutes, most of it the indexer build)
 
 Needs `python3` (3.9+, standard library only), `git`, a C and C++ compiler
-with `make` for the build, and two binaries:
+with `make` for the build, and two binaries (below). For bytecode, which is
+recommended, also a JDK (`javap`) and the build tool of the repository you
+index (Maven or Gradle). Linux and macOS; tested on Linux only. Your home
+directory path must be shorter than about 36 characters (see
+[Known limits](#known-limits)).
 
 ```bash
 # 1. Relate
@@ -38,8 +46,9 @@ curl -sSfL https://relatedb.ai/install.sh | bash
 
 ```bash
 # 2. The indexer, built from this repository. Run it in the repository root.
-#    About 8 minutes on one core; -j uses all of them.
+#    About 7 minutes on four cores, longer on fewer.
 make -f Makefile.cbm cbm -j"$(nproc)"
+ls -l build/c/codebase-memory-mcp   # the build worked if this exists
 ```
 
 Build it here even if you already have codebase-memory-mcp installed: this
@@ -80,7 +89,10 @@ Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 `install` writes two files into the repository you run it in, `.mcp.json`
 and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
 them or not as you prefer. The graph itself is in `.codegraph/`, which ignores
-itself.
+itself. To remove codegraph from a repository, delete `.codegraph/`,
+`.mcp.json` (or its `codegraph` entry) and the block between
+`<!-- codegraph:begin -->` and `<!-- codegraph:end -->` in CLAUDE.md (and
+AGENTS.md, if it was written there).
 
 The CLAUDE.md section is there because an agent keeps to grep and file reads
 unless the project tells it otherwise. It says when to use which tool (also
