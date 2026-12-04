@@ -237,6 +237,17 @@ def test_git_log_cache():
         assert ex.git_log() == full()
 
 
+def test_scala_bases():
+    import cg_export
+    f = cg_export.scala_bases
+    assert f('extends IntermediateRepresentation') == ['IntermediateRepresentation']
+    assert f('extends NodeLogicalLeafPlan(idGen)\n    with IndexedPropertyProvidingPlan') == \
+        ['NodeLogicalLeafPlan', 'IndexedPropertyProvidingPlan']
+    assert f('extends LogicalPlans.Mapper[Seq[LogicalPlan]]') == ['LogicalPlans.Mapper']
+    assert f('extends A(x, f(y)) with B[C with D] with E { self: F => }') == ['A', 'B', 'E']
+    assert f('extends _root_.routes.Product') == ['routes.Product']
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

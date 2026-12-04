@@ -787,6 +787,28 @@ What the indexer does not extract from source, found on the way:
 - Both: with class files the missing properties are added from the bytecode
   (`compiled: true`), so "who reads `ApplicationCall.response`" works.
 
+### Scala supertypes from source (2026-12-04)
+
+The per-language accuracy line showed Scala supertypes on neo4j at 1% found.
+Cause: for Scala the indexer stores the whole clause as one `base_classes`
+string (`extends NodeLogicalLeafPlan(idGen)\n with IndexedPropertyProvidingPlan`),
+so no name resolved. The export now splits the clause (constructor and type
+arguments dropped). A second fix: a name that resolves to an object
+(`Function$`) means its companion class or trait, because nothing extends an
+object; that one had linked `case object Sin extends Function` to the
+object.
+
+| neo4j Scala supertypes | found | confirmed |
+| --- | --- | --- |
+| before | 1% | 99% |
+| clause split | 60% | 87% |
+| plus object → class | 68% | 97% |
+
+Of the 3,944 supertypes still only in the class files, 272 are named in the
+source clause; the rest are traits the compiler adds as direct interfaces
+because a parent mixes them in. Against declared supertypes the source
+graph is at about 97%.
+
 ### Kotlin: looked at, not changed (round three)
 
 In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls

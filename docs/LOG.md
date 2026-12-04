@@ -66,3 +66,12 @@ Read this first after a context compaction.
 - Scala from source can be studied on neo4j's Cypher modules: no sbt needed.
   Downloading the Scala 3 compiler was refused by the permission check
   (pushed a note to the user, then a second one: not needed).
+
+## 5. Scala supertypes from source: fixed
+
+- Indexer stores Scala `base_classes` as the whole `extends ... with ...`
+  clause; `cg_export.scala_bases` splits it. Names that resolve to an object
+  are mapped to the companion class/trait.
+- neo4j Scala supertypes: 1/99 -> 68/97 (found/confirmed). 93% of the rest
+  are compiler-added inherited traits, not declared in source.
+- Next for Scala: calls (36/55) and reads/writes (0).

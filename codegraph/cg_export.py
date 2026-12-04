@@ -88,6 +88,26 @@ def parse_scala_imports(text, fi):
                 fi.imports[part.rsplit('.', 1)[-1]] = part
 
 
+def scala_bases(clause):
+    """Supertype names from a Scala `extends A(args)[T] with B with C` clause, which the
+    indexer stores as one string. Constructor arguments, type arguments, self types and
+    refinements are dropped."""
+    out, depth, cur = [], 0, ''
+    for ch in clause:
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            cur += ch
+    for part in re.split(r'\b(?:extends|with|derives)\b', cur):
+        name = part.strip().split()[0] if part.strip() else ''
+        name = name.strip(',').removeprefix('_root_.')
+        if re.match(r'^[A-Za-z_][\w.]*$', name):
+            out.append(name)
+    return out
+
+
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:
@@ -831,6 +851,8 @@ class Exporter:
             fi = self.files.get(N[nid][3])
             if fi is None or not fi.lang:
                 continue
+            if fi.lang == 'Scala':
+                bases = [b for clause in bases for b in scala_bases(clause)]
             for b in dict.fromkeys(bases):
                 b = re.sub(r'<.*', '', b).strip()
                 simple = b.rsplit('.', 1)[-1]
@@ -839,6 +861,9 @@ class Exporter:
                 t = self.type_by_fqn.get(b)
                 if t is None:
                     t, _ = self.resolve_type_name(fi, b, self.parent.get(nid))
+                if t is not None and fi.lang == 'Scala' and self.fqn.get(t, '').endswith('$'):
+                    # nothing extends an object: the name means its companion class/trait
+                    t = self.type_by_fqn.get(self.fqn[t][:-1], t)
                 if t is None or t == nid:
                     continue
                 sl, tl = N[nid][0], N[t][0]

@@ -38,7 +38,8 @@ confirmed) and stores it in `meta.json: source_accuracy`. On neo4j (HEAD of
 2026-10-20) Java comes out at calls 89% found / 96% confirmed, reads 83 / 83,
 writes 78 / 98, supertypes 100 / 100, close to the javap evaluation in
 FINDINGS (calls 94 / 96-98; scope differs: that one left out generated and
-shaded classes). Scala: calls 36 / 55, supertypes 1 / 99, reads and writes 0.
+shaded classes). Scala: calls 36 / 55, reads and writes 0; supertypes were
+1 / 99 and are now 68 / 97 (see FINDINGS, "Scala supertypes from source").
 
 ### One node per overload
 
