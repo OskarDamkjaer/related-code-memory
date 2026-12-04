@@ -23,3 +23,20 @@ Scala reads/writes are 0% from source: `x.foo` on a `val` is an accessor
 call in the class file and the merge turns it into READS when the callee is
 an accessor. The source graph has neither. Probably follows from the
 SemanticDB idea; not worth a text heuristic.
+
+## Java calls on the result of another call
+
+Of 3,000 sampled Java calls only the compiler has (neo4j), 81% have the
+callee's name followed by `(` on the call line, so the parser saw the call
+and could not resolve it. Samples: `getDependencyResolver().resolveDependency(...)`,
+AssertJ chains (`assertThat(x).hasStatus(...)`), `code().serialize()`,
+Mockito's generic `when(reader).readMap()`, and unqualified calls to
+inherited helpers (`next(current++)`). 12% are on lines with a lambda or a
+method reference.
+
+The export cannot fix this: unresolved calls never reach the indexer DB.
+First step: in the indexer's Java resolver (`internal/cbm`), resolve a call
+whose receiver is another call by taking that call's resolved method's
+return type (the `Method` node already has `returnType`), generics left out
+at first. Measure with the per-language accuracy line (Java calls found,
+now 89%).
