@@ -154,6 +154,11 @@ TOOLS = [
                     'or Type.member, or a simple name if it is unambiguous.',
      'inputSchema': {'type': 'object', 'properties': {
          'symbol': {'type': 'string'},
+         'receiver': {'type': 'string',
+                      'description': 'For a method: only calls made on this type or its subtypes '
+                                     '(static receiver type; needs a graph with bytecode). Use it '
+                                     'when the method is declared in a supertype shared by '
+                                     'unrelated types.'},
          'include_tests': {'type': 'boolean', 'description': 'Include test code (default true).'},
          'limit': {'type': 'integer', 'description': 'Max rows per section (default 60).'}},
          'required': ['symbol']}},
@@ -525,6 +530,21 @@ class Tools:
         limit = int(a.get('limit') or 60)
         tests = a.get('include_tests', True)
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
+        recv, inherited = (a.get('receiver') or '').strip(), ''
+        if err and '.' in sym and not sym.rstrip(')').endswith('('):
+            # Type.member where the member is declared in a supertype of Type
+            owner, member = sym.split('(')[0].replace('#', '.').rsplit('.', 1)
+            trow, terr = self.pick(owner, ('Type',))
+            if trow:
+                _, rows, _ = self.db.query(
+                    'MATCH p = (t:Type {fqn:$t})-[:EXTENDS|IMPLEMENTS]->+(s:Type)'
+                    '-[:DECLARES]->(m:Method {name:$n}) RETURN m.fqn ORDER BY length(p) LIMIT 1',
+                    {'t': trow[1], 'n': member})
+                if rows:
+                    row, err = self.pick(rows[0][0], ('Method',))
+                    recv = recv or trow[1]
+                    inherited = (f'{trow[1]} does not declare {member} itself; it comes from '
+                                 f'{rows[0][0]}.')
         if err:
             return err
         labels, fqn, path, line, sig, _ = row
@@ -532,6 +552,27 @@ class Tools:
         out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
         P = {'f': fqn, 'limit': limit + 1}
         over = False
+        rf = ''
+        if recv and 'Method' in labels:
+            rrow, rerr = self.pick(recv, ('Type',))
+            if rerr:
+                return 'receiver: ' + rerr
+            _, fam, _ = self.db.query(
+                'MATCH (t:Type)-[:EXTENDS|IMPLEMENTS]->*(:Type {fqn:$t}) RETURN collect(DISTINCT t.fqn)',
+                {'t': rrow[1]})
+            P['family'] = fam[0][0] if fam else [rrow[1]]
+            _, has, _ = self.db.query('MATCH ()-[r:INVOKES]->(:Method {fqn:$f}) '
+                                      'WHERE r.receiver IS NOT NULL RETURN count(r)', {'f': fqn})
+            if has and has[0][0]:
+                rf = "AND any(x IN split(r.receiver, ' | ') WHERE x IN $family) "
+                out.append(f'{inherited} Callers below are only the calls made on a '
+                           f'{rrow[1]} or one of its {len(P["family"]) - 1} subtypes (static '
+                           'receiver type from bytecode; code without class files is not '
+                           'listed), including calls that bind to an override in a subtype.'
+                           .strip())
+            else:
+                out.append(f'{inherited} No receiver types in this graph (index with bytecode '
+                           'for that); all callers of the declaration are listed.'.strip())
         if 'Method' in labels:
             _, orow, _ = self.db.query(
                 'MATCH (m:Method {fqn:$f}) RETURN m.overloadCount, m.overloads', {'f': fqn})
@@ -549,7 +590,7 @@ class Tools:
 
         if 'Method' in labels:
             n = section('Callers', f'''
-                MATCH (c)-[r:INVOKES]->(m:Method {{fqn:$f}}) WHERE true {tf}
+                MATCH (c)-[r:INVOKES]->{'(:Method)-[:OVERRIDES]->*' if rf else ''}(m:Method {{fqn:$f}}) WHERE true {tf}{rf}
                 WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
                      collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov
                 RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, calls,

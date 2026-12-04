@@ -22,6 +22,14 @@ raw results in [`relate-code/eval/`](../../relate-code/eval/).
   hierarchies, co-change counts and an 8-hop call chain right in under a
   minute. The tasks that fit "small enough to build and test" are also small
   enough for that.
+- **Round two went where grep cannot follow** (see "Round two" below):
+  bytecode is merged into the graph when class files exist, answers say when
+  the graph is stale, and Kotlin and Scala were measured. With bytecode the
+  call graph is the compiler's: receiver types, overloads, calls into the
+  JDK, Scala and Kotlin calls. Without it the graph has 53% of Kotlin calls
+  and 28 to 48% of Scala calls, and many of those are wrong. Whether an
+  agent does better with this has not been measured yet; a question batch
+  for it is prepared.
 - **What the graph did buy:** fewer tokens and tool calls on hierarchy and
   usage questions (Q3: 1 graph call and $0.05 against 5 calls and $0.13),
   and the best score on the one open-ended walkthrough question. That is a
@@ -289,6 +297,160 @@ Upstream cbm in the same tasks: `trace_path` 6, `list_projects` 4,
 - Graph setups paid 11 extra `ToolSearch` calls because the harness loads
   MCP tool definitions on demand.
 
+## Round two: bytecode, staleness, Kotlin and Scala
+
+The "Next round" in the vision. Everything here is in `relate-code/`
+(`cg_bytecode.py`, `cg_stale.py`); the questions were not re-run through the
+agent harness, so this section says what the graph now contains and how
+right it is, not whether an agent does better with it.
+
+### Bytecode in the graph
+
+`codegraph index` reads class files when it finds them (`target/classes`,
+`build/classes`, or jars given with `--bytecode`) with `javap`, and merges
+what the compiler resolved into the same `Type` and `Method` nodes. Edges get
+an `origin`: `both`, `bytecode` (compiler only) or `source` (indexer only, in
+code that was compiled). Without class files the graph is what it was.
+
+On neo4j/neo4j, 94 main jars, 23,310 classes:
+
+| | source graph | with bytecode |
+| --- | ---: | ---: |
+| nodes | 372,039 | 392,609 |
+| relationships | 2,681,656 | 2,938,544 |
+| JDK/library types and methods as nodes | 0 | 1,462 / 5,310 |
+| calls into JDK/libraries | 0 | 74,836 |
+| calls between repo methods, compiled code | 84,051 | 105,131 confirmed or added |
+| override edges | 18,814 | 29,160 |
+| properties the indexer had no node for | 0 | 13,721 |
+
+`javap` over 23,310 classes takes 4 to 5 minutes on one core and is cached
+per jar; the merge itself adds about 40 seconds to a rebuild.
+
+Checked again with the independent comparison from the first round (Java,
+7,074 types): calls 100% recall at 95.3% precision (was 87.8% / 95.8%),
+inheritance 100% / 100%, reads 90% / 83%, writes 87% / 87%. The remaining
+imprecision is source-only edges, which now carry `origin: 'source'`.
+
+Questions this answers that grep and the source graph cannot:
+
+- **Runtime reachability into the JDK.** "Can a forced checkpoint reach
+  `fsync`?" is one path query over `INVOKES|OVERRIDDEN_BY` and comes back in
+  2 ms with the 14-step chain `CheckPointerImpl.forceCheckPoint` ... 
+  `MuninnPagedFile.flush` ... `SingleFilePageSwapper.force` ...
+  `StoreFileChannel.force` -> `java.nio.channels.FileChannel.force`, crossing
+  four interface dispatches.
+- **Which overload, on which receiver.** `PageCache.map` has 7 overloads;
+  each call edge says which one the call site binds to and the static type
+  it is called on. `id()` on a `VirtualNodeValue` and on a relationship end
+  up at the same declaration; the receiver tells them apart.
+- **What uses a library API.** `usages java.util.concurrent.locks.ReentrantLock`,
+  `hierarchy java.lang.AutoCloseable`, callers of `System.exit`.
+- **Where the source graph was wrong.** 2,860 Java and 14,247 Scala call
+  edges out of compiled code that the compiler does not have. In a sample
+  of 16 read against the source, 14 were wrong name guesses.
+- **Scala and Kotlin calls at all**, see below.
+
+Two deviations from what the vision sketched:
+
+- Overloads stay one `Method` node per name, with the signatures listed on
+  the node and the bound overload on each call edge. One node per overload
+  would have split the graph into two models, because code without class
+  files (tests, uncompiled edits) only has names.
+- Class files are trusted to belong to the indexed commit. codegraph does
+  not check that.
+
+### Kotlin and Scala
+
+Codebases: ktor 2.3.12 (1,901 Kotlin files, multiplatform) with its 103 JVM
+jars from Maven Central, Gatling 3.11.5 (804 Scala and 261 Java files) with
+19 jars, and the Scala in neo4j itself (the Cypher front end, planner and
+runtime: 11,201 compiled classes).
+
+How much of the compiler's call graph the source indexer had, for calls
+between methods of the repository:
+
+| | found (recall) | right (precision) |
+| --- | ---: | ---: |
+| Java, neo4j | 84% | 95% |
+| Kotlin, ktor | 53% | 71% |
+| Scala, Gatling | 48% | 76% |
+| Scala, neo4j | 28% | 43% |
+
+(Counted from the merge: confirmed / (confirmed + compiler-only) and
+confirmed / (confirmed + source-only). The first-round Java numbers, 88% and
+96%, came from a separate script with slightly different exclusions.)
+
+So the vision's warning was right and understated: for Scala the source
+graph has under half of the calls and for neo4j's Scala most of what it has
+is wrong, because every Scala call is matched by name. Kotlin has a type
+resolver in the indexer, but it only resolved a fifth of the calls in ktor.
+
+With bytecode the calls come from the compiler instead. That needs the
+compiled names mapped back to source names, which is the bulk of
+`cg_bytecode.py`: Kotlin file facades (`FooKt`) to top-level functions,
+companions and `DefaultImpls`, lambda and coroutine classes to the enclosing
+function, default-argument stubs, value-class and `internal` name mangling,
+accessors to properties, inline calls through the compiler's inline markers;
+Scala module classes to objects, package objects, `$anonfun$` bodies,
+implicit and value classes, trait forwarders, encoded operators, case-class
+`apply`. How much of the compiler's calls into repository code ends up on a
+source node (compiler-generated members such as `copy` or `_1` excluded):
+
+| | mapped |
+| --- | ---: |
+| Java, neo4j | 99.9% |
+| Kotlin, ktor | 98.1% |
+| Scala, neo4j | 96.3% |
+| Scala, Gatling | 94.0% |
+
+There is no independent truth for these two languages the way there was for
+Java, since the merged graph is built from the bytecode. As a check I read
+32 edges against the source: of 16 compiler-only edges 12 were plainly in
+the source and 4 were forwarders the compiler writes (now filtered); of 16
+source-only edges 14 were wrong guesses and 2 were right (a Kotlin inline
+call inside a coroutine, which leaves no marker, and a Scala value-class
+call, now mapped).
+
+What the indexer does not extract from source, found on the way:
+
+- Kotlin: members of companion objects, `object` declarations and class
+  properties are not extracted, and nested classes lose their outer class in
+  the name. (A fix in the indexer is in progress; the numbers above are from
+  before it.)
+- Scala: no `Field` nodes for vals or case-class parameters, package objects
+  got a package called `object` (fixed in the export). No type resolution.
+- Both: with class files the missing properties are added from the bytecode
+  (`compiled: true`), so "who reads `ApplicationCall.response`" works.
+
+### Staleness
+
+The graph is a snapshot of the working tree, uncommitted edits included, so
+"indexed commit differs from HEAD" is not enough. At index time codegraph
+records the commit and a content hash of every dirty source file. From that
+it can name exactly the files that differ now (committed since, edited,
+reverted, new), in about 0.2 s on neo4j.
+
+- Every MCP answer that could be affected ends with a `[stale graph]` note:
+  indexed commit against the checkout, the changed files, and which of them
+  the answer itself mentions. An agent that edits `A.java` and then asks for
+  callers gets told that line numbers and calls in `A.java` may be off.
+- `refresh` (MCP tool) and `codegraph refresh` rebuild in the background
+  with the options of the last index. Readers keep the old store until the
+  new one is swapped in.
+- The MCP server starts that rebuild itself when the checkout moves to
+  another commit. For uncommitted edits it only reports, unless
+  `CODEGRAPH_AUTO_REFRESH=always`.
+
+A rebuild is a full rebuild: on neo4j (4 cores) 58 s indexing, 49 s export,
+18 s import, about 2 minutes, plus about 40 s for the bytecode merge when
+class files are used (javap output is cached per jar, so only rebuilt jars
+are read again). I kept the full rebuild instead of patching the store per
+file: cross-file edges are resolved globally in the export, and two minutes
+in the background after a pull is cheap. It is not cheap enough to run after
+every edit, which is why uncommitted edits are reported per answer instead
+of triggering a rebuild.
+
 ## Relate: what was found
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens
@@ -332,9 +494,13 @@ information parsed from source. The second and fifth remain.
 - About 12% of Java calls are missing, mostly calls on intermediate results.
 - Field access is 63 to 70% complete. Record components and many constants
   are not `Field` nodes.
-- Scala: name-matched calls, unchecked. Kotlin: untested on a real codebase.
-- No reflection, dependency injection or generated code. No library or JDK
-  types as nodes.
+- Scala and Kotlin from source alone: about half the calls or fewer, see
+  round two. Use bytecode for those.
+- No reflection or dependency injection. Without bytecode also no generated
+  code and no library or JDK types.
+- Bytecode: class files are assumed to match the indexed commit. Supertypes
+  of library types are only known for the JDK. Kotlin inline calls inside
+  coroutines stay unconfirmed.
 - Git history in the graph differs from `git log -- <path>` (full history,
   people by email). `CO_CHANGED` only covers changesets of at most 50 files
   with at least 2 shared commits; exact counts need `TOUCHED`.
