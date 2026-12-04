@@ -1,8 +1,8 @@
 # Findings: a code graph in Relate
 
 What was built and measured against [VISION.md](VISION.md). The tool is in
-[`relate-code/`](../../relate-code/README.md), the evaluation harness and all
-raw results in [`relate-code/eval/`](../../relate-code/eval/).
+[`codegraph/`](../codegraph/README.md), the evaluation harness and all
+raw results in [`codegraph/eval/`](../codegraph/eval/).
 
 ## Verdict
 
@@ -367,7 +367,7 @@ batch 3 ran into the account's usage limit and were rerun in full. Two
 haiku cells (Q1 and C8 with codegraph) ran while I was editing the server
 and were rerun. Three opus answers to Q5 were graded later than the rest.
 
-Raw scores: `relate-code/eval/results/matrix/`.
+Raw scores: `codegraph/eval/results/matrix/`.
 
 ## What agents did with the tools
 
@@ -397,7 +397,7 @@ Upstream cbm in the same tasks: `trace_path` 6, `list_projects` 4,
 
 ## Round two: bytecode, staleness, Kotlin and Scala
 
-The "Next round" in the vision. Everything here is in `relate-code/`
+The "Next round" in the vision. Everything here is in `codegraph/`
 (`cg_bytecode.py`, `cg_stale.py`); the questions were not re-run through the
 agent harness, so this section says what the graph now contains and how
 right it is, not whether an agent does better with it.
@@ -535,7 +535,7 @@ What this says, and what it does not:
   (the 2,860 Java and 14,247 Scala call edges the source graph has wrong),
   and those do not show up in question answering.
 
-Raw runs: `relate-code/eval/results/batch3/`.
+Raw runs: `codegraph/eval/results/batch3/`.
 
 ### Kotlin and Scala
 
@@ -905,7 +905,7 @@ make -f Makefile.cbm cbm
 ```
 
 ```bash
-cd relate-code/eval && python3 run.py all && python3 validate.py && python3 score.py --tests --judge
+cd codegraph/eval && python3 run.py all && python3 validate.py && python3 score.py --tests --judge
 ```
 
 ```bash

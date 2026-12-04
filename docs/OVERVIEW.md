@@ -3,7 +3,7 @@
 Short status, written 2026-12-04, at the point where quality work and the
 rebuild question are parked and the tool goes to a first outside user.
 Details and numbers: [FINDINGS.md](FINDINGS.md). Goals: [VISION.md](VISION.md).
-How to install and use: [relate-code/README.md](../../relate-code/README.md).
+How to install and use: [codegraph/README.md](../codegraph/README.md).
 
 ## What it is
 

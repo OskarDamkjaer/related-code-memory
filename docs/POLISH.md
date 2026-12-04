@@ -9,13 +9,13 @@ Context: [OVERVIEW.md](OVERVIEW.md). Read it first.
 
 ## Ground rules
 
-- Behaviour stays the same. After every step: `python3 relate-code/test_units.py`
+- Behaviour stays the same. After every step: `python3 codegraph/test_units.py`
   passes, and `codegraph index` plus `codegraph query "MATCH (t:Type) RETURN count(t)"`
   work on a small JVM repository.
 - This is a hard fork of codebase-memory-mcp at commit 809b60f7. We do not
   plan to merge from upstream again, so upstream files that codegraph does not
   need can go (task 1). What we use from upstream is the indexer binary, built
-  by `make -f Makefile.cbm cbm`. Our own work is `relate-code/`, `docs/relate/`
+  by `make -f Makefile.cbm cbm`. Our own work is `codegraph/`, `docs/relate/`
   and about 400 changed lines under `internal/cbm/`, `src/pipeline/` and
   `tests/`.
 - Keep `LICENSE` and `THIRD_PARTY.md`, and say in the README where the indexer
@@ -51,10 +51,10 @@ commits so that each one is easy to review and to revert.
   risk of breaking the indexer.
 - `tests/`: keep. It is the only safety net for the indexer patches. See
   task 7 for its state.
-- Then move `docs/relate/*` to `docs/` and `relate-code/` to wherever reads
+- Then move `docs/relate/*` to `docs/` and `codegraph/` to wherever reads
   best from the root (for example `codegraph/`), and fix every path: README,
   the `.mcp.json` that `codegraph install` writes, the indexer lookup in
-  `relate-code/codegraph`, links between the documents.
+  `codegraph/codegraph`, links between the documents.
 
 Done when: every top-level entry is either part of codegraph or needed to
 build the indexer, and a clean clone builds and indexes.
@@ -63,7 +63,7 @@ build the indexer, and a clean clone builds and indexes.
 
 Today the root `README.md` is upstream's (1,200 lines, badges, 17 MCP tools).
 
-- Replace it with ours. Simplest: the current `relate-code/README.md` becomes
+- Replace it with ours. Simplest: the current `codegraph/README.md` becomes
   the root README, with three sentences on top about what codegraph is and a
   line that the indexer is a fork of codebase-memory-mcp (link, commit, MIT).
 - Link `OVERVIEW.md` and `FINDINGS.md` from it.
@@ -72,7 +72,7 @@ Done when: the first screen of the repository on GitHub describes codegraph.
 
 ### 3. Install path, once more, by the book
 
-`relate-code/README.md` was tested in a fresh environment, with one gap:
+`codegraph/README.md` was tested in a fresh environment, with one gap:
 Relate was already installed there, so step 1 (`curl ... | bash`) was not
 exercised.
 
@@ -106,7 +106,7 @@ message say what to do:
 
 Done when: each case above prints one or two lines with the fix, no traceback.
 
-### 5. Trim `relate-code/`
+### 5. Trim `codegraph/`
 
 - `eval/` grew by accretion: `truth.py`, `truth2.py`, `truth3.py`, `score.py`,
   `matrix.sh`, `matrix_report.py`, `usage.py`, `validate.py`, and 265 result
@@ -125,7 +125,7 @@ Done when: each case above prints one or two lines with the fix, no traceback.
   keep foreign content), absolute bytecode paths, and the `path` tool on a
   tiny fixture graph if one can be built without the indexer.
 
-Done when: every file in `relate-code/` is either used by the tool or
+Done when: every file in `codegraph/` is either used by the tool or
 explained in `eval/README.md`.
 
 ### 6. Docs: three documents with three jobs
@@ -145,7 +145,7 @@ Done when: no statement appears in two documents with different numbers.
 
 ### 7. The indexer patches
 
-- Write `docs/relate/INDEXER_PATCHES.md`: each change against upstream
+- Write `docs/INDEXER_PATCHES.md`: each change against upstream
   commit 809b60f7 (file, what it does, which test covers it, measured effect).
   `git diff 809b60f7 HEAD -- internal src tests` is the source.
 - State of the indexer's test suite on the changed code: 10,987 pass, 55 fail.

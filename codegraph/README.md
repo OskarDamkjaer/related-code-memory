@@ -6,8 +6,8 @@ jQAssistant-like graph joined with git history, and gives your coding agent an
 MCP server with full Cypher plus a few shortcuts. The IntelliJ MCP keeps doing
 the edits; this tells the agent where to look and what is affected.
 
-Background and goals: [docs/relate/VISION.md](../docs/relate/VISION.md).
-What was measured: [docs/relate/FINDINGS.md](../docs/relate/FINDINGS.md).
+Background and goals: [docs/VISION.md](../docs/VISION.md).
+What was measured: [docs/FINDINGS.md](../docs/FINDINGS.md).
 
 ## Install (about ten minutes, most of it the build)
 
@@ -35,7 +35,7 @@ touched. To use another binary, set `CODEGRAPH_INDEXER` to its path.
 ```bash
 # 3. Put codegraph on your PATH (or call it by its full path)
 mkdir -p ~/.local/bin
-ln -s "$PWD/relate-code/codegraph" ~/.local/bin/codegraph
+ln -s "$PWD/codegraph/codegraph" ~/.local/bin/codegraph
 ```
 
 `~/.local/bin` must be on your `PATH`. Keep the checkout where it is: the

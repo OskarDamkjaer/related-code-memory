@@ -30,7 +30,7 @@ STEER = os.environ.get('STEER') == '1'
 RESULTS = os.environ.get('RESULTS', os.path.join(
     WORK, 'results' + ('' if MODEL == 'sonnet' else '-' + MODEL) + ('-noshell' if NOSHELL else '')
     + ('-steer' if STEER else '')))
-CODEGRAPH = os.path.join(ROOT, 'relate-code', 'codegraph')
+CODEGRAPH = os.path.join(ROOT, 'codegraph', 'codegraph')
 CBM = os.environ.get('CBM') or os.path.join(ROOT, 'build', 'c', 'codebase-memory-mcp')
 SETUPS = ['baseline', 'cbm', 'codegraph']
 # codegraph-bc: the same tool with bytecode merged in (jars built at the task's base commit)
