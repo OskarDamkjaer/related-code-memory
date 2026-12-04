@@ -248,3 +248,7 @@ All optional.
 - No reflection or dependency injection. Without bytecode also no generated
   code, and library/JDK types are not nodes.
 - `INVOKES.line` is the first call site per caller/callee pair.
+- The indexer keeps a socket under `~/.cache/codegraph/rt/`. If the path to
+  your home directory is longer than about 36 characters (measured on Linux),
+  the socket path is too long and `codegraph index` fails with
+  `secure CLI coordination could not be created (endpoint)`.
