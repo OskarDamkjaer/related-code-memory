@@ -270,6 +270,21 @@ colleague.
 
 Not in this round: drawing the graph. Serving it to Neo4j Browser is enough.
 
+**Candidates for the round after** *(from comparing with FalkorDB's Auryn,
+a similar tool; not decided)*:
+
+- Update only what changed. Auryn caches parses by git blob and applies a
+  graph-level diff, and claims a resync about 150 times faster than a full
+  ingest. Our refresh is a full rebuild of about two minutes on neo4j, which
+  is the reason uncommitted edits are only reported and not indexed.
+- No edge rather than a wrong one. When class files exist, the call edges
+  that only the name matcher saw are mostly wrong (14 of 16 sampled in
+  Scala). Hide them by default instead of labelling them.
+- Already taken from it in round two: `impact` (what the current diff
+  reaches) and a local usage log (`codegraph stats`).
+- Not taken: embeddings and semantic search (agents find things by grep
+  without trouble), a viewer, GitHub metadata.
+
 ## Things we already know to watch
 
 - Scala calls are matched by name only. codebase-memory-mcp has no Scala type

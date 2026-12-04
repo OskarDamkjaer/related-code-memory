@@ -26,7 +26,7 @@ raw results in [`relate-code/eval/`](../../relate-code/eval/).
   bytecode is merged into the graph when class files exist, answers say when
   the graph is stale, and Kotlin and Scala were measured. With bytecode the
   call graph is the compiler's: receiver types, overloads, calls into the
-  JDK, Scala and Kotlin calls. Without it the graph has 53% of Kotlin calls
+  JDK, Scala and Kotlin calls. Without it the graph has 52% of Kotlin calls
   and 28 to 48% of Scala calls, and many of those are wrong. Whether an
   agent does better with this has not been measured yet; a question batch
   for it is prepared.
@@ -417,7 +417,7 @@ between methods of the repository:
 | | found (recall) | right (precision) |
 | --- | ---: | ---: |
 | Java, neo4j | 84% | 95% |
-| Kotlin, ktor | 53% | 71% |
+| Kotlin, ktor | 52% | 71% |
 | Scala, Gatling | 48% | 76% |
 | Scala, neo4j | 28% | 43% |
 
@@ -444,7 +444,7 @@ source node (compiler-generated members such as `copy` or `_1` excluded):
 | | mapped |
 | --- | ---: |
 | Java, neo4j | 99.9% |
-| Kotlin, ktor | 98.1% |
+| Kotlin, ktor | 98.7% |
 | Scala, neo4j | 96.3% |
 | Scala, Gatling | 94.0% |
 
@@ -458,10 +458,14 @@ call, now mapped).
 
 What the indexer does not extract from source, found on the way:
 
-- Kotlin: members of companion objects, `object` declarations and class
-  properties are not extracted, and nested classes lose their outer class in
-  the name. (A fix in the indexer is in progress; the numbers above are from
-  before it.)
+- Kotlin: members of companion objects and of enum classes were dropped or
+  left without their owner, classes nested two levels deep lost a name
+  segment, and some properties were named after their initializer. Fixed in
+  the indexer (`internal/cbm`, with tests): on ktor 292 more types and 1,047
+  more fields, and the mapped share went from 98.1% to 98.7%. The numbers
+  above are from after the fix. It did not move call recall (53% before,
+  52% after: more declarations also means more compiler calls to find). What
+  holds Kotlin back is the type resolver, and that was not cheap to fix.
 - Scala: no `Field` nodes for vals or case-class parameters, package objects
   got a package called `object` (fixed in the export). No type resolution.
 - Both: with class files the missing properties are added from the bytecode
@@ -485,6 +489,18 @@ reverted, new), in about 0.2 s on neo4j.
 - The MCP server starts that rebuild itself when the checkout moves to
   another commit. For uncommitted edits it only reports, unless
   `CODEGRAPH_AUTO_REFRESH=always`.
+
+`impact` (MCP tool) answers the question that comes right after an edit:
+it takes the lines that differ from the indexed commit, finds the members
+they fall in, and lists direct callers (also those bound to an overridden
+supertype method), everything that reaches the change within N calls, the
+test files among those and the modules touched. A one-line edit in
+`MuninnPagedFile.flushAndForce`: 77 direct callers through
+`PagedFile.flushAndForce`, 33 non-test callers in 7 modules and 24 test
+files within 3 calls, in about 1 s. The idea is from FalkorDB's Auryn, as is
+`codegraph stats`, a local log of which tools agents called, how long they
+took and how large the answers were (no arguments or answers are stored).
+`impact` has not been through the agent evaluation.
 
 A rebuild is a full rebuild: on neo4j (4 cores) 58 s indexing, 49 s export,
 18 s import, about 2 minutes, plus about 40 s for the bytecode merge when
