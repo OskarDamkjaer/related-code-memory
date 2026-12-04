@@ -797,6 +797,20 @@ of functions). Neither has a cheap fix: both are type inference the Kotlin
 resolver would have to do. With class files the graph has all of them, so
 the advice stays: for Kotlin and Scala, give it the class files.
 
+### Class files older than the source
+
+Until 2026-12-04 a refresh after a pull without a rebuild merged the old class
+files again: the graph kept calls that no longer existed, marked
+`origin: bytecode`, and `status` said `stale: false`. Now every class whose
+class file (or jar) is older than the source file it maps to is skipped as a
+source of edges; that file keeps its source edges, its types still resolve
+for calls from other classes, and `meta.json` lists it under
+`bytecode_stale_files`. `status` prints the count, MCP answers that mention
+such a file end with a `[source only]` note. Granularity is the class file's
+or jar's mtime against the source file's, with one second of slack: a
+checkout that rewrites a file without changing it also counts as newer, which
+only costs that file its compiled edges until the next build.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

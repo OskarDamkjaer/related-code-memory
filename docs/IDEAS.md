@@ -14,20 +14,7 @@ Scala projects (a few small ones, one larger one for harder tasks).
 
 ## Bugs
 
-### Stale class files give wrong edges marked as certain
-
-After a source change without a rebuild, `refresh` (and the MCP server's
-automatic rebuild after a pull) merges the old class files again. The graph
-then holds calls that no longer exist, with `origin: bytecode`, and `status`
-says `stale: false`. Reproduced on a four-class project: `flush()` changed
-from `ch.force(true)` to `ch.write(null)`, committed, refreshed without
-`javac`; the graph still had `FileStore.flush → FileChannel.force`
-(`bytecode`).
-
-First step: at index time compare each class directory's or jar's newest
-mtime with the source files it maps to (or with the indexed commit's time);
-when the classes are older, leave their bytecode edges out or mark them, and
-say so in `status` and in the `[stale graph]` note.
+None open.
 
 ## Completeness and accuracy
 

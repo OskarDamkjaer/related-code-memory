@@ -159,6 +159,42 @@ def test_path_tool():
         assert 'No chain of calls' in out, out
 
 
+def test_stale_class_files():
+    """Class files older than their source are left out of the merge (needs the indexer,
+    relate and a JDK; skipped without them)."""
+    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph')
+    try:
+        cli.find_cbm(), cli.find_relate()
+    except SystemExit:
+        print('skip test_stale_class_files: no indexer or relate')
+        return
+    if not shutil.which('javac'):
+        print('skip test_stale_class_files: no javac')
+        return
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, 'src', 'p')
+        os.makedirs(src)
+        a = os.path.join(src, 'A.java')
+        with open(a, 'w') as f:
+            f.write('package p;\npublic class A { void f(java.nio.channels.FileChannel c) '
+                    'throws Exception { c.force(true); } }\n')
+        run = lambda *c: subprocess.run(c, cwd=d, capture_output=True, text=True)
+        run('git', 'init', '-q')
+        run('git', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a',
+            '--allow-empty')
+        run('javac', '-d', 'target/classes', 'src/p/A.java')
+        q = "MATCH (:Method {name:'f'})-[:INVOKES]->(c) RETURN c.name"
+        run(me, 'index', d)
+        assert 'force' in run(me, 'query', d, q).stdout
+        os.utime(a, (os.path.getmtime(a) + 100,) * 2)          # edited after the build
+        run(me, 'refresh', d)
+        assert 'force' not in run(me, 'query', d, q).stdout
+        meta = cli.read_meta(d)
+        assert meta['bytecode_stale_files'] == ['src/p/A.java'], meta.get('bytecode_stale_files')
+        assert cg_stale.source_only_note(meta, ['src/p/A.java']).startswith('[source only]')
+        assert cg_stale.source_only_note(meta, []) == ''
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

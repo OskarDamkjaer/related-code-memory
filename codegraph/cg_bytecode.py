@@ -30,7 +30,7 @@ RE_LINE = re.compile(r'^\s+line (\d+): (\d+)$')
 RE_ENCL = re.compile(r'^EnclosingMethod: \S+\s+// (\S+)$')
 RE_ANON = re.compile(r'\$\d')
 RE_INLINED = re.compile(r'^\s+\d+\s+\d+\s+\d+\s+\$i\$f\$(\S+)\s')
-PARSER_VERSION = 4
+PARSER_VERSION = 5
 
 # compiler plumbing nobody asks about
 NOISE = ('kotlin.jvm.internal.', 'scala.runtime.', 'kotlin.coroutines.jvm.internal.',
@@ -304,8 +304,17 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
             with open(cf) as f:
                 return json.load(f)
         res = javap(path, _class_names(path))
-        for c in res.values():
+        jar_mtime = None if os.path.isdir(path) else os.stat(path).st_mtime
+        for n, c in res.items():
             c['from'] = os.path.basename(path.rstrip('/'))
+            if jar_mtime is not None:
+                c['mtime'] = jar_mtime
+            else:
+                try:
+                    c['mtime'] = os.stat(os.path.join(
+                        path, n.replace('.', os.sep) + '.class')).st_mtime
+                except OSError:
+                    c['mtime'] = None
         if cf:
             os.makedirs(cache_dir, exist_ok=True)
             with open(cf + '.tmp', 'w') as f:
@@ -455,6 +464,32 @@ def merge(ex, classes):
             t = cls_by.get(c.rsplit('.', 1)[0])
         return t
 
+    # Class files older than the source file they were compiled from describe code that
+    # is no longer there. Leave every class of such a file out, so the file falls back
+    # to its source edges, and record it for `status` and the answers' notes.
+    stale_files, stale_outer = set(), set()
+    for n, c in classes.items():
+        mt = c.get('mtime')
+        t = None if mt is None or RE_ANON.search(n) or '$$anon' in n else tnode(n)
+        path = N[t][3] if t is not None else None
+        if not path:
+            continue
+        try:
+            src_mt = os.stat(os.path.join(ex.repo, path)).st_mtime
+        except OSError:
+            continue
+        if src_mt > mt + 1:
+            stale_files.add(path)
+            stale_outer.add(n.split('$', 1)[0])
+    if stale_outer:
+        log(f'{len(stale_files)} source file(s) are newer than their class files; their '
+            'compiled edges are left out (build, then refresh)')
+    st['bytecode_stale_files'] = len(stale_files)
+    ex.bytecode_stale_files = sorted(stale_files)
+
+    def is_stale(n):
+        return n.split('$', 1)[0] in stale_outer
+
     node_of, facade = {}, {}
     for n, c in classes.items():
         if RE_ANON.search(n) or '$$anon' in n:
@@ -485,7 +520,7 @@ def merge(ex, classes):
     for n, c in classes.items():
         t = node_of.get(n)
         lang = lang_of(c)
-        if t is None or lang == 'java':
+        if t is None or lang == 'java' or is_stale(n):
             continue
         names = {}
         for f in c['fields']:
@@ -634,7 +669,7 @@ def merge(ex, classes):
     idx = {}
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         idx[typ] = {(s, t): p for s, t, p in ex.rel_rows[typ]}
-    compiled_nodes = set(node_of.values())
+    compiled_nodes = {t for n, t in node_of.items() if not is_stale(n)}
     ext_types, ext_methods = {}, {}
 
     def ext_type(n):
@@ -676,6 +711,8 @@ def merge(ex, classes):
                 out_calls[s0].append((t0_, p0))
     overloads = defaultdict(set)         # method node -> readable signatures
     for n, c in classes.items():
+        if is_stale(n):
+            continue
         t = node_of.get(n)
         if t is not None:
             for s in c['supers']:

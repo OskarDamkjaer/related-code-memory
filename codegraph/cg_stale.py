@@ -70,6 +70,16 @@ def state(repo, meta):
     return st
 
 
+def source_only_note(meta, mentioned):
+    """Files whose class files were older than the source at index time: their edges
+    come from source only. '' unless the answer uses one of them."""
+    if not mentioned:
+        return ''
+    return ('[source only] ' + ', '.join(mentioned[:12]) + ' changed after the last build, '
+            'so calls there come from source parsing, not from the class files. Build, then '
+            'refresh, for compiled edges.')
+
+
 def describe(st, mentioned=None, refresh_hint=''):
     """One paragraph for the end of an answer; '' when the graph is current."""
     if not st.get('stale'):

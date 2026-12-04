@@ -41,8 +41,6 @@ is open to a person at the same time, through a shell or Neo4j Browser.
   half, Scala calls are matched by name only. Overloads share one node.
 - **Usefulness** is shown only on questions. On code changes agents did not
   use the graph; harder, exploring changes are untested.
-- **A known bug:** class files older than the source give wrong edges marked
-  as certain.
 
 Each of these is an entry in [IDEAS.md](IDEAS.md).
 

@@ -203,9 +203,10 @@ gets what source parsing cannot give and grep cannot find:
   attributed to the enclosing method; Scala and Kotlin calls are resolved by
   the compiler instead of by name.
 
-The class files must come from the indexed commit; codegraph does not check.
-Older class files give wrong edges that are marked as certain (a known bug,
-see [docs/IDEAS.md](docs/IDEAS.md)).
+When a source file is newer than its class files (edited or pulled since the
+last build), codegraph leaves that file's compiled edges out and uses its
+source edges; `status` lists those files and answers that use them say so.
+Build, then refresh, to get them back.
 
 ## Staleness
 

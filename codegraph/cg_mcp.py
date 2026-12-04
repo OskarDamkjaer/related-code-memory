@@ -450,8 +450,10 @@ class Tools:
             st = self.stale_state()
         except Exception:  # noqa: BLE001 - never fail an answer over the staleness check
             return ''
+        src_only = cg_stale.source_only_note(
+            self.meta(), [f for f in (self.meta().get('bytecode_stale_files') or []) if f in text])
         if not st['stale']:
-            return ''
+            return src_only
         run = self.running()
         if not run and (self.auto == 'always' or (self.auto == 'commit'
                                                   and st['head'] != st['commit'])):
@@ -469,7 +471,7 @@ class Tools:
         if st['files'] and self.meta().get('bytecode_inputs'):
             hint += (' A rebuild re-reads the class files as they are: build first if the '
                      'compiled edges of the changed files matter.')
-        return cg_stale.describe(st, mentioned, hint)
+        return '\n\n'.join(x for x in (cg_stale.describe(st, mentioned, hint), src_only) if x)
 
     def impact(self, a):
         limit = int(a.get('limit') or 40)
