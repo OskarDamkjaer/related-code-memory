@@ -1428,12 +1428,30 @@ of 20 under confidence 0.1: all wrong. Dropping them (11,676 edges) moves
 Scala calls on neo4j from 38.3% found / 56% confirmed to 37.7% / 70%. One
 run.
 
-Partial parses: 49 Scala files in neo4j come out of tree-sitter with error
-ranges, and the methods inside those ranges have no node. In
-`StatisticsBackedLogicalPlanningConfiguration.scala` one method (a
-`.view.collect { case (...) if ... => ... }` with the guard on its own
-line) puts lines 1-151 and others in error ranges; deleting that method
-parses the file cleanly. Not minimized further yet (NEW_IDEAS).
+Partial parses: 43 of 3,335 Scala files in neo4j have ERROR nodes from
+tree-sitter, 17,252 of 994,209 lines (1.7%; main code 4,695 of 346,428).
+Methods inside an ERROR node get no node. Spread thin overall, but some
+planner files lose most of their methods (ReadFinder.scala 1,171 lines,
+ReadsAndWritesFinder.scala 840, ConflictFinder.scala 689). One cause
+minimized: inside an anonymous class body (`new X { ... }`), a case guard
+followed by a body on the next line that starts with `(` is read as a
+lambda `p => (n, f)` in the guard, and the case has no arrow left:
+
+```scala
+class K {
+  def f = new X {
+    def m = x match {
+      case x if p =>
+        (n, f)
+    }
+  }
+}
+```
+
+Outside `new X { }` the same text parses. A grammar bug (a guard is a
+PostfixExpr in Scala, not a lambda). It explains 2 of the 43 files. The
+vendored grammar is `14c5cfd2b8e0`; upstream (0.26.15) has had many Scala
+parse fixes since, not tried here (NEW_IDEAS).
 
 ### Kotlin: looked at, not changed (round three)
 

@@ -88,3 +88,21 @@ First step: an `index --compact` option that deletes the indexer database
 after the export (next refresh is a full index), and check whether
 node_vectors, token_vectors and nodes_fts can be skipped by the indexer for
 codegraph, which uses none of them.
+
+## A newer tree-sitter-scala
+
+43 neo4j Scala files have ERROR nodes (1.7% of Scala lines; FINDINGS,
+"Scala calls from source"). The one cause minimized so far (case guard
+plus a body starting with `(` on the next line, in an anonymous class) is a
+grammar bug and covers 2 files. The other 41 look like other shapes: the
+first error lines are `implicit val`, `case class` lines, `test("...") {`,
+`Seq(...).foreach { x =>`, self types. Upstream tree-sitter-scala is at
+0.26.15 with many parse fixes (colon lambdas, case clauses as expressions,
+typed lambdas); the vendored one is `14c5cfd2b8e0`. Building the indexer
+with the upstream `src/parser.c` and `src/scanner.c` was not tried:
+compiling a downloaded grammar needs the user's OK.
+
+First step: with that OK, parse the 43 files with the upstream grammar
+(scratchpad tsh/main2.c prints ERROR ranges) and count error lines; if
+lower, vendor it, check node types the Scala extractor uses still exist,
+and compare `source_accuracy` for Scala.
