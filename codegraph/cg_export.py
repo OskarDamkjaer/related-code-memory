@@ -1168,6 +1168,15 @@ class Exporter:
                     st['writes_from_field_initializer'] += 1
                     self.add_rel('WRITES', c0, fid)
 
+        # An enum's constant declarations (`NONE(0, 0),`) come from the indexer as reads
+        # by the enum of its own constants; nothing reads them there.
+        before = len(self.rel_rows['READS'])
+        self.rel_rows['READS'] = [
+            r for r in self.rel_rows['READS']
+            if not (N[r[0]][0] == 'Enum' and N[r[1]][0] == 'Variable'
+                    and self.parent.get(r[1]) == r[0])]
+        st['dropped_enum_constant_declaration_read'] += before - len(self.rel_rows['READS'])
+
     def resolve_missing_supertypes(self):
         """The indexer stores declared supertypes by name (base_classes) but only links
         some of them. Link the rest when the name resolves through imports/package."""

@@ -675,8 +675,10 @@ each, Java calls found / confirmed:
   Java writes found 96.2% of 33,390, confirmed 99.4%; reads found 91.7% of
   109,423 (the static initializers' reads joined the count), confirmed
   95.9%. About 3,000 unconfirmed reads have the type as source and no line
-  (from the indexer), so they cannot be moved to the constructor that runs
-  them; they are the bulk of what keeps reads under 96% confirmed.
+  (from the indexer). 2,307 of them were an enum "reading" its own
+  constants: the indexer takes the constant declarations (`NONE(0, 0),`)
+  as reads. The export drops that shape (2,480 edges over all JVM files):
+  reads confirmed 95.9 -> 98.1%, found 91.7 -> 91.6%.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which
