@@ -683,8 +683,13 @@ each, Java calls found / confirmed:
   `this.f` (`return this.status;`), 3,252 `var.f` through a variable of
   another type, 614 `Type.F`, 181 on a call's result. The export now scans
   `this.f` reads (not plain `this.f = ...`): 910 edges, reads found 91.6 ->
-  92.4%, confirmed unchanged 98.1%. `var.f` needs the variable's type, which
-  the resolver knows but does not emit for field access: the next step.
+  92.4%, confirmed unchanged 98.1%.
+- **`x.f` reads through a typed variable.** The variable's written type
+  (the last `Type x` in the method before the read: parameter or local; or
+  a field of the enclosing type), resolved through the file's imports, then
+  the field on it or its supertypes. 2,705 edges: reads found 92.4 ->
+  94.8%, confirmed 98.1%. Export about 4 s slower on neo4j (one run). Left:
+  `var x = ...` locals and calls' results, which need the resolver's types.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which

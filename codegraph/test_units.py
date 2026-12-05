@@ -335,6 +335,11 @@ def test_this_read():
     assert got('this.n += 1;') == ['n']      # compound: read and write
     assert got('this.go();') == []           # a call
     assert got('x == this.a') == ['a']
+    from cg_export import RE_VAR_FIELD
+    vf = lambda t: RE_VAR_FIELD.findall(t)
+    assert vf('int n = left.arrayLength;') == [('left', 'arrayLength')]
+    assert vf('x.f = 1;') == []              # a write only
+    assert vf('x.go();') == []
 
 
 def test_java_declares():

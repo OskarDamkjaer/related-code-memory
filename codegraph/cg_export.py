@@ -71,6 +71,7 @@ RE_BARE_NAME = re.compile(
 RE_FIELD_WRITE = re.compile(
     r'(?<![\w$@:.])(this\s*\.\s*)?([A-Za-z_]\w*)\s*(?:(?:[-+*/%&|^]|<<|>>>?)?=(?!=)|\+\+|--)'
     r'|(?:\+\+|--)\s*(this\s*\.\s*)?([A-Za-z_]\w*)\b')
+RE_VAR_FIELD = re.compile(r'(?<![\w$.])([a-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\b(?!\s*(?:\(|=(?!=)))')
 RE_THIS_READ = re.compile(r'(?<![\w$.])this\s*\.\s*([A-Za-z_]\w*)\b(?!\s*(?:\(|=(?!=)))')
 RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
@@ -915,6 +916,20 @@ class Exporter:
                 decl_cache[key] = _java_declares(body, name)
             return decl_cache[key]
 
+        def var_type_text(text, line_starts, span, var, pos):
+            """The written type of `var` in the method: the last `Type var` (parameter or
+            local, `var x` excluded) before `pos`; None when there is none."""
+            a = line_starts[span[0] - 1] if span[0] - 1 < len(line_starts) else 0
+            rx = re_cache.get(('decl', var))
+            if rx is None:
+                rx = re_cache[('decl', var)] = re.compile(
+                    r'(?<![\w$.])([A-Z][\w.]*(?:<[^;(){}=]*?>)?(?:\[\])*)\s+'
+                    + re.escape(var) + r'\s*[=;:,)]')
+            got = None
+            for d in rx.finditer(text, a, pos):
+                got = d.group(1)
+            return got
+
         def static_field(fi, name):
             owner = fi.static_imports.get(name)
             cands = [owner] if owner else list(fi.wild)
@@ -1050,6 +1065,36 @@ class Exporter:
                     continue
                 seen.add(('READS', src, fld))
                 st['reads_from_this_field'] += 1
+                self.add_rel('READS', src, fld)
+            # `x.f` reads where x is a parameter, a local declared with its type, or a
+            # field of the enclosing type: the type resolves through the file's imports
+            for m in RE_VAR_FIELD.finditer(text):
+                var, name = m.group(1), m.group(2)
+                if name not in field_names or var in JAVA_NOT_TYPE:
+                    continue
+                line = bisect.bisect_right(line_starts, m.start())
+                span = next(((a, b, n) for a, b, n in spans if a <= line <= b), None)
+                if span is None:
+                    continue
+                src = span[2]
+                ttext = var_type_text(text, line_starts, span, var, m.start())
+                if ttext is None:
+                    vf = field_in_scope(src, var)
+                    ttext = (N[vf][6].get('return_type') or '') if vf is not None else ''
+                if not ttext or '[' in ttext or not ttext[:1].isupper():
+                    continue
+                tnid, _ = self.resolve_type_name(fi, ttext.split('<')[0].strip(),
+                                                 self.enclosing_type(src))
+                if tnid is None:
+                    continue
+                fld = fields_of.get(tnid, {}).get(name)
+                if fld is None:
+                    fld = next((fields_of[sup][name] for sup in self.super_closure(tnid)
+                                if name in fields_of.get(sup, {})), None)
+                if fld is None or ('READS', src, fld) in seen:
+                    continue
+                seen.add(('READS', src, fld))
+                st['reads_from_typed_variable'] += 1
                 self.add_rel('READS', src, fld)
             # Bare reads of a field in scope (`return extensions;`, `reader.close()`) and of
             # a statically imported constant. The indexer binds a bare name project-wide
