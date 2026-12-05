@@ -641,6 +641,17 @@ each, Java calls found / confirmed:
   edge (`LogEntryCommit.getTimeWritten`). Components are now bound in the
   class scope and registered as fields; interface constants are bound too.
   Calls found 96.06 -> 96.10%, misses 7,393 -> 7,286.
+- **Low-confidence name guesses dropped.** What is left of the source
+  graph's wrong call edges is mostly name guesses: `suffix_match` was 7,049
+  Java edges, 67.7% confirmed, about 2,300 wrong, more than every
+  type-resolved strategy together. By the indexer's confidence (now in
+  meta.json `strategy_accuracy.<lang>.<strategy>.by_confidence`): under 0.1,
+  2,256 edges, 32% confirmed; 0.1-0.2, 506 edges, 48%; 0.2 and up, 4,287
+  edges, 89%. The export now drops Java `suffix_match` under 0.2
+  (`dropped_call_low_confidence_guess`). Calls found 96.10 -> 95.79%,
+  confirmed 98.51 -> 99.24%. With bytecode the dropped right ones come back
+  as compiler edges; without it (the agents' source-only graph) about 1,800
+  wrong edges go and about 970 right ones with them, which grep still finds.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which

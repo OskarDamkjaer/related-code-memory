@@ -329,3 +329,4 @@ Read this first after a context compaction.
   and enum constants, enum body fields) + Mockito inOrder: 95.85 -> 96.06%,
   misses 8,457 -> 7,393. Indexer 46 s.
 - Record components as fields: 96.06 -> 96.10%, misses 7,286.
+- Drop Java suffix_match < 0.2 confidence: found 96.10 -> 95.79%, confirmed 98.51 -> 99.24%.

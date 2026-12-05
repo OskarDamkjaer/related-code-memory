@@ -409,6 +409,10 @@ GROUPS = (('calls', ('INVOKES',)), ('reads', ('READS',)), ('writes', ('WRITES',)
 SRC_LANG = {'.java': 'java', '.scala': 'scala', '.kt': 'kotlin'}
 
 
+GUESS_STRATEGIES = {'suffix_match', 'unique_name', 'qualified_suffix', 'field_type_hint',
+                    'same_module', 'ctor_of_new:suffix_match'}
+
+
 def source_accuracy(idx, dropped, lang_of_node):
     """How the source graph compares with the compiler, per language, for edges between
     source nodes out of compiled code. found: share of the compiler's edges the source
@@ -948,18 +952,37 @@ def merge(ex, classes):
     ex.source_accuracy = source_accuracy(idx, dropped, lang_of_node)
     # how often each resolution strategy of the source graph is right, per language
     by_strat = defaultdict(lambda: [0, 0])
+    # name guesses, also by the indexer's confidence (tenths)
+    by_conf = defaultdict(lambda: [0, 0])
+
+    def conf_bucket(p):
+        try:
+            return f"{min(int(float(p.get('confidence')) * 10), 9) / 10:.1f}"
+        except (TypeError, ValueError):
+            return None
+
+    def count(s_, p, ok):
+        key = (lang_of_node(s_), p.get('strategy'))
+        by_strat[key][0 if ok else 1] += 1
+        if key[1] in GUESS_STRATEGIES and conf_bucket(p):
+            by_conf[key + (conf_bucket(p),)][0 if ok else 1] += 1
+
     for (s_, t_), p in idx['INVOKES'].items():
         o = p.get('origin')
         if isinstance(s_, int) and isinstance(t_, int) and o in ('both', 'source') \
                 and p.get('strategy') != 'bytecode':
-            by_strat[(lang_of_node(s_), p.get('strategy'))][0 if o == 'both' else 1] += 1
+            count(s_, p, o == 'both')
     for (s_, t_) in dropped:
         if isinstance(s_, int) and isinstance(t_, int):
-            by_strat[(lang_of_node(s_), idx['INVOKES'][(s_, t_)].get('strategy'))][1] += 1
+            count(s_, idx['INVOKES'][(s_, t_)], False)
     ex.strategy_accuracy = {}
     for (lang, strat), (ok, bad) in sorted(by_strat.items(), key=lambda kv: str(kv[0])):
         if lang and strat:
             ex.strategy_accuracy.setdefault(lang, {})[strat] = {
+                'edges': ok + bad, 'confirmed': round(ok / (ok + bad), 3)}
+    for (lang, strat, b), (ok, bad) in sorted(by_conf.items(), key=lambda kv: str(kv[0])):
+        if lang and strat in ex.strategy_accuracy.get(lang, {}):
+            ex.strategy_accuracy[lang][strat].setdefault('by_confidence', {})[b] = {
                 'edges': ok + bad, 'confirmed': round(ok / (ok + bad), 3)}
     for lang, gs in ex.source_accuracy.items():
         log(f'source graph against the compiler, {lang}: ' + ', '.join(

@@ -61,6 +61,8 @@ RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\
 # `Type.member` or `Outer.Inner.member` that is not a call and not an assignment target
 # a bare identifier that is read: not after `.`/`::`/`@`, not a call, not assigned
 # (`x = ...`, `x += ...`, `x++`), not a `case X` label
+# below this indexer confidence a Java suffix_match guess is dropped (FINDINGS)
+LOW_GUESS = 0.2
 RE_BARE_NAME = re.compile(
     r'(?<![\w.$@:])(?<!case )(?<!::)([A-Za-z_]\w*)\b(?!\s*(?:\(|[-+*/%&|^]?=[^=]|\+\+|--|::|\.class\b))')
 # a field assignment or increment: `[this.]name op= `, `name++`, `--name` (groups 1/3:
@@ -736,6 +738,14 @@ class Exporter:
                             st['dropped_call_name_mismatch'] += 1; self.debug_drop('dropped_call_name_mismatch', s, t, p)
                             continue
                     strategy = p.get('strategy') or ''
+                    if strategy == 'suffix_match' and conf < LOW_GUESS:
+                        # a name guess among many candidates: on neo4j Java, 32% of those
+                        # under 0.1 and 48% under 0.2 were the compiler's call, 89% above
+                        jf = jvm_file(s)
+                        if jf is not None and jf.lang == 'Java':
+                            st['dropped_call_low_confidence_guess'] += 1
+                            self.debug_drop('dropped_call_low_confidence_guess', s, t, p)
+                            continue
                     if strategy == 'lsp_static_import_text':
                         # matched by the name in a static import, not by type: the target
                         # must be declared by the class that import names (on neo4j every
