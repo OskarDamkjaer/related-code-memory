@@ -847,9 +847,14 @@ def merge(ex, classes):
                                 put('INVOKES', src, ctor, line, readable(rd, simple(rc)))
                         elif RE_ANON.search(rc):
                             # new Runnable() {...}: creates whatever the anonymous class is
+                            # and calls the superclass constructor (from its own
+                            # <init>, written here as `new Printer(...) {`)
                             for s in classes[rc]['supers']:
                                 if s in node_of:
                                     put('CREATES', src, node_of[s], line)
+                                    ctor = methods_of[node_of[s]].get(simple(s).rstrip('$'))
+                                    if ctor is not None:
+                                        put('INVOKES', src, ctor, line, readable(rd, simple(s)))
                         continue
                     d = declaring(rc, rn, rd)
                     if d is None:

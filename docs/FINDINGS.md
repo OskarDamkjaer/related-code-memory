@@ -652,6 +652,12 @@ each, Java calls found / confirmed:
   confirmed 98.51 -> 99.24%. With bytecode the dropped right ones come back
   as compiler edges; without it (the agents' source-only graph) about 1,800
   wrong edges go and about 970 right ones with them, which grep still finds.
+- **Anonymous subclasses in the bytecode merge.** `new Printer() { ... }`
+  calls Printer's constructor from the anonymous class's own `<init>`, which
+  the merge skipped as a `super(...)` call; the source edge from the
+  enclosing method looked unconfirmed. The merge now adds that call where
+  the anonymous class is created. `lsp_constructor` confirmed 97.7 ->
+  99.9%; Java calls confirmed 99.24 -> 99.38%.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which
