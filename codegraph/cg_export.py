@@ -30,6 +30,7 @@ MEMBER_LABELS = {'Method', 'Function', 'Field', 'Variable'}
 
 # `package object name` (Scala) declares members of package `name`
 RE_PKG = re.compile(r'^\s*package\s+(?:object\s+)?([\w.]+)', re.M)
+RE_PKG_OBJECT = re.compile(r'^\s*package\s+object\s+(\w+)', re.M)
 RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re.M)
 RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
 RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
@@ -44,7 +45,7 @@ def log(msg):
 
 class FileInfo:
     __slots__ = ('id', 'path', 'ext', 'lang', 'package', 'imports', 'wild', 'static_imports',
-                 'modqn', 'stem', 'artifact', 'is_test')
+                 'modqn', 'stem', 'artifact', 'is_test', 'pkg_object')
 
     def __init__(self):
         self.imports = {}        # simple name -> fqn (explicit imports)
@@ -52,6 +53,7 @@ class FileInfo:
         self.static_imports = {}  # member name -> owner fqn
         self.package = ''
         self.artifact = ''
+        self.pkg_object = ''     # Scala: name of the file's `package object`
 
 
 # comments, string and char literals of a Java file (blanked before scanning it)
@@ -222,6 +224,9 @@ def parse_source(repo, fi):
         return
     if fi.lang == 'Scala':
         fi.package = '.'.join(m.group(1) for m in RE_PKG.finditer(text[:20000]))
+        m = RE_PKG_OBJECT.search(text[:20000])
+        if m and fi.package.endswith(m.group(1)):
+            fi.pkg_object = m.group(1)
         parse_scala_imports(text, fi)
         return
     m = RE_PKG.search(text[:20000])
@@ -408,7 +413,16 @@ class Exporter:
                     dirqn = fi.modqn.rsplit('.', 1)[0]
                     if qn.startswith(dirqn + '.'):
                         local = qn[len(dirqn) + 1:]
-            if local is not None:
+            if local is not None and fi.pkg_object:
+                # the package object is the package itself: drop its name once
+                po = fi.pkg_object
+                if local in (po, po + '#object'):
+                    local = ''
+                elif local.startswith(po + '.'):
+                    local = local[len(po) + 1:]
+            if local == '':
+                self.fqn[nid] = fi.package
+            elif local is not None:
                 local = local.replace('#object', '$')
                 self.fqn[nid] = (fi.package + '.' + local) if fi.package else local
             else:

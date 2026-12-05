@@ -465,7 +465,7 @@ static const char *lua_assign_types[] = {"assignment_statement", NULL};
 // ==================== SCALA ====================
 static const char *scala_func_types[] = {"function_definition", "function_declaration",
                                          "lambda_expression", NULL};
-static const char *scala_class_types[] = {"class_definition", "object_definition",
+static const char *scala_class_types[] = {"class_definition", "object_definition", "package_object",
                                           "trait_definition", "enum_definition",
                                           "type_definition",  NULL};
 static const char *scala_module_types[] = {"compilation_unit", NULL};

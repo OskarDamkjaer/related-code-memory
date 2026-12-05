@@ -58,7 +58,8 @@ def canon(n):
     n = n.replace('$', '.')
     while '..' in n:
         n = n.replace('..', '.')
-    return n.strip('.').replace('.package.', '.')      # Scala package object members
+    n = n.strip('.').replace('.package.', '.')         # Scala package object members
+    return n[:-8] if n.endswith('.package') else n     # and the package object itself
 
 
 @lru_cache(maxsize=None)
@@ -700,7 +701,8 @@ def merge(ex, classes):
                     f = top_fields.get(pre + cand)
                     if f is not None:
                         return f, op
-            return None, None
+            if cls not in node_of:          # a Scala package object is both
+                return None, None
         t = node_of.get(cls)
         if t is None:
             return None, None
