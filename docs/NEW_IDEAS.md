@@ -53,6 +53,13 @@ without it, because grep finds all callers there. Open:
   hard.py find them (signature change, callers that never name the type).
   Next: two or three more such commits, to see whether the fixed tools
   hold and to find the next gap.
+- Real commits of that shape run out: a scan of 12,000 neo4j commits
+  (find_tasks_*.py, parameter count must change, callers that never name
+  the type) gives a handful, most from 2020-2022 (old JDK) or large
+  refactors. Synthetic tasks at one recent commit instead: pick interface
+  methods with common names whose callers mostly never name the type
+  (from the graph), ask to add a parameter, score by compiling. One build,
+  any number of tasks. First step: one such task at neo4j HEAD.
 - Wording: say what the callers are for ("update them, or keep the old
   signature on purpose").
 - A Stop hook that runs `impact` on the diff.
