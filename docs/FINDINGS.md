@@ -651,6 +651,11 @@ errors. All 13 were calls, in the same test file, to a test helper
 visible). Changed: it now lists them too ("called in this file at lines
 ...").
 
+Hook arm with that change (2 runs): 0 and 0 errors, $0.15 and $0.23. Over
+the three rounds on this task the hook arm went 5/1, 13/0, 0/0; each round
+fixed the gap the previous one exposed, but with 2 runs per round this is
+a direction, not a rate.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

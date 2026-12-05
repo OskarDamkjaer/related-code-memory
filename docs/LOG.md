@@ -266,3 +266,6 @@ Read this first after a context compaction.
   lines not in the compiler: wrong edges). Next: rerun a296 hook arm.
 - a296 hook arm v2: 13 / 0 errors; the 13 = same-file callers of a test
   helper the agent changed. Hook now lists same-file call lines. Rerun v3.
+- a296 hook arm v3: 0 / 0 errors ($0.15, $0.23). Hook gaps found by the
+  bench so far: overrides' callers, anonymous overrides, test lines,
+  overload mixing, same-file callers.
