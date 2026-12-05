@@ -248,3 +248,8 @@ Read this first after a context compaction.
   `visitor.property(key, v)`). Compile worktree /home/user/work/compile-3ac,
   install running. Plan: graph lists modules, sanity (real 0, iface >0),
   then graph vs hook x2 with TASK_MSG.
+- 3ac7672a105 dropped: its parent does not compile (duplicate
+  removedProperties, fixed by the commit itself). Check the parent compiles
+  before picking a task. Now a296e00e8be (PageSwapper.write loses
+  totalAffectedPages; other write overloads exist), install running in
+  /home/user/work/compile-a29.
