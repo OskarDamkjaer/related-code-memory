@@ -224,3 +224,18 @@ Read this first after a context compaction.
   so light.py got TASK_MSG. Compile worktree /home/user/work/compile-0507;
   graph gives the same 4 modules as the real commit; real 0 errors,
   interface alone 3. Running graph vs hook x2 (comp0507.sh).
+
+## 17. Grep-hard task 0507e6778c8: what the graph missed
+
+- graph vs hook x2, compile-scored: errors 3, 0, 26, 3; all 6 main files
+  found in 3 of 4. Every agent asked `usages` (first time agents used the
+  graph unprompted). Misses: SchemaRuleCommandTest (calls bind to
+  LogCommandSerialization.read, an override: usages listed overriders but
+  not their callers), V5_11Test `reader.read(ch)` (no edge: indexer bug),
+  anonymous BaseCommandReader in EnrichmentCommandReaderFactory (anonymous
+  classes are not nodes).
+- Fixed: usages and hook list callers of overriding methods; usages and
+  hook list overrides in anonymous classes (CREATES + source text);
+  java_lookup_method walks on when no overload takes the argument count
+  (calls 91.9 -> 92.2% found, 97.8 -> 98.1% confirmed).
+- Next: rerun the 4 runs with the fixed graph and tools.

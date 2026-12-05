@@ -455,6 +455,23 @@ neo4j with bytecode, export only (`--reuse-index`), one run: Java calls found
 new edges are confirmed 98% (`same_module`, 2,385), 97% (`suffix_match`,
 1,193) and 96% (`qualified_suffix`, 251).
 
+### Inherited overloads with another argument count (2026-12-05)
+
+`sub.read(ch)` where `Sub` declares only `read(byte, ch)` and a superclass
+declares `read(ch)`: the registry's lookup by argument count answers any
+method of the name when none takes that count, and `java_lookup_method`
+stopped at the first class that had the name. The inherited rule then saw a
+two-argument method for a one-argument call and gave no answer (or, on the
+receiver's own class, bound the wrong overload). Found on neo4j 0507e6778c8,
+where test calls `reader.read(channel)` on `LogCommandSerializationV5_11`
+had no edge and an agent missed them. The lookup now keeps such an answer
+only as the fallback and walks on.
+
+neo4j with bytecode, one run: Java calls found 91.9% -> 92.2% (+1,505
+compiler calls found), confirmed 97.8% -> 98.1%. `lsp_inherited_dispatch`
++839 edges at 100% confirmed; `lsp_type_dispatch` confirmed 99.2% -> 99.6%
+(wrong overloads gone).
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code

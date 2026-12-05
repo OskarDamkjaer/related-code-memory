@@ -20,11 +20,12 @@ None open.
 
 ### Java from source: the last 6% of calls, field access
 
-Calls from source are now 91.9% found / 97.8% confirmed by the merge
-counters (FINDINGS, "Return types of a file's own methods"); field reads
-83%, writes 78%. The misses are bucketed (LOG item 15); done: own-file
-return types, Mockito identity generics, pattern variables, constructor
-calls from `new`. Lambda parameters on the call's line are only 840 calls
+Calls from source are now 92.2% found / 98.1% confirmed by the merge
+counters (FINDINGS, "Return types of a file's own methods" and "Inherited
+overloads with another argument count"); field reads 83%, writes 78%. The
+misses are bucketed (LOG item 15); done: own-file return types, Mockito
+identity generics, pattern variables, constructor calls from `new`,
+inherited overloads by argument count. Lambda parameters on the call's line are only 840 calls
 in many shapes; not worth it alone.
 Next step in NEW_IDEAS ("Java calls on the result of another call").
 

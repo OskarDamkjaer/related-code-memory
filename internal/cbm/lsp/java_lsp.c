@@ -1834,6 +1834,13 @@ static const CBMType *resolve_member_type(JavaLSPContext *ctx, const CBMType *re
 
 /* ── Method lookup ────────────────────────────────────────────────── */
 
+static bool java_func_takes(const CBMRegisteredFunc *f, int arity);
+
+/* The method `method_name` of `class_qn` or its nearest superclass that takes
+ * `arg_count` arguments. The registry's by-args lookup answers any method of
+ * the name when none takes that count; such an answer is kept only as the
+ * fallback and the walk goes on, so `sub.read(ch)` reaches the one-argument
+ * `read` of a superclass past a subclass that declares only `read(byte, ch)`. */
 const CBMRegisteredFunc *java_lookup_method(JavaLSPContext *ctx, const char *class_qn,
                                             const char *method_name, int arg_count) {
     if (!class_qn || !method_name)
@@ -1844,11 +1851,12 @@ const CBMRegisteredFunc *java_lookup_method(JavaLSPContext *ctx, const char *cla
         /* Try arg-count-aware lookup first. */
         const CBMRegisteredFunc *m =
             cbm_registry_lookup_method_by_args(ctx->registry, cur, method_name, arg_count);
-        if (m)
+        if (m && java_func_takes(m, arg_count)) {
             return m;
+        }
         /* Otherwise capture any name match as fallback. */
         if (!fallback) {
-            fallback = cbm_registry_lookup_method(ctx->registry, cur, method_name);
+            fallback = m ? m : cbm_registry_lookup_method(ctx->registry, cur, method_name);
         }
         const CBMRegisteredType *rt = cbm_registry_lookup_type(ctx->registry, cur);
         if (!rt)
