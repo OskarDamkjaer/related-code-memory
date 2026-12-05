@@ -300,4 +300,8 @@ Read this first after a context compaction.
 - Bare field reads (export scan): reads found 83.0 -> 94.1%.
 - Field writes (export scan): writes found 78.2 -> 90.2%.
 - Details in FINDINGS "Field access from source, and three resolver gaps".
+- String args + varargs (indexer): InternalLog wrong edges 337 -> 96.
+- Self-calls (export + merge): calls found 93.0 -> 93.6%.
+- try (var x = ...) close (export): 93.6 -> 94.5%.
+- Next: props rerun (props3) with these, graph and hook x2.
 

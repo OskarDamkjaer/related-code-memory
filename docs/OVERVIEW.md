@@ -27,7 +27,7 @@ is open to a person at the same time, through a shell or Neo4j Browser.
 - **Agents do not reach for it by themselves.** Someone has to point them at
   it. `codegraph install` writes that pointer into CLAUDE.md.
 - **Java from source is good, with bytecode it is complete.** From source
-  alone: about 93% of calls at 98% precision, field reads 94%, writes 90%.
+  alone: about 94.5% of calls at 98% precision, field reads 94%, writes 90%.
   With class files merged in, calls are what the compiler emitted, and JDK and
   library types become nodes.
 - **Kotlin and Scala need bytecode.** From source the graph has roughly half

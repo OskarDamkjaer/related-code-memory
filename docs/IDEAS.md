@@ -20,9 +20,10 @@ None open.
 
 ### Java from source: the last 6% of calls, field access
 
-Calls from source are now 93.0% found / 98.2% confirmed by the merge
+Calls from source are now 94.5% found / 98.2% confirmed by the merge
 counters (FINDINGS, "Return types of a file's own methods", "Inherited
-overloads with another argument count", "Field access from source");
+overloads with another argument count", "Field access from source",
+"More missed calls");
 field reads 94.1% / 95.1%, writes 90.2% / 98.8%. The
 misses are bucketed (LOG item 15); done: own-file return types, Mockito
 identity generics, pattern variables, constructor calls from `new`,

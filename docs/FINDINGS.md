@@ -10,7 +10,7 @@ number changed over the rounds, the earlier value is kept and marked as such.
 - Relate holds neo4j/neo4j (13k files, 71k commits) as 380k nodes and 2.7M
   relationships, built in about 2 minutes and queried in milliseconds.
 - Java from source, against the compiler on neo4j: inheritance 99.7% found at
-  100% right, calls 93% at 98%, field reads 94% at 95%, writes 90% at 99%.
+  100% right, calls 94.5% at 98%, field reads 94% at 95%, writes 90% at 99%.
   With class files merged in, calls are the compiler's.
 - Kotlin and Scala from source: half of the calls or fewer, many of them
   wrong for Scala. With class files, 94 to 99% of compiled calls map to source.
@@ -551,6 +551,43 @@ compiler:
 What is left in reads (sample of 400 before the scan): reads through a
 variable of another type (`node.id`, 15%), which the export drops because
 the indexer loses the receiver.
+
+### More missed calls (2026-12-05)
+
+Samples of 400 to 600 of the calls only the compiler has, by the text at
+the call site, then one fix per large group. neo4j with bytecode, one run
+each, Java calls found / confirmed:
+
+| Change | found | confirmed |
+|---|---|---|
+| after the section above | 93.0 | 98.2 |
+| string arguments and varargs | 93.0 | 98.2 (unconfirmed into `InternalLog` 337 -> 96) |
+| self-calls (recursion, overload delegation) | 93.6 | 98.2 |
+| `close()` of `try (var x = ...)` | 94.5 | 98.2 |
+
+- **String arguments.** `log.error("text", e)` on an `InternalLog`, which
+  declares `error(Neo4jLogMessage, Throwable)`, bound there by argument
+  count; the compiler picks `Log.error(String, Throwable)`. Half of all
+  unconfirmed type-resolved edges were this. A String argument (literal, or
+  an expression the resolver types as String) now keeps an overload whose
+  parameter there is a project type or a primitive only as the fallback.
+- **Varargs.** A Java varargs parameter was registered with an unknown type,
+  so `info(String, Object...)` looked like it took exactly two arguments.
+  It is an array now.
+- **Self-calls.** Overloads share one node, so `fmt(b)` calling `fmt(b,
+  true)` is a self-loop, and the indexer drops self-loops; recursion too.
+  1,617 such pairs were compiler-only. The export adds them from source (a
+  call of the method's own name inside one of its declarations): 1,765
+  edges, 96% confirmed.
+- **`try (var x = ...)`.** The compiler calls `x.close()`; the export's scan
+  needed a written type. The type now also comes from `new X(...)` or the
+  return type of the method the expression ends with: 2,787 more `close()`
+  calls, 99.3% confirmed.
+
+Left (sample of 600 after these): calls on a lambda parameter (about 11%),
+on a call's result in Mockito and AssertJ chains (`when(...)`, `verify(...)`,
+custom assertions with a self type), on a `var` local initialised by
+`mock(X.class)`, and many small shapes.
 
 ### Synthetic grep-hard tasks at HEAD (2026-12-05)
 
@@ -1431,10 +1468,10 @@ indexer binary changed and starts from scratch.
 
 ## Known gaps
 
-- Overloads are one `Method` node; self-calls and delegation between
-  overloads are invisible.
-- About 7% of Java calls are missing from source, mostly calls on
-  intermediate results whose type the resolver cannot work out.
+- Overloads are one `Method` node; delegation between overloads shows as a
+  self-call.
+- About 5.5% of Java calls are missing from source: calls on lambda
+  parameters, on results in Mockito/AssertJ chains, and many small shapes.
 - Field access from source: reads 94%, writes 90% of what the compiler
   emits. Writes from field initializers (the compiler puts them in the
   constructor) and reads through a variable of another type are the rest.
