@@ -342,3 +342,16 @@ Read this first after a context compaction.
 - Rebuild speed, continued (neo4j --reuse-index, one run each): cyclic GC off during the export 113 -> 87 s (peak RSS 4.50 -> 4.56 GB); bytecode cache JSON -> marshal read with loads(f.read()) 10 -> 2 s; stale cache entries pruned (cache was 1.3 GB, half stale); memoized declaring lookups (merge 23 -> 20 s before GC change, 12 s after). Whole rebuild 126 -> 85 s. Output identical. First run after the change re-runs javap once (194 s).
 - Memory: intern member references read from the bytecode cache (2.6M call refs, 177k distinct). Bytecode data 1666 -> 1012 MB, export peak RSS 4.55 -> 3.85 GB, output identical, read +1 s. One run.
 - Memory: empty the bytecode classes after the merge (closures keep them in cycles, GC is off): peak 3.85 -> 3.64 GB. An explicit gc.collect() instead cost 5.5 s for the same; dropped. Peak is now the git step and the merge (3.3-3.6 GB). One run.
+
+## 20. Two more synthetic grep-hard tasks, with a baseline arm (2026-12-05)
+
+- Rounds 17-19 never ran a baseline (no graph) on the synthetic tasks, so
+  "the graph helps" there is not shown. New tasks at neo4j HEAD (2994b43b),
+  every caller file avoids naming the interface:
+  idget: add `boolean allowCreate` to IdGeneratorSupplier.get(IdType)
+  (14 calls in 8 files, 5 implementations, `get` has 286 same-named
+  methods); tokren: rename TokenSet.contains(int) to containsToken (3 calls,
+  3 implementations incl. an anonymous one, 73 same-named methods).
+  Module sets compile clean; interface alone 9 / 2 errors (lower bounds,
+  Maven stops at the first failing module).
+- baseline, graph, hook x2 each (scratchpad synth4.sh, log light/synth4.log).
