@@ -20,15 +20,10 @@ None open.
 
 ### Java from source: the last 6% of calls, field access
 
-Calls from source are now 94.5% found / 98.2% confirmed by the merge
-counters (FINDINGS, "Return types of a file's own methods", "Inherited
-overloads with another argument count", "Field access from source",
-"More missed calls");
-field reads 94.1% / 95.1%, writes 90.2% / 98.8%. The
-misses are bucketed (LOG item 15); done: own-file return types, Mockito
-identity generics, pattern variables, constructor calls from `new`,
-inherited overloads by argument count. Lambda parameters on the call's line are only 840 calls
-in many shapes; not worth it alone.
+Calls from source are now 95.8% found / 99.4% confirmed by the merge
+counters on neo4j (one run; FINDINGS, "More missed calls" and earlier);
+field reads 94.8% / 98.1%, writes 97.4% / 99.4%. The rest is spread thin
+over generic inference, `var` locals, JDK seed gaps and overload choice.
 Next step in NEW_IDEAS ("Java calls on the result of another call").
 
 ### The bytecode merge as a free accuracy measure

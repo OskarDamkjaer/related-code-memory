@@ -26,19 +26,29 @@ SemanticDB idea; not worth a text heuristic.
 
 ## Java calls on the result of another call: what is left
 
-Partly done (FINDINGS, "Return types of a file's own methods"). Source only
-against bytecode on neo4j, the 25,519 compiler call pairs source still
-misses (10.2%): `var.call` 34%, call on a call's result 20%, constructor 16%,
-callee name not on the line 12%, unqualified 12%. Samples of the first two:
-Mockito and AssertJ generics that return their argument (`verify(dumper).dump`,
-`inOrder.verify(locks).releaseExclusive`, `assertThat(x).hasStatus`), lambda
-parameters (`tx -> tx.traversalDescription()`), pattern variables
-(`instanceof RelationshipValue rel && rel.id()`), test builder chains.
+Done this round (FINDINGS, "More missed calls"): supertype BFS, project
+functional interfaces for lambdas, `X.class` generics, enum constants and
+nested types, own field types, records, Mockito `inOrder`. Low-confidence
+`suffix_match` guesses (conf < 0.2, 32-48% confirmed) are now dropped.
+neo4j Java, one run: calls 95.8% found / 99.4% confirmed, reads 94.8 / 98.1,
+writes 97.4 / 99.4. Left, each a first step:
 
-Identity generics (Mockito, `Objects.requireNonNull`) are done: calls found
-90.2%. Next: lambda parameters typed from the functional interface of the
-called method's parameter, then pattern variables (`instanceof X x`,
-`case X x ->`). Count with the bucket comparison of LOG item 15 first.
+- Generic method inference: `Iterables.forEach(nodes, n -> n.getId())`
+  binds `T` from the first argument; inherited JDK type variables
+  (`ResourceIterator<Node>.forEachRemaining(n -> ...)`). First step: count
+  the lambda misses whose called method's parameter is a type variable.
+- `var x = expr` locals for field reads: the export regex sees no type.
+  The resolver knows it; let it emit the field reference (or write a
+  `var -> type` side table) instead of a text scan.
+- JDK seed gaps: `java.net.http.HttpResponse` is missing (`body()`, 132
+  misses). First step: list callee classes of misses that are JDK types
+  and not in the seed.
+- Logger overloads: calls resolve to `InternalLog` where the compiler says
+  `Log` (or the reverse); declaring-class choice for inherited overloads.
+- `unique_name` is 89% confirmed (196 wrong on neo4j). Look at the wrong
+  ones before trusting it further.
+- Cross-validation: every number above is neo4j only. Cloning a second
+  project was refused in this environment; needs one before more tuning.
 
 ## Put graph answers in front of the agent instead of waiting
 
