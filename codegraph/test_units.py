@@ -327,6 +327,16 @@ def test_hook_changed_names():
     assert ch('  void old() {', '  void renamed() {', 'X.java') == ['old']
 
 
+def test_hook_shell_write():
+    import cg_hook as h
+    for cmd in ["sed -i 's/a/b/' x.java", "sed -E -i.bak 's/a/b/' x", "perl -pi -e 's/a/b/' x",
+                "cat > A.java <<EOF", "git apply p.diff", "python3 fix.py"]:
+        assert h.SHELL_WRITE.search(cmd), cmd
+    for cmd in ["grep -rn foo src", "sed -n 1,20p x.java", "git diff", "find . -name '*.java'",
+                "ls 2>/dev/null", "rg x | head"]:
+        assert not h.SHELL_WRITE.search(cmd), cmd
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

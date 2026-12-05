@@ -127,7 +127,12 @@ def keep_arity(rows, want):
     return [tuple(v) for _, v in sorted(out.items())]
 
 
-def report(tools, rel, names, seen=None, arities=None):
+HEADER = ('codegraph: this edit changed the declaration of methods that code elsewhere '
+          'depends on (graph of the indexed commit; lines may have moved). If the '
+          'signature or meaning changed, check these:\n')
+
+
+def report(tools, rel, names, seen=None, arities=None, header=True):
     q = tools.db.query
     out = []
     seen = set() if seen is None else seen
@@ -194,30 +199,66 @@ def report(tools, rel, names, seen=None, arities=None):
                            f'{shown}{", ..." if len(tests) > 8 else ""}')
     if not out:
         return ''
-    return ('codegraph: this edit changed the declaration of methods that code elsewhere '
-            'depends on (graph of the indexed commit; lines may have moved). If the '
-            'signature or meaning changed, check these:\n' + '\n'.join(out))
+    return (HEADER if header else '') + '\n'.join(out)
+
+
+# A shell command that may have written files: `sed -i`, `perl -pi`, a redirect, a script.
+# Agents do edit this way (sed over twenty files at once), and then no Edit event comes.
+SHELL_WRITE = re.compile(r'\bsed\b[^|;&]*\s-[a-zA-Z]*i|\bperl\b[^|;&]*\s-[a-zA-Z]*i|[^2&]>|\btee\b|'
+                         r'\bpatch\b|\bgit\s+(apply|checkout|restore|stash)|\bpython3?\b|\bmv\b|\bcp\b|'
+                         r'\bawk\b[^|;&]*-i\s*inplace')
+
+
+def shell_edits(repo, commit, cmd):
+    """{rel: (text at the indexed commit, text on disk)} for source files that differ from
+    the indexed commit, after a Bash command that may have written files. Compared with
+    the commit rather than the state before the command (which the hook does not have);
+    the session's seen set keeps a method from being reported twice."""
+    if not commit or not SHELL_WRITE.search(cmd or ''):
+        return {}
+    r = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=M', commit, '--',
+                        *[f'*{e}' for e in EXT]], cwd=repo, capture_output=True, text=True)
+    out = {}
+    for rel in r.stdout.split()[:200]:
+        old = subprocess.run(['git', 'show', f'{commit}:{rel}'], cwd=repo,
+                             capture_output=True, text=True)
+        try:
+            with open(os.path.join(repo, rel), encoding='utf-8', errors='replace') as f:
+                out[rel] = (old.stdout, f.read())
+        except OSError:
+            continue
+    return out
 
 
 def run(repo, p, relate_bin, ev):
     ti = ev.get('tool_input') or {}
-    path = os.path.abspath(ti.get('file_path') or '')
-    if not path.endswith(EXT) or not os.path.isdir(p['graph']):
-        return ''
-    rel = os.path.relpath(path, os.path.realpath(repo) if not path.startswith(repo) else repo)
-    if rel.startswith('..'):
+    if not os.path.isdir(p['graph']):
         return ''
     try:
         with open(p['meta']) as f:
             commit = json.load(f).get('commit')
     except (OSError, ValueError):
         commit = None
-    names, arities = set(), {}
-    for old, new in edits_of(ev, repo, commit):
-        names.update(changed_names(old, new, rel))
-        for k, v in changed_arities(old, new, rel).items():
-            arities.setdefault(k, set()).update(v)
-    if not names:
+    if ev.get('tool_name') == 'Bash':
+        files = shell_edits(repo, commit, ti.get('command'))
+    else:
+        path = os.path.abspath(ti.get('file_path') or '')
+        if not path.endswith(EXT):
+            return ''
+        rel = os.path.relpath(path, os.path.realpath(repo) if not path.startswith(repo) else repo)
+        if rel.startswith('..'):
+            return ''
+        files = {rel: None}
+    changed = {}                              # rel -> (names, arities)
+    for rel, pair in files.items():
+        names, arities = set(), {}
+        for old, new in ([pair] if pair else edits_of(ev, repo, commit)):
+            names.update(changed_names(old, new, rel))
+            for k, v in changed_arities(old, new, rel).items():
+                arities.setdefault(k, set()).update(v)
+        if names:
+            changed[rel] = (names, arities)
+    if not changed:
         return ''
     import cg_mcp
     # Not a client of the shared server: it stays up for the next edit and is stopped
@@ -230,7 +271,12 @@ def run(repo, p, relate_bin, ev):
     if seen_file and os.path.exists(seen_file):
         with open(seen_file) as f:
             seen = set(f.read().split())
-    text = report(cg_mcp.Tools(repo, p, db), rel, sorted(names), seen, arities)
+    tools = cg_mcp.Tools(repo, p, db)
+    parts = [report(tools, rel, sorted(names), seen, arities, header=False)
+             for rel, (names, arities) in sorted(changed.items())]
+    text = '\n'.join(x for x in parts if x)
+    if text:
+        text = HEADER + text
     if seen_file and text:
         os.makedirs(os.path.dirname(seen_file), exist_ok=True)
         with open(seen_file, 'w') as f:

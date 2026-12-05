@@ -498,6 +498,49 @@ compiler calls found), confirmed 97.8% -> 98.1%. `lsp_inherited_dispatch`
 +839 edges at 100% confirmed; `lsp_type_dispatch` confirmed 99.2% -> 99.6%
 (wrong overloads gone).
 
+### Synthetic grep-hard tasks at HEAD (2026-12-05)
+
+Real commits of the shape (signature change, callers that never name the
+type) run out: a scan of 12,000 neo4j commits gives a handful, most from
+2020-2022. Instead: one worktree at HEAD (2994b43b), `mvn install` once
+(268 s), and tasks made up from the graph: an interface method with a
+common name, one overload, 5-30 caller files in two or more modules, most
+never naming the type. `light.py` with `SYNTH=1`, `TAG`, `TESTS_OK=1`,
+scored by test-compiling every module that implements or calls the method.
+
+- props: `StorageEntityCursor.properties` gains a `CursorContext` (7
+  modules). Changing the interface alone: 2 errors.
+- drop: `MinimalIndexAccessor.drop` gains `boolean deleteFiles` (6
+  modules). Interface alone: 12 errors.
+
+Two runs per arm, sonnet, compile errors:
+
+| task  | graph | hook |
+|-------|-------|------|
+| props | 1, 1  | 0, 2 |
+| drop  | 0, 0  | 1, 0 |
+
+Cost $0.31-0.55 a run. Every run asked `usages` once or twice. What it
+showed:
+
+- The hook said nothing in any run. Seven of eight runs made every edit
+  with `sed -i` over many files, and the one that used Edit changed the
+  interface with sed. A PostToolUse hook on Edit/Write never saw the
+  declaration change. The hook now also runs after Bash commands that look
+  like writes (`sed -i`, `perl -i`, a redirect, `git apply`, a script); it
+  compares changed files with the indexed commit and the session's seen set
+  keeps it from repeating itself. Tested on a small repository, not in an
+  agent run yet.
+- 3 of 4 props runs missed `TxStateTransactionDataSnapshot.java:365`,
+  `this.relationship.properties(...)`, because the graph had no edge for
+  it. A resolver bug: the method declares a local `Relationship
+  relationship = relationship(relId)`, and `this.relationship` looked up the
+  scope chain from the current scope, found the local (type `Relationship`,
+  no such method) before the field (`StorageRelationshipScanCursor`). Fixed:
+  `this.f` now looks in the class's own scope frame first.
+- The drop hook-run error was the agent changing a different interface
+  (`DatabaseIndex.drop`) as well; not a graph gap.
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code

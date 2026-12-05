@@ -1765,11 +1765,14 @@ static const CBMType *eval_field_access(JavaLSPContext *ctx, TSNode node) {
         return cbm_type_builtin(ctx->arena, "int");
     }
 
-    /* For `this.field`, try the scope chain first — process_field_decl
-     * binds class fields into the enclosing scope, which has accurate type
-     * info even when the registered class lacks field metadata. */
+    /* For `this.field`, try the class's scope frame first — process_field_decl
+     * binds class fields there, which has accurate type info even when the
+     * registered class lacks field metadata. Not the current scope: a local of
+     * the same name (`Rel relationship = relationship(id); this.relationship.x()`)
+     * would shadow the field. */
     if (!ts_node_is_null(obj) && strcmp(ts_node_type(obj), "this") == 0) {
-        const CBMType *scope_t = cbm_scope_lookup(ctx->current_scope, fname);
+        const CBMType *scope_t =
+            cbm_scope_lookup(ctx->class_scope ? ctx->class_scope : ctx->current_scope, fname);
         if (scope_t && !cbm_type_is_unknown(scope_t))
             return scope_t;
     }
@@ -1781,6 +1784,8 @@ static const CBMType *eval_field_access(JavaLSPContext *ctx, TSNode node) {
     /* Last resort: if receiver is `this` or an unresolved identifier, fall
      * back to scope chain by name. */
     if (!ts_node_is_null(obj)) {
+        /* Current scope, not class_scope: a field of an anonymous class body
+         * is bound there, and is not in the named class's frame. */
         const CBMType *scope_t = cbm_scope_lookup(ctx->current_scope, fname);
         if (scope_t && !cbm_type_is_unknown(scope_t))
             return scope_t;
@@ -2665,7 +2670,9 @@ static void java_process_class_decl(JavaLSPContext *ctx, TSNode node) {
     TSNode body = java_type_declaration_body(node);
     if (!ts_node_is_null(body)) {
         CBMScope *saved_scope = ctx->current_scope;
+        CBMScope *saved_class_scope = ctx->class_scope;
         ctx->current_scope = cbm_scope_push(ctx->arena, saved_scope);
+        ctx->class_scope = ctx->current_scope;
 
         /* First pass: bind fields so methods see them. */
         uint32_t n = ts_node_named_child_count(body);
@@ -2696,6 +2703,7 @@ static void java_process_class_decl(JavaLSPContext *ctx, TSNode node) {
         }
 
         ctx->current_scope = saved_scope;
+        ctx->class_scope = saved_class_scope;
     }
 
     pop_enclosing_class(ctx);

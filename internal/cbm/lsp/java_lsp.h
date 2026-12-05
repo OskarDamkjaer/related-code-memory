@@ -122,6 +122,7 @@ typedef struct {
     const char *enclosing_class_qn;     /* QN of the nearest class/interface/enum */
     const char *enclosing_super_qn;     /* QN of the immediate superclass (NULL ⇒ Object) */
     const char *enclosing_class_short;  /* short name of enclosing class — for "this" + ctor */
+    CBMScope *class_scope;              /* scope frame holding the enclosing class's fields: `this.f` */
     const char **enclosing_class_stack; /* nested-class stack (enclosing_class_qn at each depth) */
     int enclosing_class_depth;
     int enclosing_class_cap;

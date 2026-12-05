@@ -280,3 +280,9 @@ Read this first after a context compaction.
   MinimalIndexAccessor.drop (+boolean deleteFiles; 6 modules). Baseline 0
   errors, interface alone 2 / 12. light.py: SYNTH=1, TAG. Running graph vs
   hook x2 on both (scratchpad/synth.sh, log light/synth.log).
+- Result: graph 1,1 / 0,0; hook 0,2 / 1,0 (props / drop). hook_msgs 0
+  everywhere: agents edit with `sed -i`. props misses were all
+  TxStateTransactionDataSnapshot:365, no edge: `this.relationship` resolved
+  to a same-named local. Fixed in java_lsp.c (class_scope). Hook now also
+  fires on Bash writes (git diff against the indexed commit). Neo4j
+  accuracy rerun running; then a props rerun with the hook.
