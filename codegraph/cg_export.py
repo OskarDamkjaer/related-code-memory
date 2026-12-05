@@ -63,6 +63,11 @@ RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\
 # (`x = ...`, `x += ...`, `x++`), not a `case X` label
 RE_BARE_NAME = re.compile(
     r'(?<![\w.$@:])(?<!case )(?<!::)([A-Za-z_]\w*)\b(?!\s*(?:\(|[-+*/%&|^]?=[^=]|\+\+|--|::|\.class\b))')
+# a field assignment or increment: `[this.]name op= `, `name++`, `--name` (groups 1/3:
+# `this.`, 2/4: the name)
+RE_FIELD_WRITE = re.compile(
+    r'(?<![\w$@:.])(this\s*\.\s*)?([A-Za-z_]\w*)\s*(?:(?:[-+*/%&|^]|<<|>>>?)?=(?!=)|\+\+|--)'
+    r'|(?:\+\+|--)\s*(this\s*\.\s*)?([A-Za-z_]\w*)\b')
 RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
 
@@ -961,6 +966,28 @@ class Exporter:
                 seen.add(('READS', src, fld))
                 st['reads_from_bare_name'] += 1
                 self.add_rel('READS', src, fld)
+            # Writes: `this.f = ...`, `f = ...`, `f += ...`, `f++`, `--f` (bare ones as for reads)
+            for m in RE_FIELD_WRITE.finditer(text):
+                this, name = m.group(1) or m.group(3), m.group(2) or m.group(4)
+                if name not in field_names:
+                    continue
+                line = bisect.bisect_right(line_starts, m.start())
+                span = next(((a, b, n) for a, b, n in spans if a <= line <= b), None)
+                if span is None:
+                    continue
+                ls = line_starts[line - 1]
+                if text[ls:m.start()].lstrip().startswith('@'):    # @Ann(name = ...)
+                    continue
+                src = span[2]
+                fld = field_in_scope(src, name) or (None if this else static_field(fi, name))
+                if fld is None or ('WRITES', src, fld) in seen:
+                    continue
+                if not this and (shadowed_by_param(src, name)
+                                 or declared_in(text, line_starts, span, name)):
+                    continue
+                seen.add(('WRITES', src, fld))
+                st['writes_from_source_scan'] += 1
+                self.add_rel('WRITES', src, fld)
 
     def resolve_missing_supertypes(self):
         """The indexer stores declared supertypes by name (base_classes) but only links
