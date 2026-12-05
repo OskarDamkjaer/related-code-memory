@@ -72,6 +72,8 @@ RE_FIELD_WRITE = re.compile(
     r'(?<![\w$@:.])(this\s*\.\s*)?([A-Za-z_]\w*)\s*(?:(?:[-+*/%&|^]|<<|>>>?)?=(?!=)|\+\+|--)'
     r'|(?:\+\+|--)\s*(this\s*\.\s*)?([A-Za-z_]\w*)\b')
 RE_VAR_FIELD = re.compile(r'(?<![\w$.])([a-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\b(?!\s*(?:\(|=(?!=)))')
+RE_VAR_FIELD_WRITE = re.compile(
+    r'(?<![\w$.])([a-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*(?:(?:[-+*/%&|^]|<<|>>>?)?=(?!=)|\+\+|--)')
 RE_THIS_READ = re.compile(r'(?<![\w$.])this\s*\.\s*([A-Za-z_]\w*)\b(?!\s*(?:\(|=(?!=)))')
 RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
@@ -1096,6 +1098,34 @@ class Exporter:
                 seen.add(('READS', src, fld))
                 st['reads_from_typed_variable'] += 1
                 self.add_rel('READS', src, fld)
+            for m in RE_VAR_FIELD_WRITE.finditer(text):
+                var, name = m.group(1), m.group(2)
+                if name not in field_names or var in JAVA_NOT_TYPE:
+                    continue
+                line = bisect.bisect_right(line_starts, m.start())
+                span = next(((a, b, n) for a, b, n in spans if a <= line <= b), None)
+                if span is None:
+                    continue
+                src = span[2]
+                ttext = var_type_text(text, line_starts, span, var, m.start())
+                if ttext is None:
+                    vf = field_in_scope(src, var)
+                    ttext = (N[vf][6].get('return_type') or '') if vf is not None else ''
+                if not ttext or '[' in ttext or not ttext[:1].isupper():
+                    continue
+                tnid, _ = self.resolve_type_name(fi, ttext.split('<')[0].strip(),
+                                                 self.enclosing_type(src))
+                if tnid is None:
+                    continue
+                fld = fields_of.get(tnid, {}).get(name)
+                if fld is None:
+                    fld = next((fields_of[sup][name] for sup in self.super_closure(tnid)
+                                if name in fields_of.get(sup, {})), None)
+                if fld is None or ('WRITES', src, fld) in seen:
+                    continue
+                seen.add(('WRITES', src, fld))
+                st['writes_from_typed_variable'] += 1
+                self.add_rel('WRITES', src, fld)
             # Bare reads of a field in scope (`return extensions;`, `reader.close()`) and of
             # a statically imported constant. The indexer binds a bare name project-wide
             # and gives up on common names (random, reader, path), so most were missing.

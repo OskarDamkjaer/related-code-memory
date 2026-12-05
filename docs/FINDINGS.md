@@ -689,7 +689,8 @@ each, Java calls found / confirmed:
   a field of the enclosing type), resolved through the file's imports, then
   the field on it or its supertypes. 2,705 edges: reads found 92.4 ->
   94.8%, confirmed 98.1%. Export about 4 s slower on neo4j (one run). Left:
-  `var x = ...` locals and calls' results, which need the resolver's types.
+  `var x = ...` locals and calls' results, which need the resolver's types. The same for writes (`x.f = ...`, `x.n++`): 424 edges, writes found 96.2
+  -> 97.4%, confirmed 99.4%.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which

@@ -336,3 +336,4 @@ Read this first after a context compaction.
 - Drop enum->own constant 'reads' (declarations): reads confirmed 95.9 -> 98.1%.
 - this.f reads in export: reads found 91.6 -> 92.4%. Next: var.f via resolver (3,252).
 - x.f reads via written variable type: reads found 92.4 -> 94.8%, confirmed 98.1%.
+- x.f writes via written variable type: writes found 96.2 -> 97.4%.
