@@ -45,7 +45,8 @@ def main_files(repo, rev_range):
 
 MVN = ['mvn', '-o', '-B', '-T', '4', '-Dlicense.skip=true', '-Dcheckstyle.skip=true',
        '-Dspotless.check.skip=true', '-Dspotless.apply.skip=true', '-Dmaven.javadoc.skip=true',
-       '-Denforcer.skip=true', '-DskipTests']
+       '-Denforcer.skip=true', '-DskipTests',
+       '-Doverwrite']   # neo4j's public API check: a renamed graphdb-api method is the task
 
 
 def modules(paths):
