@@ -89,19 +89,20 @@ acted on (FINDINGS, "Post-edit hook"); next steps in NEW_IDEAS.
 
 ## Refresh
 
-Every refresh is a full rebuild: about 1 min 44 s on neo4j with bytecode, of
-which 5 s indexer, 75 s export (22 s git history, 8 s bytecode merge) and
-22 s import. Uncommitted edits are reported per answer, not rebuilt.
+Every refresh is a full rebuild: 85 s on neo4j from an unchanged index,
+107 s with one source file changed (19 s indexer, 58 s export, 23 s import;
+FINDINGS, "Rebuild speed"). Uncommitted edits are reported per answer, not
+rebuilt.
 
 ### Delta refresh, in various shapes
 
 Shapes worth comparing, from cheap to hard:
 
-- **Incremental git history.** Only new commits are read; the 22 s of git
-  history in every export drops to near zero after a pull. Independent of
-  the rest.
-- **Profile the full rebuild.** 75 s of export may have easy wins before any
-  delta logic is needed.
+- **Incremental git history.** Done: only new commits are read. Parsing the
+  whole cached log into edges still takes about 5 s.
+- **Profile the full rebuild.** Done (FINDINGS, "Rebuild speed"): 126 s to
+  85 s. What is left is spread over the mapping pass, CSV writing and the
+  import.
 - **Overlay for dirty files.** Keep the indexed store, index only the changed
   files into a small side graph, and let the MCP server answer from both,
   with the side graph winning for those files. No store mutation.

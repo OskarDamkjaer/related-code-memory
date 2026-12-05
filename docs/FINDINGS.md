@@ -48,7 +48,7 @@ Decisions the vision left open:
 |---|---|
 | Indexer writes to Relate, or export? | Export. Worked soonest, and the export step is where the JVM fixes live. |
 | How do person and agent share the store? | Everyone opens read-only (Relate takes no lease for that), so any number of readers coexist. Re-indexing builds a new store and swaps directories; a running MCP server notices and reopens. |
-| How does indexing stay fresh? | A full rebuild, about 2 minutes on neo4j. Every answer says when the graph is stale, and the MCP server rebuilds by itself when the checkout moves to another commit. See "Staleness and refresh". |
+| How does indexing stay fresh? | A full rebuild, about 1.5 minutes on neo4j. Every answer says when the graph is stale, and the MCP server rebuilds by itself when the checkout moves to another commit. See "Staleness and refresh". |
 | Schema | `Type` (+`Class`/`Interface`/`Enum`), `Method`, `Field`, `File`, `Package`, `Artifact`; `EXTENDS`, `IMPLEMENTS`, `DECLARES`, `INVOKES`, `CREATES`, `READS`, `WRITES`, `USES`, `IMPORTS`, `DEPENDS_ON`, `OVERRIDES`; git as `Person-AUTHORED->Commit-TOUCHED->File`, `CO_CHANGED`. Real JVM fully qualified names. |
 
 ### Speed and size (neo4j/neo4j)
@@ -1522,6 +1522,33 @@ cross-file edges are resolved globally in the export, and under two minutes
 in the background after a pull is cheap. It is not cheap enough to run
 after every edit, which is why uncommitted edits are reported per answer
 instead of triggering a rebuild.
+
+### Rebuild speed (2026-12-05)
+
+The numbers above had grown with the accuracy work: 126 s for a rebuild
+from an unchanged index on neo4j (export 100 s, import 24 s). A cProfile run
+pointed at three things, fixed in this order (one run each, `--reuse-index`):
+
+| Change | Rebuild |
+|---|---|
+| before | 126 s |
+| memoized member lookups in the bytecode merge; one self-call regex scan per file instead of one compiled regex per method name (41,000 compiles) | 111 s |
+| memoized declaring-class lookups | 110 s |
+| no cyclic garbage collection during the export | 87 s (from 113 s with the same cache format) |
+| bytecode cache as `marshal` read with `loads(f.read())` (10 s to 2 s) | 85 s |
+
+The collector was the largest single cost: the export keeps millions of
+small objects alive until it ends and the collector rescanned them again and
+again. Turning it off for the export changed peak memory from 4.50 to 4.56
+GB. Export stats, relationship counts and source accuracy are identical
+before and after. The bytecode cache also never removed entries of changed
+jars; it had grown to 1.3 GB, half of it stale, and is now pruned.
+
+With one source file changed: 107 s, of which 19 s indexer, 58 s export and
+23 s import. Left: the export's main mapping pass (about 20 s, one large
+function), CSV writing (about 8 s), git history parsing (about 5 s; reading
+new commits is already incremental) and the import (23 s, one pass in
+Relate with nothing to tune).
 
 ## Memory and query speed (2026-12-04)
 
