@@ -2384,6 +2384,209 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     return c ? c : t;
 }
 
+/* ── Element types through stream/collection factories and map ───────
+ *
+ * `Stream.of(a, b)`, `Arrays.stream(arr)`, `List.of(x)`, `Optional.ofNullable(x)`:
+ * the stdlib registrations return the raw carrier, so a lambda on the result
+ * (`.forEach(x -> x.label())`) had no parameter type and its calls fell to a
+ * name guess. The element type comes from the arguments instead. */
+
+static const CBMType *java_box(JavaLSPContext *ctx, const CBMType *t) {
+    if (t && t->kind == CBM_TYPE_BUILTIN && t->data.builtin.name)
+        return box_primitive(ctx->arena, t->data.builtin.name);
+    return t;
+}
+
+static const CBMType *java_template1(JavaLSPContext *ctx, const char *qn, const CBMType *elem) {
+    const CBMType **args = (const CBMType **)cbm_arena_alloc(ctx->arena, 2 * sizeof(*args));
+    if (!args)
+        return NULL;
+    args[0] = elem;
+    args[1] = NULL;
+    return cbm_type_template(ctx->arena, qn, args, 1);
+}
+
+/* the element type of a collection-ish, Stream, Optional or array type; NULL if unknown */
+static const CBMType *java_elem_of(const CBMType *t) {
+    if (!t)
+        return NULL;
+    if (t->kind == CBM_TYPE_SLICE)
+        return t->data.slice.elem;
+    if (t->kind == CBM_TYPE_TEMPLATE && t->data.template_type.arg_count >= 1)
+        return t->data.template_type.template_args[0];
+    return NULL;
+}
+
+static bool java_known(const CBMType *t) {
+    return t && !cbm_type_is_unknown(t) && t->kind != CBM_TYPE_TYPE_PARAM;
+}
+
+typedef enum { JF_ARGS, JF_ARRAY, JF_COLL, JF_ARG0 } JavaFactoryKind;
+
+typedef struct {
+    const char *cls;
+    const char *name;
+    const char *ret; /* carrier the result is */
+    JavaFactoryKind kind;
+} JavaFactory;
+
+static const JavaFactory JAVA_FACTORIES[] = {
+    {"java.util.stream.Stream", "of", "java.util.stream.Stream", JF_ARGS},
+    {"java.util.stream.Stream", "ofNullable", "java.util.stream.Stream", JF_ARG0},
+    {"java.util.stream.Stream", "concat", "java.util.stream.Stream", JF_COLL},
+    {"java.util.stream.StreamSupport", "stream", "java.util.stream.Stream", JF_COLL},
+    {"java.util.Arrays", "stream", "java.util.stream.Stream", JF_ARRAY},
+    {"java.util.Arrays", "asList", "java.util.List", JF_ARGS},
+    {"java.util.List", "of", "java.util.List", JF_ARGS},
+    {"java.util.List", "copyOf", "java.util.List", JF_COLL},
+    {"java.util.Set", "of", "java.util.Set", JF_ARGS},
+    {"java.util.Set", "copyOf", "java.util.Set", JF_COLL},
+    {"java.util.Optional", "of", "java.util.Optional", JF_ARG0},
+    {"java.util.Optional", "ofNullable", "java.util.Optional", JF_ARG0},
+    {"java.util.Collections", "singletonList", "java.util.List", JF_ARG0},
+    {"java.util.Collections", "singleton", "java.util.Set", JF_ARG0},
+    {"java.util.Collections", "unmodifiableList", "java.util.List", JF_COLL},
+    {"java.util.Collections", "unmodifiableSet", "java.util.Set", JF_COLL},
+    {"java.util.Collections", "unmodifiableCollection", "java.util.Collection", JF_COLL},
+    {NULL, NULL, NULL, JF_ARGS},
+};
+
+/* `cls.name(args)` when it is one of the factories above: the carrier with its element
+ * type, or NULL. */
+static const CBMType *java_factory_result(JavaLSPContext *ctx, TSNode call, const char *cls,
+                                          const char *name) {
+    const JavaFactory *jf = NULL;
+    for (int i = 0; JAVA_FACTORIES[i].cls; i++) {
+        if (strcmp(JAVA_FACTORIES[i].cls, cls) == 0 && strcmp(JAVA_FACTORIES[i].name, name) == 0) {
+            jf = &JAVA_FACTORIES[i];
+            break;
+        }
+    }
+    if (!jf)
+        return NULL;
+    TSNode args = ts_node_child_by_field_name(call, "arguments", 9);
+    if (ts_node_is_null(args) || ts_node_named_child_count(args) == 0)
+        return NULL;
+    uint32_t n = ts_node_named_child_count(args);
+    TSNode a0 = ts_node_named_child(args, 0);
+    const CBMType *t0 = java_eval_expr_type(ctx, a0);
+    const CBMType *elem = NULL;
+    switch (jf->kind) {
+    case JF_ARGS:
+        /* one array argument spreads into the varargs: Stream.of(Kind.values()) */
+        elem = (n == 1 && t0 && t0->kind == CBM_TYPE_SLICE) ? t0->data.slice.elem : t0;
+        break;
+    case JF_ARRAY:
+        elem = (t0 && t0->kind == CBM_TYPE_SLICE) ? t0->data.slice.elem : NULL;
+        break;
+    case JF_COLL:
+        elem = java_elem_of(t0);
+        break;
+    case JF_ARG0:
+        elem = t0;
+        break;
+    }
+    elem = java_box(ctx, elem);
+    if (!java_known(elem))
+        return NULL;
+    return java_template1(ctx, jf->ret, elem);
+}
+
+/* The type a one-parameter lambda returns when its parameter has type `param`:
+ * the body expression, or the first top-level `return` of a block body. NULL if
+ * unknown. */
+static const CBMType *java_lambda_result(JavaLSPContext *ctx, TSNode lambda, const CBMType *param) {
+    TSNode params = ts_node_child_by_field_name(lambda, "parameters", 10);
+    TSNode body = ts_node_child_by_field_name(lambda, "body", 4);
+    if (ts_node_is_null(body) || ts_node_is_null(params))
+        return NULL;
+    char *pname = NULL;
+    const CBMType *ptype = param;
+    const char *pk = ts_node_type(params);
+    if (strcmp(pk, "identifier") == 0) {
+        pname = java_node_text(ctx, params);
+    } else if (ts_node_named_child_count(params) == 1) {
+        TSNode p = ts_node_named_child(params, 0);
+        if (strcmp(ts_node_type(p), "identifier") == 0) {
+            pname = java_node_text(ctx, p);
+        } else if (strcmp(ts_node_type(p), "formal_parameter") == 0) {
+            TSNode nn = ts_node_child_by_field_name(p, "name", 4);
+            TSNode tn = ts_node_child_by_field_name(p, "type", 4);
+            if (!ts_node_is_null(nn))
+                pname = java_node_text(ctx, nn);
+            if (!ts_node_is_null(tn))
+                ptype = java_parse_type_node(ctx, tn);
+        }
+    }
+    if (!pname)
+        return NULL;
+    TSNode expr = body;
+    if (strcmp(ts_node_type(body), "block") == 0) {
+        expr = (TSNode){0};
+        uint32_t bc = ts_node_named_child_count(body);
+        for (uint32_t i = 0; i < bc; i++) {
+            TSNode st = ts_node_named_child(body, i);
+            if (strcmp(ts_node_type(st), "return_statement") == 0 &&
+                ts_node_named_child_count(st) > 0) {
+                expr = ts_node_named_child(st, 0);
+                break;
+            }
+        }
+        if (ts_node_is_null(expr))
+            return NULL;
+    }
+    CBMScope *saved = ctx->current_scope;
+    ctx->current_scope = cbm_scope_push(ctx->arena, saved);
+    cbm_scope_bind(ctx->current_scope, pname, ptype ? ptype : cbm_type_unknown());
+    const CBMType *r = java_eval_expr_type(ctx, expr);
+    ctx->current_scope = saved;
+    return java_known(r) ? java_box(ctx, r) : NULL;
+}
+
+/* `s.map(x -> ...)`, `s.flatMap(x -> ...)` on Stream<T> / Optional<T>: the result's
+ * element is what the lambda returns (for flatMap, that stream's element), not T.
+ * Returns the typed carrier, the raw carrier when the lambda's type is unknown, or
+ * NULL when `mname` is not one of these. */
+static const CBMType *java_mapped_carrier(JavaLSPContext *ctx, TSNode call, const char *recv_qn,
+                                          const char *mname, const CBMType *elem) {
+    bool map = strcmp(mname, "map") == 0, flat = strcmp(mname, "flatMap") == 0;
+    if (!map && !flat)
+        return NULL;
+    const char *carrier = NULL;
+    if (strcmp(recv_qn, "java.util.stream.Stream") == 0)
+        carrier = "java.util.stream.Stream";
+    else if (strcmp(recv_qn, "java.util.Optional") == 0)
+        carrier = "java.util.Optional";
+    if (!carrier)
+        return NULL;
+    const CBMType *raw = cbm_type_named(ctx->arena, carrier);
+    TSNode args = ts_node_child_by_field_name(call, "arguments", 9);
+    if (ts_node_is_null(args) || ts_node_named_child_count(args) != 1)
+        return raw;
+    TSNode a0 = ts_node_named_child(args, 0);
+    if (strcmp(ts_node_type(a0), "lambda_expression") != 0)
+        return raw;
+    const CBMType *r = java_lambda_result(ctx, a0, elem);
+    if (r && flat)
+        r = java_elem_of(r);
+    if (!java_known(r))
+        return raw;
+    return java_template1(ctx, carrier, r);
+}
+
+/* `Kind.values()` and `Kind.valueOf(name)` on an enum: Kind[] and Kind. */
+static const CBMType *java_enum_static(JavaLSPContext *ctx, const char *cls_qn, const char *mname,
+                                       int arity) {
+    const CBMRegisteredType *rt = cbm_registry_lookup_type(ctx->registry, cls_qn);
+    if (!rt || !rt->is_enum)
+        return NULL;
+    if (strcmp(mname, "values") == 0 && arity == 0)
+        return cbm_type_slice(ctx->arena, cbm_type_named(ctx->arena, cls_qn));
+    if (strcmp(mname, "valueOf") == 0 && arity == 1)
+        return cbm_type_named(ctx->arena, cls_qn);
+    return NULL;
+}
+
 static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode node) {
     TSNode obj = ts_node_child_by_field_name(node, "object", 6);
     TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
@@ -2402,6 +2605,9 @@ static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode n
                 java_lookup_method_str(ctx, ctx->enclosing_class_qn, mname, arity, sm);
             if (f)
                 return java_return_type_of(f);
+            const CBMType *ev = java_enum_static(ctx, ctx->enclosing_class_qn, mname, arity);
+            if (ev)
+                return ev;
         }
         for (int i = java_import_first(ctx, mname); i >= 0; i = java_import_next(ctx, mname, i)) {
             if (ctx->import_kinds[i] != CBM_JAVA_IMPORT_STATIC)
@@ -2413,6 +2619,9 @@ static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode n
             if (!last_dot)
                 continue;
             char *cls = cbm_arena_strndup(ctx->arena, target, (size_t)(last_dot - target));
+            const CBMType *fac = java_factory_result(ctx, node, cls, mname);
+            if (fac)
+                return fac;
             const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls, mname, arity, sm);
             if (f)
                 return java_return_type_of(f);
@@ -2440,9 +2649,15 @@ static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode n
             if (cls_qn) {
                 /* Only treat as static if there's no local var of that name. */
                 if (cbm_type_is_unknown(cbm_scope_lookup(ctx->current_scope, oname))) {
+                    const CBMType *fac = java_factory_result(ctx, node, cls_qn, mname);
+                    if (fac)
+                        return fac;
                     const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls_qn, mname, arity, sm);
                     if (f)
                         return java_return_type_of(f);
+                    const CBMType *ev = java_enum_static(ctx, cls_qn, mname, arity);
+                    if (ev)
+                        return ev;
                 }
             }
         }
@@ -2463,6 +2678,12 @@ static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode n
             const CBMRegisteredFunc *f = java_lookup_method_str(ctx, base_qn, mname, arity, sm);
             if (f) {
                 const CBMType *ret = java_return_type_of(f);
+                if (base->data.template_type.arg_count >= 1) {
+                    const CBMType *mapped = java_mapped_carrier(
+                        ctx, node, base_qn, mname, base->data.template_type.template_args[0]);
+                    if (mapped)
+                        return mapped;
+                }
                 /* Generic substitution + carrier propagation. */
                 const CBMType *subst = substitute_generic_return(
                     ctx, base_qn, mname, base->data.template_type.template_args,

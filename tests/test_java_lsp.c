@@ -1726,6 +1726,35 @@ TEST(jlsp_user_field_chain) {
  * The denominator is `r->calls.count` (every call tree-sitter saw); the
  * numerator counts unique resolved entries pointing to a known callee. */
 
+/* Element types through Stream.of / Arrays.stream / List.of / Optional.ofNullable and
+ * through map: the lambda after `.map(i -> i.part())` sees Part, not Item. */
+TEST(jlsp_stream_factories_and_map) {
+    const char *src =
+        "import java.util.Arrays;\n"
+        "import java.util.List;\n"
+        "import java.util.Optional;\n"
+        "import java.util.stream.Stream;\n"
+        "public class Main {\n"
+        "  static class Part { public String label() { return \"p\"; } public int weight() { return 1; } }\n"
+        "  static class Item { public String label() { return \"i\"; } public Part part() { return null; } }\n"
+        "  enum Kind { A; public boolean heavy() { return true; } }\n"
+        "  void mapped(List<Item> items) { items.stream().map(i -> i.part()).forEach(q -> q.weight()); }\n"
+        "  void of(Item a) { Stream.of(a, a).forEach(x -> x.part()); }\n"
+        "  void arr(Item[] xs) { Arrays.stream(xs).forEach(x -> x.label()); }\n"
+        "  void kinds() { Stream.of(Kind.values()).forEach(k -> k.heavy()); }\n"
+        "  void opt(Item it) { Optional.ofNullable(it).map(i -> i.part()).ifPresent(p -> p.weight()); }\n"
+        "}\n";
+    CBMFileResult *r = extract_java(src);
+    ASSERT_NOT_NULL(r);
+    ASSERT_GTE(require_resolved(r, "mapped", "Part.weight"), 0);
+    ASSERT_GTE(require_resolved(r, "of", "Item.part"), 0);
+    ASSERT_GTE(require_resolved(r, "arr", "Item.label"), 0);
+    ASSERT_GTE(require_resolved(r, "kinds", "Kind.heavy"), 0);
+    ASSERT_GTE(require_resolved(r, "opt", "Part.weight"), 0);
+    cbm_free_result(r);
+    PASS();
+}
+
 TEST(jlsp_real_corpus_parity_90_percent) {
     const char *src =
         "import java.util.ArrayList;\n"
@@ -1958,6 +1987,7 @@ void suite_java_lsp(void) {
     /* User-class fields on non-this receivers. */
     RUN_TEST(jlsp_user_field_method);
     RUN_TEST(jlsp_user_field_chain);
+    RUN_TEST(jlsp_stream_factories_and_map);
 
     /* Real-corpus 90% parity benchmark (multi-class realistic Java). */
     RUN_TEST(jlsp_real_corpus_parity_90_percent);
