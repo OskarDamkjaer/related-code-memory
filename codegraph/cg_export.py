@@ -1132,13 +1132,34 @@ class Exporter:
                 a = N[fid][4]
                 if owner is None or a - 1 >= len(line_starts) or N[owner][0] == 'Interface':
                     continue
+                if N[owner][0] == 'Enum' and N[fid][0] == 'Variable':
+                    # an enum constant: the enum's static initializer creates and writes it
+                    if ('WRITES', owner, fid) not in seen:
+                        seen.add(('WRITES', owner, fid))
+                        st['writes_of_enum_constants'] += 1
+                        self.add_rel('WRITES', owner, fid)
+                    continue
                 lo = line_starts[a - 1]
                 semi = text.find(';', lo)
                 if semi < 0:
                     continue
                 decl = RE_ANNOTATION.sub(' ', text[lo:semi])
-                if re.search(r'\bstatic\b', decl) or \
-                        not re.search(r'(?<![\w$])' + re.escape(N[fid][1]) + r'\s*=(?!=)', decl):
+                am = re.search(r'(?<![\w$])' + re.escape(N[fid][1]) + r'\s*=(?!=)', decl)
+                if not am:
+                    continue
+                if re.search(r'\bstatic\b', decl):
+                    # the static initializer writes it, unless it is a compile-time
+                    # constant (a final primitive or String with no call or `new`)
+                    init = decl[am.end():]
+                    if re.search(r'\bfinal\b', decl) and '(' not in init \
+                            and not re.search(r'\bnew\b', init) and re.search(
+                                r'\b(?:int|long|short|byte|char|boolean|float|double|String)\s+'
+                                + re.escape(N[fid][1]) + r'\b', decl):
+                        continue
+                    if ('WRITES', owner, fid) not in seen:
+                        seen.add(('WRITES', owner, fid))
+                        st['writes_from_static_initializer'] += 1
+                        self.add_rel('WRITES', owner, fid)
                     continue
                 for c0 in ctors_of.get(owner) or [owner]:
                     if ('WRITES', c0, fid) in seen:

@@ -666,8 +666,17 @@ each, Java calls found / confirmed:
   in turn records the default constructor's writes against the type (it
   only recorded field access from methods). Java writes found 90.2 ->
   96.9%, confirmed 98.8 -> 99.0%; the compiler count grew 21,989 -> 24,207
-  with the default constructors. Static initializers are left out: a
-  compile-time constant has no write, so the comparison would be noise.
+  with the default constructors.
+- **Static initializers.** The merge now also records field access in
+  `<clinit>` (for the type), and the export writes a static field declared
+  with an initializer from its type, except compile-time constants (a final
+  primitive or String with no call or `new`, which javac inlines), and each
+  enum constant from its enum. Writes: 3,863 static, 4,746 enum constants.
+  Java writes found 96.2% of 33,390, confirmed 99.4%; reads found 91.7% of
+  109,423 (the static initializers' reads joined the count), confirmed
+  95.9%. About 3,000 unconfirmed reads have the type as source and no line
+  (from the indexer), so they cannot be moved to the constructor that runs
+  them; they are the bulk of what keeps reads under 96% confirmed.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which
