@@ -338,3 +338,4 @@ Read this first after a context compaction.
 - x.f reads via written variable type: reads found 92.4 -> 94.8%, confirmed 98.1%.
 - x.f writes via written variable type: writes found 96.2 -> 97.4%.
 - Docs: IDEAS/NEW_IDEAS updated with what is left after this round.
+- Rebuild profile (cProfile, neo4j --reuse-index): memoized find_member/source_names/accessor_of in the merge, one regex scan per file for self-calls instead of one compiled regex per method name. Merge 33 -> 23 s, total 126 -> 111 s, output identical (stats and relationship counts). One run.

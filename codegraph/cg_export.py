@@ -34,6 +34,8 @@ RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re
 RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
 RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
 RE_WS = re.compile(r'\s+')
+# an unqualified or this-qualified call: group 1 the `this.`, group 2 the name
+RE_SELF_CALL = re.compile(r'(?<![\w$:.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(')
 
 
 def log(msg):
@@ -1167,6 +1169,10 @@ class Exporter:
                 vspans += got or [(a, b, nid)]
             vspans.sort(key=lambda x: x[1] - x[0])
             self_lines = defaultdict(set)
+            calls_by_name = defaultdict(list)
+            if vspans:
+                for m in RE_SELF_CALL.finditer(text):
+                    calls_by_name[m.group(2)].append((m.start(), m.group(1) is not None))
             for a, b, nid in vspans:
                 name = N[nid][1]
                 if not name or name[:1].isupper():
@@ -1176,10 +1182,10 @@ class Exporter:
                 brace = text.find('{', lo, hi)
                 if brace < 0:
                     continue
-                for m in re.finditer(r'(?<![\w$:.])(?:this\s*\.\s*)?' + re.escape(name) + r'\s*\(',
-                                     text[brace:hi]):
-                    st0 = brace + m.start()
-                    if not m.group(0).startswith('this'):
+                for st0, this_q in calls_by_name.get(name, ()):
+                    if st0 < brace or st0 >= hi:
+                        continue
+                    if not this_q:
                         before = text[max(0, st0 - 40):st0].rstrip()
                         w = re.search(r'([\w>\]]+)$', before)
                         if w and w.group(1) not in JAVA_NOT_TYPE:

@@ -19,6 +19,7 @@ import time
 import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 RE_HDR = re.compile(r'^(?:[a-z\- ]+ )?(class|interface|enum|@interface) (\S+?)'
                     r'(?= extends | implements |$)(.*)$')
@@ -59,6 +60,7 @@ def canon(n):
     return n.strip('.').replace('.package.', '.')      # Scala package object members
 
 
+@lru_cache(maxsize=None)
 def source_names(name):
     """Names a compiled method can have in source: default-argument stubs, trait
     forwarders, value-class mangling, encoded operators."""
@@ -88,6 +90,7 @@ SYNTHETIC = re.compile(r'^(copy|.+\$default\$\d+|unapply|unapplySeq|canEqual|pro
                        r'curried|tupled|\$deserializeLambda\$|hashCode|equals|toString)$')
 
 
+@lru_cache(maxsize=None)
 def accessor_of(name):
     """(property name candidates, 'READS' | 'WRITES') for an accessor-looking method."""
     if name.endswith('_$eq'):
@@ -616,9 +619,18 @@ def merge(ex, classes):
     def simple(n):
         return n.rsplit('.', 1)[-1].rsplit('$', 1)[-1]
 
+    member_memo = {}
+
     def find_member(cls, name):
         """(source node, 'INVOKES' | 'READS' | 'WRITES') for method `name` of compiled
         class `cls`; (None, None) when the source has no such member."""
+        k = (cls, name)
+        r = member_memo.get(k)
+        if r is None:
+            r = member_memo[k] = find_member_uncached(cls, name)
+        return r
+
+    def find_member_uncached(cls, name):
         if cls in facade:
             pre = facade[cls] + '.' if facade[cls] else ''
             for cand in source_names(name):
