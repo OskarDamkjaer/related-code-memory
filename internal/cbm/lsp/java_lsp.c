@@ -2343,11 +2343,44 @@ static const CBMType *java_class_arg_generic(JavaLSPContext *ctx, TSNode node) {
 
 static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode node);
 
+/* Library static methods with a fixed return type, called through a static
+ * import or the class name: `var inOrder = inOrder(a, b); inOrder.verify(a).m()`. */
+static const struct {
+    const char *cls, *method, *ret;
+} JAVA_LIBRARY_RETURNS[] = {
+    {"org.mockito.Mockito", "inOrder", "org.mockito.InOrder"},
+    {NULL, NULL, NULL}};
+
+static const CBMType *java_library_return(JavaLSPContext *ctx, TSNode node) {
+    TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
+    char *mname = ts_node_is_null(name_node) ? NULL : java_node_text(ctx, name_node);
+    if (!mname)
+        return NULL;
+    TSNode obj = ts_node_child_by_field_name(node, "object", 6);
+    char *oname = NULL;
+    if (!ts_node_is_null(obj)) {
+        if (strcmp(ts_node_type(obj), "identifier") != 0)
+            return NULL;
+        oname = java_node_text(ctx, obj);
+    }
+    for (int i = 0; JAVA_LIBRARY_RETURNS[i].cls; i++) {
+        if (strcmp(JAVA_LIBRARY_RETURNS[i].method, mname) != 0)
+            continue;
+        const char *cls = JAVA_LIBRARY_RETURNS[i].cls;
+        const char *simple = strrchr(cls, '.') + 1;
+        if (oname ? strcmp(oname, simple) == 0 : java_static_import_from(ctx, mname, cls))
+            return cbm_type_named(ctx->arena, JAVA_LIBRARY_RETURNS[i].ret);
+    }
+    return NULL;
+}
+
 static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     const CBMType *t = eval_method_invocation_inner(ctx, node);
     if (t && !cbm_type_is_unknown(t))
         return t;
     const CBMType *c = java_class_arg_generic(ctx, node);
+    if (!c)
+        c = java_library_return(ctx, node);
     return c ? c : t;
 }
 
@@ -5751,8 +5784,46 @@ static void append_field_to_class(CBMTypeRegistry *reg, CBMArena *a, const char 
 /* Walk a class_declaration / interface_declaration / enum_declaration body
  * and append each field_declaration to its containing class's registry
  * field arrays. Recurses into nested type declarations. */
+/* As append_field_to_class, for a second reading once the file's imports
+ * are known: a field already registered with a type keeps it, one registered
+ * UNKNOWN takes `ftype`, a missing one is appended. */
+static void java_set_own_field(CBMTypeRegistry *reg, CBMArena *a, const char *class_qn,
+                               const char *field_name, const CBMType *ftype) {
+    if (!ftype || cbm_type_is_unknown(ftype))
+        return;
+    CBMRegisteredType *slot = cbm_registry_first_own_type(reg, class_qn);
+    if (!slot)
+        return;
+    for (int j = 0; slot->field_names && slot->field_names[j]; j++) {
+        if (strcmp(slot->field_names[j], field_name) != 0)
+            continue;
+        if (cbm_type_is_unknown(slot->field_types[j]))
+            slot->field_types[j] = ftype;
+        return;
+    }
+    append_field_to_class(reg, a, class_qn, field_name, ftype);
+}
+
+static void java_class_fields_walk(JavaLSPContext *ctx, CBMTypeRegistry *reg, TSNode class_node,
+                                   const char *enclosing_class_qn, bool fix);
+
 static void populate_class_fields_from_ast(JavaLSPContext *ctx, CBMTypeRegistry *reg,
                                            TSNode class_node, const char *enclosing_class_qn) {
+    java_class_fields_walk(ctx, reg, class_node, enclosing_class_qn, false);
+}
+
+/* The fields of the file's types, read again in the cross run once its
+ * imports are known: `private final KernelTransaction tx;` in a nested class,
+ * with KernelTransaction imported, was UNKNOWN, and `fixture.tx.dataWrite()`
+ * fell to a name guess. */
+static void java_fix_own_fields(JavaLSPContext *ctx, CBMTypeRegistry *reg, TSNode root) {
+    uint32_t n = ts_node_named_child_count(root);
+    for (uint32_t i = 0; i < n; i++)
+        java_class_fields_walk(ctx, reg, ts_node_named_child(root, i), NULL, true);
+}
+
+static void java_class_fields_walk(JavaLSPContext *ctx, CBMTypeRegistry *reg, TSNode class_node,
+                                   const char *enclosing_class_qn, bool fix) {
     if (ts_node_is_null(class_node))
         return;
     const char *kind = ts_node_type(class_node);
@@ -5785,11 +5856,34 @@ static void populate_class_fields_from_ast(JavaLSPContext *ctx, CBMTypeRegistry 
     ctx->enclosing_class_qn = class_qn;
     push_enclosing_class(ctx, class_qn);
 
-    uint32_t n = ts_node_named_child_count(body);
-    for (uint32_t i = 0; i < n; i++) {
+    /* An enum's fields and methods sit in its enum_body_declarations. */
+    TSNode members[2] = {body, (TSNode){0}};
+    for (uint32_t i = 0; i < ts_node_named_child_count(body); i++) {
         TSNode c = ts_node_named_child(body, i);
+        if (strcmp(ts_node_type(c), "enum_body_declarations") == 0)
+            members[1] = c;
+    }
+    for (int mi = 0; mi < 2; mi++) {
+    TSNode list = members[mi];
+    if (ts_node_is_null(list))
+        continue;
+    uint32_t n = ts_node_named_child_count(list);
+    for (uint32_t i = 0; i < n; i++) {
+        TSNode c = ts_node_named_child(list, i);
         const char *ck = ts_node_type(c);
-        if (strcmp(ck, "field_declaration") == 0) {
+        if (strcmp(ck, "enum_constant") == 0) {
+            /* `STRING8(1)`: a constant of the enum */
+            TSNode en = ts_node_child_by_field_name(c, "name", 4);
+            char *ename = ts_node_is_null(en) ? NULL : java_node_text(ctx, en);
+            if (ename) {
+                const CBMType *et = cbm_type_named(ctx->arena, class_qn);
+                if (fix)
+                    java_set_own_field(reg, ctx->arena, class_qn, ename, et);
+                else
+                    append_field_to_class(reg, ctx->arena, class_qn, ename, et);
+            }
+        } else if (strcmp(ck, "field_declaration") == 0 ||
+                   strcmp(ck, "constant_declaration") == 0) {
             TSNode tn = ts_node_child_by_field_name(c, "type", 4);
             const CBMType *ftype =
                 ts_node_is_null(tn) ? cbm_type_unknown() : java_parse_type_node(ctx, tn);
@@ -5802,14 +5896,17 @@ static void populate_class_fields_from_ast(JavaLSPContext *ctx, CBMTypeRegistry 
                 if (ts_node_is_null(dname))
                     continue;
                 char *fname = java_node_text(ctx, dname);
-                if (fname)
+                if (fname && fix)
+                    java_set_own_field(reg, ctx->arena, class_qn, fname, ftype);
+                else if (fname)
                     append_field_to_class(reg, ctx->arena, class_qn, fname, ftype);
             }
         } else if (strcmp(ck, "class_declaration") == 0 ||
                    strcmp(ck, "interface_declaration") == 0 ||
                    strcmp(ck, "enum_declaration") == 0 || strcmp(ck, "record_declaration") == 0) {
-            populate_class_fields_from_ast(ctx, reg, c, class_qn);
+            java_class_fields_walk(ctx, reg, c, class_qn, fix);
         }
+    }
     }
     pop_enclosing_class(ctx);
     ctx->enclosing_class_qn = saved_enc;
@@ -6373,6 +6470,7 @@ void cbm_run_java_lsp_cross_with_registry(CBMArena *arena, CBMFileResult *result
     java_lsp_scan_imports(&ctx, root);
     java_own_supertypes(&ctx, &overlay, result);
     java_fix_local_returns(&ctx, &overlay, result);
+    java_fix_own_fields(&ctx, &overlay, root);
 
     ctx.cross_run = true;
     ctx.step0_ready = true; /* the registry is complete: step 0 may be memoized */
@@ -6474,6 +6572,7 @@ void cbm_run_java_lsp_cross_packages(CBMArena *arena, const char *source, int so
         java_lsp_scan_imports(&ctx, root);
         java_own_supertypes(&ctx, &overlay, result);
         java_fix_local_returns(&ctx, &overlay, result);
+        java_fix_own_fields(&ctx, &overlay, root);
     }
 
     ctx.cross_run = true;

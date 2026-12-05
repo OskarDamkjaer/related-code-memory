@@ -622,8 +622,19 @@ each, Java calls found / confirmed:
   the nested type. Registry types now carry an enum flag; a static member of
   an enum that is no field is a constant of it, and `Owner.Member` is the
   member type when the registry holds one. Calls found 95.68 -> 95.85%,
-  confirmed 98.52%. Interface constants (`QueryObfuscator.PASSTHROUGH`) are
-  still missing: the cross-file field fold only takes owners labelled Class.
+  confirmed 98.52%.
+- **The file's own fields, and constants.** A field of a type declared in
+  the same file was registered only in the per-file pass; the cross pass
+  saw the type without fields, or with UNKNOWN for an imported field type.
+  `private final KernelTransaction tx;` in a nested `Fixture` class made
+  `fixture.tx.dataWrite()` a name guess, and in a small test project the
+  guess picked another class's `dataWrite`: a wrong edge, not only a miss.
+  The cross pass now reads the file's type bodies again once its imports
+  are known, and registers interface constants (`constant_declaration`),
+  enum constants and the fields in an enum's body, which the walk skipped.
+  With Mockito's `inOrder(...)` typed as `InOrder` (a small table of
+  library static methods): calls found 95.85 -> 96.06%, confirmed 98.52%.
+  Missed calls to project methods 8,457 -> 7,393.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which

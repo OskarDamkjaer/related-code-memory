@@ -325,3 +325,6 @@ Read this first after a context compaction.
   types): 95.68 -> 95.85%, confirmed 98.52%. Indexer 46 s.
 - Open: interface constants (fold only takes Class owners), `fixture.tx`
   in neo4j (repro of field-of-field works; something narrower).
+- Own-file fields re-read in the cross pass (imported field types, interface
+  and enum constants, enum body fields) + Mockito inOrder: 95.85 -> 96.06%,
+  misses 8,457 -> 7,393. Indexer 46 s.
