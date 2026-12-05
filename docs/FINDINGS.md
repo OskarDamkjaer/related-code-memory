@@ -582,6 +582,23 @@ graph on its own (`usages` of `CommandReader.read` and
   `usages` and the hook list overrides in anonymous classes, found from
   `new T(...) {` in the source at CREATES edges into the type's family.
 
+Same task after the three fixes (graph re-indexed), two runs each:
+
+| setup | main files found | compile errors | cost |
+| --- | --- | --- | --- |
+| graph, run 1 | 6 / 6 | 1 | $0.66 |
+| hook, run 1 | 6 / 6 | 0 | $0.60 |
+| graph, run 2 | 6 / 6 | 0 | $0.56 |
+| hook, run 2 | 6 / 6 | 0 | $0.67 |
+
+Compile errors over the four runs: 3, 0, 26, 3 before, 1, 0, 0, 0 after. The
+one left is the agent's: `usages` listed TransactionRecordStateTest:1808 and
+the agent edited that file but not that line. Cost went up ($0.48 to $0.62
+on average), as the agents now had more callers to change. Graph and hook
+end up the same here; what made the difference is what `usages` returns,
+which every run asked for. Two runs per cell, so read the before/after as a
+direction, not a rate.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

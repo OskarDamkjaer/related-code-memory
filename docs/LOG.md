@@ -239,3 +239,7 @@ Read this first after a context compaction.
   java_lookup_method walks on when no overload takes the argument count
   (calls 91.9 -> 92.2% found, 97.8 -> 98.1% confirmed).
 - Next: rerun the 4 runs with the fixed graph and tools.
+- Rerun with fixes: compile errors 1/0/0/0 (was 3/0/26/3), 6/6 files in
+  4/4; the 1 is an agent slip on a listed line. Cost $0.48 -> $0.62 avg.
+- Next: more grep-hard commits (scan.py/hard.py; copy them into
+  codegraph/eval so they survive).

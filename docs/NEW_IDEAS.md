@@ -46,11 +46,13 @@ Post-edit hook built and tried (FINDINGS, "Post-edit hook"): it is read and
 changes the agent's design, but on cba485c223 every run compiles with or
 without it, because grep finds all callers there. Open:
 
-- A task where grep misses callers. An interface method with a unique name
-  is not one (7d4c232dc9: 8 of 8 files found in 4 of 4 runs, with or
-  without the hook). Next: a commit that changes the signature of a method
-  with a common name (`write`, `apply`, `visit`, `get`) declared in an
-  interface, where `grep -w name` returns hundreds of unrelated hits.
+- A task where grep misses callers: found (0507e6778c8, FINDINGS "Post-edit
+  hook"). Agents asked `usages` unprompted; its gaps caused every miss, and
+  fixing them took compile errors from 3/0/26/3 to 1/0/0/0. More tasks of
+  this shape are the best test bench we have: scratchpad scan.py and
+  hard.py find them (signature change, callers that never name the type).
+  Next: two or three more such commits, to see whether the fixed tools
+  hold and to find the next gap.
 - Wording: say what the callers are for ("update them, or keep the old
   signature on purpose").
 - A Stop hook that runs `impact` on the diff.
