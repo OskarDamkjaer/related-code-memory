@@ -4,7 +4,7 @@ import re,subprocess,collections,sys
 # count how many method declarations per name in repo (rough, via grep of decls)
 out=subprocess.run(['git','grep','-hoP',r'^\s+(public |protected |default |abstract |static |final )*[A-Z][A-Za-z0-9<>\[\], ?]* [a-z][A-Za-z0-9]*\(|^\s+(public |protected |default |abstract |static |final )*(void|int|long|boolean|double|float|byte|char|short) [a-z][A-Za-z0-9]*\(', '--','*.java'],capture_output=True,text=True).stdout
 cnt=collections.Counter(re.search(r'([a-z][A-Za-z0-9]*)\($',l).group(1) for l in out.splitlines() if re.search(r'([a-z][A-Za-z0-9]*)\($',l))
-log=subprocess.run(['git','log','--no-merges','-4000','-p','-U0','--format=@@C %h %s','--','*.java'],capture_output=True,text=True,errors='replace').stdout
+log=subprocess.run(['git','log','--no-merges','-12000','-p','-U0','--format=@@C %h %s','--','*.java'],capture_output=True,text=True,errors='replace').stdout
 decl=re.compile(r'^[-+]\s+(?:public |protected |default |abstract |static |final |synchronized )*(?:[A-Z][\w<>\[\], ?.]*|void|int|long|boolean|double|float|byte|char|short) ([a-z]\w*)\(([^)]*)\)?')
 cur=None; res=[]
 def flush():

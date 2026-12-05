@@ -12,6 +12,18 @@ for line in sys.stdin:
     # declaring types: files with an abstract/interface decl of n removed (line ends with ;)
     decl=[f for f,ls in files.items() if any(re.match(r'^-\s+(default |public |abstract )*[\w<>\[\], ?.]+ '+n+r'\(.*\);',x) for x in ls)]
     if not decl: continue
+    # the declaration's parameter count must change (a signature change callers must follow)
+    def pcs(sign):
+        out=set()
+        for f in decl:
+            for x in files[f]:
+                m=re.match(r'^'+sign+r'\s+(?:default |public |abstract |protected |static |final )*[\w<>\[\], ?.]+ '+n+r'\((.*)',x)
+                if m:
+                    inner=m.group(1).split(')')[0]
+                    inner=re.sub(r'<[^<>]*>','',inner)
+                    out.add(0 if not inner.strip() else inner.count(',')+1)
+        return out
+    if pcs('-') == pcs('\\+'): continue
     tnames=[f.rsplit('/',1)[1][:-5] for f in decl]
     callers=[f for f,ls in files.items() if f not in decl and any(re.search(r'\.'+n+r'\(',x) for x in ls if x[0]=='-')]
     hard=[]
