@@ -1047,7 +1047,7 @@ class Tools:
                         '  [how: compiled = in the bytecode, certain; resolved = type-resolved '
                         'from source; name-match = guess; unconfirmed = compiled caller without '
                         'this call: a macro, an inlined call, or wrong]')
-            section('Callers through an overridden supertype method (dynamic dispatch may land here)',
+            n += section('Callers through an overridden supertype method (dynamic dispatch may land here)',
                     f'''MATCH (m:Method {{fqn:$f}})-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
                 WHERE r.confidence >= 0.8 {tf}
                 WITH c, s, min(r.line) AS line
@@ -1056,6 +1056,18 @@ class Tools:
             section('Overridden by', '''MATCH (o:Method)-[:OVERRIDES]->+(m:Method {fqn:$f})
                 RETURN o.fqn AS method, o.path + ':' + toString(o.startLine) AS at
                 ORDER BY method LIMIT $limit''')
+            if not rf:
+                n += section('Callers of the overriding methods (they break too if the signature '
+                        'changes)', f'''
+                    MATCH (o:Method)-[:OVERRIDES]->+(m:Method {{fqn:$f}})
+                    MATCH (c)-[r:INVOKES]->(o) WHERE r.confidence >= 0.8 {tf}
+                    WITH c, o, min(r.line) AS line,
+                         reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
+                    RETURN DISTINCT c.fqn AS caller, c.path + ':' + CASE WHEN size(ls) > 1
+                             THEN reduce(t = '', x IN ls | t + CASE WHEN t = '' THEN '' ELSE ',' END
+                                                             + toString(x))
+                             ELSE toString(line) END AS site, o.fqn AS calls
+                    ORDER BY caller LIMIT $limit''')
             section('Overrides', '''MATCH (m:Method {fqn:$f})-[:OVERRIDES]->(s:Method)
                 RETURN s.fqn AS method, s.path + ':' + toString(s.startLine) AS at LIMIT $limit''')
             section('Referenced (method reference / not a direct call) by', f'''

@@ -96,7 +96,8 @@ def report(tools, rel, names, seen=None):
             if fqn in seen:                   # already shown in this session
                 continue
             _, callers, _ = q('''
-                MATCH (c)-[r:INVOKES]->(m:Method {fqn:$f}) WHERE c.path <> $p
+                MATCH (c)-[r:INVOKES]->(t:Method)-[:OVERRIDES]->*(m:Method {fqn:$f})
+                WHERE c.path <> $p AND (t = m OR r.confidence >= 0.8)
                 WITH c.path AS path,
                      reduce(a = [], x IN collect(coalesce(r.lines, [r.line])) | a + x) AS ls,
                      max(r.confidence) AS conf, coalesce(max(c.isTest), false) AS test
