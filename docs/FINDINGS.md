@@ -1544,6 +1544,13 @@ GB. Export stats, relationship counts and source accuracy are identical
 before and after. The bytecode cache also never removed entries of changed
 jars; it had grown to 1.3 GB, half of it stale, and is now pruned.
 
+Peak memory of the export went from 4.55 to 3.64 GB: the 2.6 million call
+references read from the bytecode cache are 177,000 distinct strings, now
+one copy each (bytecode data 1.67 to 1.01 GB), and the class data is
+released after the merge. What remains is spread: the merge's per-edge sets
+and indexes, the git step's co-change counter (1.46 million pairs) and the
+relationship rows (3.3 million).
+
 With one source file changed: 107 s, of which 19 s indexer, 58 s export and
 23 s import. Left: the export's main mapping pass (about 20 s, one large
 function), CSV writing (about 8 s), git history parsing (about 5 s; reading

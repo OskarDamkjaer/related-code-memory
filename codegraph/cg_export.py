@@ -1929,6 +1929,10 @@ class Exporter:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)
             cg_bytecode.merge(self, classes)
+            # about 1 GB on neo4j that nothing after the merge reads. The merge's nested
+            # functions keep it in reference cycles, and with the collector off (see
+            # cmd_index) only emptying it frees it.
+            classes.clear()
         self.source_overloads()
         # the same edge the other way round, so one path pattern can follow a call into
         # whatever implements the called method: -[:INVOKES|OVERRIDDEN_BY]->+
