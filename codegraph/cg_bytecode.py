@@ -308,6 +308,26 @@ def _stamp(path):
     return f'{st.st_size}:{int(st.st_mtime)}'
 
 
+def _share_strings(res):
+    """One copy of each member reference, descriptor and flag string: on neo4j the
+    2.6 million call references are 177,000 distinct strings (387 MB as copies)."""
+    it = sys.intern
+    for c in res.values():
+        c['supers'] = [it(x) for x in c['supers']]
+        if c.get('pool'):
+            c['pool'] = [it(x) for x in c['pool']]
+        for ms in c['methods'].values():
+            for m in ms:
+                m['desc'] = it(m['desc'])
+                m['flags'] = it(m['flags'])
+                for e in m.get('calls') or ():
+                    e[0] = it(e[0])
+                for e in m.get('fields') or ():
+                    e[0] = it(e[0])
+                    e[1] = it(e[1])
+    return res
+
+
 def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THREADS', '2'))):
     """javap every jar / class directory; results are cached per input."""
     used = set()
@@ -320,7 +340,7 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
             used.add(os.path.basename(cf))
         if cf and os.path.exists(cf):
             with open(cf, 'rb') as f:
-                return marshal.loads(f.read())   # load(f) reads in small pieces: 3x slower
+                return _share_strings(marshal.loads(f.read()))   # load(f): 3x slower
         res = javap(path, _class_names(path))
         jar_mtime = None if os.path.isdir(path) else os.stat(path).st_mtime
         for n, c in res.items():
@@ -338,7 +358,7 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
             with open(cf + '.tmp', 'wb') as f:
                 marshal.dump(res, f)
             os.replace(cf + '.tmp', cf)
-        return res
+        return _share_strings(res)
     t = time.time()
     classes = {}
     with ThreadPoolExecutor(threads) as ex:
