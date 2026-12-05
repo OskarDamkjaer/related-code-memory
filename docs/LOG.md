@@ -355,3 +355,18 @@ Read this first after a context compaction.
   Module sets compile clean; interface alone 9 / 2 errors (lower bounds,
   Maven stops at the first failing module).
 - baseline, graph, hook x2 each (scratchpad synth4.sh, log light/synth4.log).
+- Result (2 runs per arm): every run 0 compile errors, baseline included.
+  Cost / turns, averages: idget baseline $0.22 / 15, graph $0.15 / 11.5,
+  hook $0.17 / 13; tokren baseline $0.23 / 22.5, graph $0.10 / 8.5,
+  hook $0.14 / 13.5. Same correctness, graph 30-55% cheaper. Why baseline
+  managed: callers never name the type, but their variables do
+  (`idGeneratorFactory.get(`), and the agent grepped for that.
+- Better selection (scratchpad hard2.py): count call lines naming neither
+  the interface nor an implementor, case-insensitive (catches variable
+  names), and the repository's `.name(` hits against the true sites.
+  Picked: rename StoragePropertyCursor.propertyKey (15 sites, 290 grep
+  hits, PropertyCursor.propertyKey is a decoy) and PathExpander.expand
+  (11 sites, 14 implementations, 1,288 hits). Round 21 runs (synth5.sh).
+- Meanwhile (dev worktree, not on the branch yet): Scala name guesses at
+  operators and library methods dropped. Scala calls confirmed 56 -> 70%,
+  found 38.3 -> 37.7%.
