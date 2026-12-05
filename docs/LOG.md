@@ -304,4 +304,6 @@ Read this first after a context compaction.
 - Self-calls (export + merge): calls found 93.0 -> 93.6%.
 - try (var x = ...) close (export): 93.6 -> 94.5%.
 - Next: props rerun (props3) with these, graph and hook x2.
+- props3: graph 0,0; hook 0,0 (hook msgs 1,1). All misses of rounds 1-2 gone.
+- Next: lambdas passed to project functional interfaces (ThrowingConsumer).
 

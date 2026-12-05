@@ -632,6 +632,19 @@ showed:
 - The drop hook-run error was the agent changing a different interface
   (`DatabaseIndex.drop`) as well; not a graph gap.
 
+Reruns of props after the fixes (two runs per arm each, compile errors):
+
+| round | after | graph | hook | hook messages |
+|---|---|---|---|---|
+| 1 | | 1, 1 | 0, 2 | 0, 0 |
+| 2 | `this.f` fix, hook on Bash writes | 1, 1 | 0, 1 | 1, 2 |
+| 3 | bounded type variables, anonymous classes, field access, self-calls | 0, 0 | 0, 0 | 1, 1 |
+
+Round 2's misses were calls on a `T record` / `CURSOR cursor` receiver
+(bounded type variables) and one missing import; round 3 has none. Cost
+$0.32-0.55 a run. The graph arm now does as well as the hook arm here: the
+gaps were in the graph, and `usages` alone was enough once they were closed.
+
 ### Post-edit hook (2026-12-04)
 
 `codegraph hook`, written by `codegraph install --hook` as a Claude Code
