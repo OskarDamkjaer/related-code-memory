@@ -171,6 +171,9 @@ TOOLS = [
                                      'when the method is declared in a supertype shared by '
                                      'unrelated types.'},
          'include_tests': {'type': 'boolean', 'description': 'Include test code (default true).'},
+         'args': {'type': 'integer',
+                  'description': 'For a method with overloads (they share one node): only '
+                                 'calls with this many arguments, i.e. one overload.'},
          'limit': {'type': 'integer', 'description': 'Max rows per section (default 60).'}},
          'required': ['symbol']}},
     {'name': 'hierarchy',
@@ -1038,8 +1041,11 @@ class Tools:
             return err
         labels, fqn, path, line, sig, _ = row
         tf = '' if tests else 'AND NOT coalesce(c.isTest, false) AND NOT c.path CONTAINS "/test/" '
+        # one overload: argument counts per call line (export, from source)
+        af = 'AND (r.argcs IS NULL OR $args IN r.argcs) ' if a.get('args') is not None else ''
         out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
-        P = {'f': fqn, 'limit': limit + 1}
+        P = {'f': fqn, 'limit': limit + 1, 'args': int(a['args']) if a.get('args') is not None
+             else -1}
         over = False
         rf = ''
         if recv and 'Method' in labels:
@@ -1079,7 +1085,7 @@ class Tools:
 
         if 'Method' in labels:
             n = section('Callers', f'''
-                MATCH (c)-[r:INVOKES]->{'(:Method)-[:OVERRIDES]->*' if rf else ''}(m:Method {{fqn:$f}}) WHERE true {tf}{rf}
+                MATCH (c)-[r:INVOKES]->{'(:Method)-[:OVERRIDES]->*' if rf else ''}(m:Method {{fqn:$f}}) WHERE true {tf}{af}{rf}
                 WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
                      collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov,
                      reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
@@ -1097,7 +1103,7 @@ class Tools:
                         'this call: a macro, an inlined call, or wrong]')
             n += section('Callers through an overridden supertype method (dynamic dispatch may land here)',
                     f'''MATCH (m:Method {{fqn:$f}})-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
-                WHERE r.confidence >= 0.8 {tf}
+                WHERE r.confidence >= 0.8 {tf}{af}
                 WITH c, s, min(r.line) AS line
                 RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, s.fqn AS via
                 ORDER BY caller LIMIT $limit''')
@@ -1115,7 +1121,7 @@ class Tools:
                 n += section('Callers of the overriding methods (they break too if the signature '
                         'changes)', f'''
                     MATCH (o:Method)-[:OVERRIDES]->+(m:Method {{fqn:$f}})
-                    MATCH (c)-[r:INVOKES]->(o) WHERE r.confidence >= 0.8 {tf}
+                    MATCH (c)-[r:INVOKES]->(o) WHERE r.confidence >= 0.8 {tf}{af}
                     WITH c, o, min(r.line) AS line,
                          reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
                     RETURN DISTINCT c.fqn AS caller, c.path + ':' + CASE WHEN size(ls) > 1

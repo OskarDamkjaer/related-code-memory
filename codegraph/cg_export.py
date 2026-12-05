@@ -1089,6 +1089,7 @@ class Exporter:
                                       'isTest:boolean', 'doc', 'superTypes', 'compiled:boolean'])
         compiled = self.bytecode['compiled_types'] if self.bytecode else ()
         over = self.bytecode['overloads'] if self.bytecode else {}
+        src_over = getattr(self, 'src_overloads', {})
         for nid, k in self.kind.items():
             if k != 'type':
                 continue
@@ -1128,8 +1129,10 @@ class Exporter:
                          clean(p.get('return_type'), 200), fp, sl, el, p.get('lines') or 0,
                          p.get('complexity') or 0,
                          'true' if p.get('is_test') else 'false', clean(p.get('docstring'), 400),
-                         len(over[nid]) if nid in over else '',
-                         ' | '.join(over[nid])[:1500] if nid in over else ''])
+                         len(over[nid]) if nid in over else
+                         (len(src_over[nid]) if nid in src_over else ''),
+                         ' | '.join(over[nid])[:1500] if nid in over else
+                         (' | '.join(src_over[nid])[:1500] if nid in src_over else '')])
         f.close()
         self.node_files.append(('Method', path))
         # --- fields
@@ -1389,6 +1392,68 @@ class Exporter:
                 wr.writerow([('n%d' % row[0]) if isinstance(row[0], int) else row[0]] + row[1:])
         self.node_files.append(('File', path))
 
+    def source_overloads(self):
+        """Java overloads from source. The indexer keeps one Method node per name and
+        records the other declarations as `variants` (spans). Read each declaration's
+        parameters from the source and, for calls into such a node, count the arguments
+        at each call line: Method.overloads/overloadCount and INVOKES.overloads/argcs,
+        as the bytecode merge gives them for compiled code (it wins where it answered)."""
+        N, st = self.nodes, self.stats
+        texts = {}
+
+        def lines_of(path):
+            if path not in texts:
+                try:
+                    with open(os.path.join(self.repo, path), encoding='utf-8',
+                              errors='replace') as f:
+                        texts[path] = f.read().split('\n')
+                except OSError:
+                    texts[path] = []
+            return texts[path]
+
+        sigs = {}
+        for nid, k in self.kind.items():
+            if k != 'method':
+                continue
+            label, name, qn, fp, sl, el, p = N[nid]
+            var = p.get('variants')
+            if not var or len(var) < 2 or not (fp or '').endswith('.java'):
+                continue
+            got = []
+            for v in var:
+                src = lines_of(v.get('file_path') or fp)
+                d = java_decl_params(src, v.get('start_line') or 0, name)
+                if d is not None:
+                    got.append(d)
+            if len(got) >= 2:
+                sigs[nid] = sorted(set(got), key=lambda d: (len(d[1]), d[0]))
+        if not sigs:
+            return
+        self.src_overloads = {nid: [d[0] for d in ds] for nid, ds in sigs.items()}
+        st['source_overloaded_methods'] = len(sigs)
+        for s, t, props in self.rel_rows['INVOKES']:
+            ds = sigs.get(t)
+            if not ds or props.get('overloads'):
+                continue
+            path = N[s][3] if s in N else None
+            if not path or not path.endswith('.java'):
+                continue
+            src = lines_of(path)
+            sites = props.get('lines') or ([props['line']] if props.get('line') else [])
+            argcs, match = [], set()
+            for ln in sites:
+                ns = java_call_argcs(src, ln, N[t][1])
+                argcs.append(min(ns) if len(ns) == 1 else -1)
+                for n in ns:
+                    for sig, params, varargs in ds:
+                        if n == len(params) or (varargs and n >= len(params) - 1):
+                            match.add(sig)
+            if argcs:
+                props['argcs'] = argcs
+            if match:
+                props['overloads'] = ' | '.join(sorted(match))[:500]
+                st['source_overload_calls'] += 1
+
     def write_rels(self):
         self.rel_files = []
         valid = self.exported_ids
@@ -1460,6 +1525,7 @@ class Exporter:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)
             cg_bytecode.merge(self, classes)
+        self.source_overloads()
         # the same edge the other way round, so one path pattern can follow a call into
         # whatever implements the called method: -[:INVOKES|OVERRIDDEN_BY]->+
         for sub, sup, _ in list(self.rel_rows['OVERRIDES']):
@@ -1483,6 +1549,109 @@ ThreadLocal CharSequence Cloneable SafeVarargs Module Package Runtime StackTrace
 NumberFormatException ArrayIndexOutOfBoundsException ClassNotFoundException SecurityException
 NoSuchFieldException NoSuchMethodException ReflectiveOperationException Appendable Readable
 StringBuffer ClassLoader InheritableThreadLocal ThreadGroup Character Compiler'''.split())
+
+
+def _java_balanced(text, i):
+    """Index just past the parenthesis that closes the one at text[i], skipping string
+    and char literals; -1 when it does not close."""
+    depth, n, q = 0, len(text), None
+    while i < n:
+        c = text[i]
+        if q:
+            if c == '\\':
+                i += 2
+                continue
+            if c == q:
+                q = None
+        elif c in '"\'':
+            q = c
+        elif c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
+
+
+RE_GENERIC_ARGS = re.compile(r'(?<=[\w>])\s*<[\w\s,.?\[\]&]*>')
+
+
+def _java_split_top(inner):
+    """Top-level comma-separated parts of an argument or parameter list."""
+    inner = RE_GENERIC_ARGS.sub('', inner)
+    for _ in range(3):  # nested generics
+        inner = RE_GENERIC_ARGS.sub('', inner)
+    parts, depth, q, cur, i = [], 0, None, [], 0
+    while i < len(inner):
+        c = inner[i]
+        if q:
+            cur.append(c)
+            if c == '\\' and i + 1 < len(inner):
+                cur.append(inner[i + 1])
+                i += 2
+                continue
+            if c == q:
+                q = None
+        elif c in '"\'':
+            q = c
+            cur.append(c)
+        elif c in '([{<':
+            depth += 1
+            cur.append(c)
+        elif c in ')]}>':
+            depth -= 1
+            cur.append(c)
+        elif c == ',' and depth == 0:
+            parts.append(''.join(cur).strip())
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    last = ''.join(cur).strip()
+    if parts or last:
+        parts.append(last)
+    return parts
+
+
+def java_decl_params(src, line, name):
+    """(signature text, parameter types, varargs) of the declaration of `name` that
+    starts at 1-based `line` of `src` (a list of lines), or None."""
+    if not line or line > len(src):
+        return None
+    text = '\n'.join(src[line - 1:line + 12])
+    m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*\(', text)
+    if not m:
+        return None
+    end = _java_balanced(text, m.end() - 1)
+    if end < 0:
+        return None
+    inner = re.sub(r'@\w+(?:\([^)]*\))?\s*', '', text[m.end():end - 1])
+    inner = re.sub(r'//[^\n]*|/\*.*?\*/', '', inner, flags=re.S)
+    params = []
+    for prm in _java_split_top(inner):
+        prm = RE_WS.sub(' ', re.sub(r'\bfinal\s+', '', prm)).strip()
+        if prm:
+            params.append(prm)
+    types = [prm.rsplit(' ', 1)[0] if ' ' in prm else prm for prm in params]
+    varargs = bool(types) and types[-1].endswith('...')
+    return '(' + ', '.join(params) + ')', tuple(types), varargs
+
+
+def java_call_argcs(src, line, name):
+    """Argument counts of the calls to `name` that start on 1-based `line` of `src`."""
+    if not line or line > len(src):
+        return set()
+    first = src[line - 1]
+    text = '\n'.join(src[line - 1:line + 30])
+    out = set()
+    for m in re.finditer(r'(?<![\w$])' + re.escape(name) + r'\s*\(', first):
+        end = _java_balanced(text, m.end() - 1)
+        if end < 0:
+            continue
+        out.add(len(_java_split_top(text[m.end():end - 1])))
+    return out
 
 
 def is_java_lang(name):

@@ -283,6 +283,32 @@ def test_service_providers():
         assert ex.stats['service_provider_lines'] == 3
 
 
+def test_java_overload_parsing():
+    import cg_export as e
+    src = ['    long write(long id, long[] buf, int[] len, int n, int total)', '  throws IOException;',
+           '  x = s.write(0, new long[] {a, b}, new int[] {4, 8}, f(a, b), 3); y.write(Map.<A, B>of(), "a,b")',
+           '  @Override public void foo(final Map<String, List<Integer>> m, @Nullable String... rest) {',
+           '  write(', '      1,', '      (a, b) -> a + b);', '  write()']
+    sig, types, va = e.java_decl_params(src, 1, 'write')
+    assert types == ('long', 'long[]', 'int[]', 'int', 'int') and not va, types
+    assert e.java_call_argcs(src, 3, 'write') == {2, 5}
+    assert e.java_decl_params(src, 4, 'foo')[2] is True
+    assert e.java_call_argcs(src, 5, 'write') == {2}
+    assert e.java_call_argcs(src, 8, 'write') == {0}
+
+
+def test_hook_arities():
+    import cg_hook as h
+    old = 'class A {\n  long write(long a, long b) {}\n  long write(long a, long[] b, int c) {}\n}'
+    new = 'class A {\n  long write(long a, long b) {}\n  long write(long a, long[] b) {}\n}'
+    assert h.changed_arities(old, new, 'A.java') == {'write': {3}}
+    assert h.param_count('long f(Map<A, B> m, int x)') == 2 and h.param_count('void f()') == 0
+    rows = [('a/X.java', [10, 20], [2, 3], 0.95, False), ('a/X.java', [30], None, 0.9, False),
+            ('a/Y.java', [5], [2], 0.95, True)]
+    assert h.keep_arity(rows, {3}) == [('a/X.java', [20, 30], 0.95, False)]
+    assert len(h.keep_arity(rows, None)) == 2
+
+
 def test_hook_changed_names():
     import cg_hook as h
     ch = h.changed_names

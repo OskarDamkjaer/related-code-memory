@@ -54,6 +54,34 @@ def changed_names(old, new, path):
     return sorted(name for name, texts in o.items() if texts != n.get(name, set()))
 
 
+def param_count(decl):
+    """Parameter count of a normalized declaration text `... name(params)`."""
+    inner = decl[decl.find('(') + 1:decl.rfind(')')] if '(' in decl else ''
+    if not inner.strip():
+        return 0
+    depth, n = 0, 1
+    for c in inner:
+        if c in '<([':
+            depth += 1
+        elif c in '>)]':
+            depth -= 1
+        elif c == ',' and depth == 0:
+            n += 1
+    return n
+
+
+def changed_arities(old, new, path):
+    """name -> parameter counts of its declarations in `old` that are gone or different in
+    `new` (which overload changed, when a name has several)."""
+    o, n = decls(old, path), decls(new, path)
+    out = {}
+    for name, texts in o.items():
+        gone = texts - n.get(name, set())
+        if gone:
+            out[name] = {param_count(t) for t in gone}
+    return out
+
+
 def edits_of(ev, repo, commit):
     """[(file_before, file_after)] for the tool call. A PostToolUse hook runs after the
     edit, so `after` is the file on disk and `before` is it with the edit undone.
@@ -84,25 +112,44 @@ def edits_of(ev, repo, commit):
     return []
 
 
-def report(tools, rel, names, seen=None):
+def keep_arity(rows, want):
+    """rows of (path, lines, argcs, conf, test) -> (path, lines, conf, test), keeping only
+    the call lines whose argument count is in `want` (unknown counts are kept)."""
+    out = {}
+    for path, ls, ac, conf, test in rows:
+        ls, ac = ls or [], ac or []
+        keep = [x for i, x in enumerate(ls)
+                if not want or i >= len(ac) or ac[i] is None or ac[i] < 0 or ac[i] in want]
+        if keep:
+            o = out.setdefault(path, [path, [], conf, test])
+            o[1] += keep
+            o[2] = max(o[2] or 0, conf or 0)
+    return [tuple(v) for _, v in sorted(out.items())]
+
+
+def report(tools, rel, names, seen=None, arities=None):
     q = tools.db.query
     out = []
     seen = set() if seen is None else seen
+    arities = arities or {}
     for name in names:
         _, ms, _ = q('MATCH (m:Method {name:$n}) WHERE m.path = $p '
-                     'RETURN m.fqn, coalesce(m.signature, "") ORDER BY m.fqn LIMIT 5',
+                     'RETURN m.fqn, coalesce(m.signature, ""), coalesce(m.overloadCount, 0) '
+                     'ORDER BY m.fqn LIMIT 5',
                      {'n': name, 'p': rel})
-        for fqn, sig in ms:
-            if fqn in seen:                   # already shown in this session
+        for fqn, sig, nover in ms:
+            want = arities.get(name) if nover > 1 else None
+            key = fqn + ('/' + ','.join(map(str, sorted(want))) if want else '')
+            if key in seen:                   # already shown in this session
                 continue
-            _, callers, _ = q('''
+            _, rows, _ = q('''
                 MATCH (c)-[r:INVOKES]->(t:Method)-[:OVERRIDES]->*(m:Method {fqn:$f})
                 WHERE c.path <> $p AND (t = m OR r.confidence >= 0.8)
-                WITH c.path AS path,
-                     reduce(a = [], x IN collect(coalesce(r.lines, [r.line])) | a + x) AS ls,
-                     max(r.confidence) AS conf, coalesce(max(c.isTest), false) AS test
-                RETURN path, ls, conf, test OR path CONTAINS '/test/' AS test ORDER BY path
-                LIMIT 500''', {'f': fqn, 'p': rel})
+                RETURN c.path AS path, coalesce(r.lines, [r.line]) AS ls, r.argcs AS ac,
+                       r.confidence AS conf,
+                       coalesce(c.isTest, false) OR c.path CONTAINS '/test/' AS test
+                LIMIT 2000''', {'f': fqn, 'p': rel})
+            callers = keep_arity(rows, want)
             _, rel_m, _ = q('''
                 MATCH (m:Method {fqn:$f})-[x:OVERRIDES]-(o:Method)
                 RETURN CASE WHEN startNode(x) = m THEN 'overrides' ELSE 'overridden by' END,
@@ -111,10 +158,16 @@ def report(tools, rel, names, seen=None):
             anon = tools.anonymous_subclasses(fqn, MAX_ROWS)
             if not callers and not rel_m and not anon:
                 continue
-            seen.add(fqn)
+            seen.add(key)
             main = [c for c in callers if not c[3]]
             tests = [c for c in callers if c[3]]
-            out.append(f'{fqn}{norm(sig).replace("( ", "(")}:')
+            if want:
+                n = sorted(want)
+                out.append(f'{fqn} ({nover} overloads; listing the calls with '
+                           f'{" or ".join(map(str, n))} argument{"s" if n != [1] else ""}, '
+                           'the one that changed):')
+            else:
+                out.append(f'{fqn}{norm(sig).replace("( ", "(")}:')
             for kind, ofqn, at in rel_m:
                 out.append(f'  {kind} {ofqn}  {at}')
             for _, apath, aline, atype in anon:
@@ -154,9 +207,11 @@ def run(repo, p, relate_bin, ev):
             commit = json.load(f).get('commit')
     except (OSError, ValueError):
         commit = None
-    names = set()
+    names, arities = set(), {}
     for old, new in edits_of(ev, repo, commit):
         names.update(changed_names(old, new, rel))
+        for k, v in changed_arities(old, new, rel).items():
+            arities.setdefault(k, set()).update(v)
     if not names:
         return ''
     import cg_mcp
@@ -170,7 +225,7 @@ def run(repo, p, relate_bin, ev):
     if seen_file and os.path.exists(seen_file):
         with open(seen_file) as f:
             seen = set(f.read().split())
-    text = report(cg_mcp.Tools(repo, p, db), rel, sorted(names), seen)
+    text = report(cg_mcp.Tools(repo, p, db), rel, sorted(names), seen, arities)
     if seen_file and text:
         os.makedirs(os.path.dirname(seen_file), exist_ok=True)
         with open(seen_file, 'w') as f:
