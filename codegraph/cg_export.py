@@ -66,6 +66,17 @@ RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\
 # below this indexer confidence a Java suffix_match guess is dropped (FINDINGS)
 RE_ANNOTATION = re.compile(r'@[\w.]+(?:\s*\([^)]*\))?')
 LOW_GUESS = 0.2
+# Methods of Scala's collections, Option and Any that project classes also declare; a
+# name-only guess at a call of one of these on a receiver is almost never the project's
+SCALA_LIBRARY_NAMES = set('''map flatMap filter filterNot foreach forall exists foldLeft
+foldRight fold reduce reduceLeft reduceOption collect collectFirst find contains getOrElse
+orElse head headOption last lastOption tail init take drop takeWhile dropWhile zip
+zipWithIndex groupBy partition sortBy sortWith sorted distinct size length isEmpty nonEmpty
+isDefined toList toSeq toSet toMap toVector toArray toIndexedSeq mkString copy get put
+update updated add remove result min max minBy maxBy sum count indexOf iterator flatten
+concat equals hashCode toString asScala asJava withFilter transform keys values keySet
+mapValues view apply unapply andThen compose getClass isInstanceOf asInstanceOf startsWith
+endsWith split trim length append prepend clear subsetOf union intersect diff'''.split())
 RE_BARE_NAME = re.compile(
     r'(?<![\w.$@:])(?<!case )(?<!::)([A-Za-z_]\w*)\b(?!\s*(?:\(|[-+*/%&|^]?=[^=]|\+\+|--|::|\.class\b))')
 # a field assignment or increment: `[this.]name op= `, `name++`, `--name` (groups 1/3:
@@ -753,6 +764,21 @@ class Exporter:
                             st['dropped_call_low_confidence_guess'] += 1
                             self.debug_drop('dropped_call_low_confidence_guess', s, t, p)
                             continue
+                    if strategy in ('suffix_match', 'unique_name') and conf < 0.5:
+                        # Scala: an operator (`+`, `->`, `&&`) or a collection/Any method on
+                        # a receiver (`xs.map`, `opt.getOrElse`) matched by name alone to a
+                        # project method of that name. Sampled on neo4j: these were wrong,
+                        # while bare calls of ordinary names (`varFor(..)`) were mostly right.
+                        jf = jvm_file(s)
+                        if jf is not None and jf.lang == 'Scala':
+                            name = N[t][1] or ''
+                            op = not re.search(r'[A-Za-z0-9_]', name)
+                            lib = name in SCALA_LIBRARY_NAMES and (
+                                '.' in callee or name in ('copy', 'map', 'foreach', 'filter'))
+                            if op or lib:
+                                st['dropped_scala_library_name_guess'] += 1
+                                self.debug_drop('dropped_scala_library_name_guess', s, t, p)
+                                continue
                     if strategy == 'lsp_static_import_text':
                         # matched by the name in a static import, not by type: the target
                         # must be declared by the class that import names (on neo4j every
