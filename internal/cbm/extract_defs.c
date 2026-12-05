@@ -6205,6 +6205,21 @@ static int signature_param_multiplicity(TSNode param, CBMLanguage lang) {
  * This deliberately does not clean or deduplicate the text. */
 static char *resolve_signature_param_type_text(CBMArena *a, TSNode param, const char *source,
                                                CBMLanguage lang) {
+    /* Java varargs `T... name`: the type is an unnamed child; T... reads as T[]. */
+    if (lang == CBM_LANG_JAVA && strcmp(ts_node_type(param), "spread_parameter") == 0) {
+        uint32_t pc = ts_node_named_child_count(param);
+        for (uint32_t j = 0; j < pc; j++) {
+            TSNode ch = ts_node_named_child(param, j);
+            const char *ck = ts_node_type(ch);
+            if (strcmp(ck, "modifiers") == 0 || strcmp(ck, "variable_declarator") == 0 ||
+                strcmp(ck, "annotation") == 0 || strcmp(ck, "marker_annotation") == 0) {
+                continue;
+            }
+            char *t = cbm_node_text(a, ch, source);
+            return t && t[0] ? cbm_arena_sprintf(a, "%s...", t) : NULL;
+        }
+        return NULL;
+    }
     TSNode type_node = ts_node_child_by_field_name(param, TS_FIELD("type"));
     if (!ts_node_is_null(type_node)) {
         /* TypeScript-family grammars may expose the `type_annotation` wrapper

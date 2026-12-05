@@ -313,13 +313,21 @@ static const char *unwrap_array_text(CBMArena *a, const char *type_text, int *ou
         return NULL;
     size_t n = strlen(type_text);
     int dim = 0;
+    while (n > 0 && type_text[n - 1] == ' ')
+        n--;
+    if (n >= 3 && strncmp(type_text + n - 3, "...", 3) == 0) {   /* varargs: T... is T[] */
+        n -= 3;
+        dim++;
+        while (n > 0 && type_text[n - 1] == ' ')
+            n--;
+    }
     while (n >= 2 && type_text[n - 1] == ']' && type_text[n - 2] == '[') {
         n -= 2;
         dim++;
     }
     if (out_dim)
         *out_dim = dim;
-    if (dim == 0)
+    if (n == strlen(type_text))
         return type_text;
     return cbm_arena_strndup(a, type_text, n);
 }
@@ -1907,8 +1915,65 @@ static bool java_func_takes(const CBMRegisteredFunc *f, int arity);
  * the name when none takes that count; such an answer is kept only as the
  * fallback and the walk goes on, so `sub.read(ch)` reaches the one-argument
  * `read` of a superclass past a subclass that declares only `read(byte, ch)`. */
+static bool java_func_accepts_strings(JavaLSPContext *ctx, const CBMRegisteredFunc *f,
+                                      uint32_t mask);
+
+/* Bit i set: argument i of the call is a String: a literal, a concatenation with
+ * one, or an expression the resolver types as java.lang.String (first 32). */
+static uint32_t java_string_arg_mask_ctx(JavaLSPContext *ctx, TSNode call);
+static uint32_t java_string_arg_mask(TSNode call) {
+    if (ts_node_is_null(call))
+        return 0;
+    TSNode args = ts_node_child_by_field_name(call, "arguments", 9);
+    if (ts_node_is_null(args))
+        return 0;
+    uint32_t mask = 0, n = ts_node_named_child_count(args);
+    for (uint32_t i = 0; i < n && i < 32; i++) {
+        const char *k = ts_node_type(ts_node_named_child(args, i));
+        if (strcmp(k, "string_literal") == 0 || strcmp(k, "text_block") == 0)
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
+static uint32_t java_string_arg_mask_ctx(JavaLSPContext *ctx, TSNode call) {
+    uint32_t mask = java_string_arg_mask(call);
+    TSNode args = ts_node_child_by_field_name(call, "arguments", 9);
+    if (ts_node_is_null(args))
+        return mask;
+    uint32_t n = ts_node_named_child_count(args);
+    for (uint32_t i = 0; i < n && i < 32; i++) {
+        if (mask & (1u << i))
+            continue;
+        TSNode a = ts_node_named_child(args, i);
+        const char *k = ts_node_type(a);
+        if (strcmp(k, "identifier") != 0 && strcmp(k, "binary_expression") != 0 &&
+            strcmp(k, "method_invocation") != 0 && strcmp(k, "field_access") != 0)
+            continue;
+        const CBMType *t = java_eval_expr_type(ctx, a);
+        if (t && t->kind == CBM_TYPE_NAMED && t->data.named.qualified_name &&
+            strcmp(t->data.named.qualified_name, "java.lang.String") == 0)
+            mask |= 1u << i;
+    }
+    return mask;
+}
+
+static const CBMRegisteredFunc *java_lookup_method_str(JavaLSPContext *ctx, const char *class_qn,
+                                                       const char *method_name, int arg_count,
+                                                       uint32_t str_args);
+
 const CBMRegisteredFunc *java_lookup_method(JavaLSPContext *ctx, const char *class_qn,
                                             const char *method_name, int arg_count) {
+    return java_lookup_method_str(ctx, class_qn, method_name, arg_count, 0);
+}
+
+/* As java_lookup_method, and a method whose parameter at a string-literal
+ * argument (`str_args`) is a project type or a primitive is only the fallback:
+ * `log.error("text", e)` on an InternalLog, which declares error(Neo4jLogMessage,
+ * Throwable), is Log.error(String, Throwable). */
+static const CBMRegisteredFunc *java_lookup_method_str(JavaLSPContext *ctx, const char *class_qn,
+                                                       const char *method_name, int arg_count,
+                                                       uint32_t str_args) {
     if (!class_qn || !method_name)
         return NULL;
     const char *cur = class_qn;
@@ -1917,7 +1982,14 @@ const CBMRegisteredFunc *java_lookup_method(JavaLSPContext *ctx, const char *cla
         /* Try arg-count-aware lookup first. */
         const CBMRegisteredFunc *m =
             cbm_registry_lookup_method_by_args(ctx->registry, cur, method_name, arg_count);
-        if (m && java_func_takes(m, arg_count)) {
+        if (!m) {                         /* varargs called with fewer arguments */
+            const CBMRegisteredFunc *byname =
+                cbm_registry_lookup_method(ctx->registry, cur, method_name);
+            if (byname && java_func_takes(byname, arg_count))
+                m = byname;
+        }
+        if (m && java_func_takes(m, arg_count) &&
+            (!str_args || java_func_accepts_strings(ctx, m, str_args))) {
             return m;
         }
         /* Otherwise capture any name match as fallback. */
@@ -2144,12 +2216,13 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     if (!mname)
         return cbm_type_unknown();
     int arity = count_call_args(node);
+    uint32_t sm = java_string_arg_mask_ctx(ctx, node);
 
     /* No receiver: `foo()` — method is on enclosing class or static import. */
     if (ts_node_is_null(obj)) {
         if (ctx->enclosing_class_qn) {
             const CBMRegisteredFunc *f =
-                java_lookup_method(ctx, ctx->enclosing_class_qn, mname, arity);
+                java_lookup_method_str(ctx, ctx->enclosing_class_qn, mname, arity, sm);
             if (f)
                 return java_return_type_of(f);
         }
@@ -2163,7 +2236,7 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
             if (!last_dot)
                 continue;
             char *cls = cbm_arena_strndup(ctx->arena, target, (size_t)(last_dot - target));
-            const CBMRegisteredFunc *f = java_lookup_method(ctx, cls, mname, arity);
+            const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls, mname, arity, sm);
             if (f)
                 return java_return_type_of(f);
         }
@@ -2175,7 +2248,7 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     if (strcmp(ts_node_type(obj), "super") == 0) {
         const char *super_qn =
             ctx->enclosing_super_qn ? ctx->enclosing_super_qn : "java.lang.Object";
-        const CBMRegisteredFunc *f = java_lookup_method(ctx, super_qn, mname, arity);
+        const CBMRegisteredFunc *f = java_lookup_method_str(ctx, super_qn, mname, arity, sm);
         if (f)
             return java_return_type_of(f);
         return cbm_type_unknown();
@@ -2190,7 +2263,7 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
             if (cls_qn) {
                 /* Only treat as static if there's no local var of that name. */
                 if (cbm_type_is_unknown(cbm_scope_lookup(ctx->current_scope, oname))) {
-                    const CBMRegisteredFunc *f = java_lookup_method(ctx, cls_qn, mname, arity);
+                    const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls_qn, mname, arity, sm);
                     if (f)
                         return java_return_type_of(f);
                 }
@@ -2210,7 +2283,7 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     if (base && base->kind == CBM_TYPE_TEMPLATE) {
         const char *base_qn = base->data.template_type.template_name;
         if (base_qn) {
-            const CBMRegisteredFunc *f = java_lookup_method(ctx, base_qn, mname, arity);
+            const CBMRegisteredFunc *f = java_lookup_method_str(ctx, base_qn, mname, arity, sm);
             if (f) {
                 const CBMType *ret = java_return_type_of(f);
                 /* Generic substitution + carrier propagation. */
@@ -2230,7 +2303,7 @@ static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
     }
     if (base && base->kind == CBM_TYPE_NAMED) {
         const CBMRegisteredFunc *f =
-            java_lookup_method(ctx, base->data.named.qualified_name, mname, arity);
+            java_lookup_method_str(ctx, base->data.named.qualified_name, mname, arity, sm);
         if (f)
             return java_return_type_of(f);
     }
@@ -3083,6 +3156,29 @@ static void java_emit_unresolved_reference_at(JavaLSPContext *ctx, const char *e
  * registered minimum opens; a last parameter that is an array (`T...` or
  * `T[]`) takes any count from one less on, as varargs do. A signature the
  * registry does not model takes any count. */
+static bool java_func_accepts_strings(JavaLSPContext *ctx, const CBMRegisteredFunc *f,
+                                      uint32_t mask) {
+    const CBMType *sig = f ? f->signature : NULL;
+    if (!sig || sig->kind != CBM_TYPE_FUNC || !sig->data.func.param_types)
+        return true;
+    for (int i = 0; i < 32 && sig->data.func.param_types[i]; i++) {
+        if (!(mask & (1u << i)))
+            continue;
+        const CBMType *p = sig->data.func.param_types[i];
+        if (p->kind == CBM_TYPE_BUILTIN && p->data.builtin.name &&
+            strstr(" int long short byte char boolean float double ",
+                   cbm_arena_sprintf(ctx->arena, " %s ", p->data.builtin.name)))
+            return false;                 /* a primitive: no string goes there */
+        if (p->kind == CBM_TYPE_NAMED && p->data.named.qualified_name) {
+            const CBMRegisteredType *rt =
+                cbm_registry_lookup_type(ctx->registry, p->data.named.qualified_name);
+            if (java_is_project_type(rt))
+                return false;             /* String is final: a project type is no String */
+        }
+    }
+    return true;
+}
+
 static bool java_func_takes(const CBMRegisteredFunc *f, int arity) {
     const CBMType *sig = f ? f->signature : NULL;
     if (!sig || sig->kind != CBM_TYPE_FUNC) {
@@ -3305,12 +3401,13 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
     if (!mname)
         return;
     int arity = count_call_args(call);
+    uint32_t sm = java_string_arg_mask_ctx(ctx, call);
 
     /* Bare call: `foo()`. */
     if (ts_node_is_null(obj)) {
         if (ctx->enclosing_class_qn) {
             const CBMRegisteredFunc *f =
-                java_lookup_method(ctx, ctx->enclosing_class_qn, mname, arity);
+                java_lookup_method_str(ctx, ctx->enclosing_class_qn, mname, arity, sm);
             if (f) {
                 java_emit_found_method(ctx, ctx->enclosing_class_qn, f, mname, arity);
                 return;
@@ -3322,7 +3419,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
             const char *outer = ctx->enclosing_class_stack[i];
             if (!outer)
                 continue;
-            const CBMRegisteredFunc *f = java_lookup_method(ctx, outer, mname, arity);
+            const CBMRegisteredFunc *f = java_lookup_method_str(ctx, outer, mname, arity, sm);
             if (f) {
                 java_emit_resolved(ctx, f->qualified_name, "lsp_outer_dispatch", 0.92f);
                 return;
@@ -3339,7 +3436,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
             if (!last_dot)
                 continue;
             char *cls = cbm_arena_strndup(ctx->arena, target, (size_t)(last_dot - target));
-            const CBMRegisteredFunc *f = java_lookup_method(ctx, cls, mname, arity);
+            const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls, mname, arity, sm);
             if (!f && ctx->registry) {
                 /* The import is written package-qualified ("demo.Util"), but the
                  * class is registered under the project/directory QN
@@ -3358,7 +3455,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
                     size_t ql = strlen(q);
                     if (ql > sl + 1 && q[ql - sl - 1] == '.' &&
                         strcmp(q + ql - sl, cls_short) == 0) {
-                        f = java_lookup_method(ctx, q, mname, arity);
+                        f = java_lookup_method_str(ctx, q, mname, arity, sm);
                     }
                 }
             }
@@ -3380,7 +3477,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
     if (strcmp(ts_node_type(obj), "super") == 0) {
         const char *super_qn =
             ctx->enclosing_super_qn ? ctx->enclosing_super_qn : "java.lang.Object";
-        const CBMRegisteredFunc *f = java_lookup_method(ctx, super_qn, mname, arity);
+        const CBMRegisteredFunc *f = java_lookup_method_str(ctx, super_qn, mname, arity, sm);
         if (f) {
             java_emit_resolved(ctx, f->qualified_name, "lsp_super_dispatch", 0.95f);
             return;
@@ -3393,7 +3490,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
     if (strcmp(ts_node_type(obj), "this") == 0) {
         if (ctx->enclosing_class_qn) {
             const CBMRegisteredFunc *f =
-                java_lookup_method(ctx, ctx->enclosing_class_qn, mname, arity);
+                java_lookup_method_str(ctx, ctx->enclosing_class_qn, mname, arity, sm);
             if (f) {
                 java_emit_resolved(ctx, f->qualified_name, "lsp_this_dispatch", 0.95f);
                 return;
@@ -3409,7 +3506,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
         if (oname && cbm_type_is_unknown(cbm_scope_lookup(ctx->current_scope, oname))) {
             const char *cls_qn = java_resolve_type_name(ctx, oname);
             if (cls_qn) {
-                const CBMRegisteredFunc *f = java_lookup_method(ctx, cls_qn, mname, arity);
+                const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls_qn, mname, arity, sm);
                 if (f) {
                     java_emit_resolved(ctx, f->qualified_name, "lsp_static_call", 0.95f);
                     return;
@@ -3428,7 +3525,7 @@ static void resolve_method_call(JavaLSPContext *ctx, TSNode call) {
         recv_qn = base->data.template_type.template_name;
 
     if (recv_qn) {
-        const CBMRegisteredFunc *f = java_lookup_method(ctx, recv_qn, mname, arity);
+        const CBMRegisteredFunc *f = java_lookup_method_str(ctx, recv_qn, mname, arity, sm);
         if (f) {
             /* An interface receiver binds the interface's own (abstract or
              * default) method, as javac's invokeinterface names it, whatever
@@ -4139,20 +4236,21 @@ static const CBMRegisteredFunc *lookup_method_for_call(JavaLSPContext *ctx, TSNo
     if (!mname)
         return NULL;
     int arity = count_call_args(call);
+    uint32_t sm = java_string_arg_mask_ctx(ctx, call);
 
     if (ts_node_is_null(obj)) {
         if (ctx->enclosing_class_qn) {
-            return java_lookup_method(ctx, ctx->enclosing_class_qn, mname, arity);
+            return java_lookup_method_str(ctx, ctx->enclosing_class_qn, mname, arity, sm);
         }
         return NULL;
     }
     if (strcmp(ts_node_type(obj), "super") == 0) {
         const char *sq = ctx->enclosing_super_qn ? ctx->enclosing_super_qn : "java.lang.Object";
-        return java_lookup_method(ctx, sq, mname, arity);
+        return java_lookup_method_str(ctx, sq, mname, arity, sm);
     }
     if (strcmp(ts_node_type(obj), "this") == 0) {
         if (ctx->enclosing_class_qn) {
-            return java_lookup_method(ctx, ctx->enclosing_class_qn, mname, arity);
+            return java_lookup_method_str(ctx, ctx->enclosing_class_qn, mname, arity, sm);
         }
         return NULL;
     }
@@ -4162,7 +4260,7 @@ static const CBMRegisteredFunc *lookup_method_for_call(JavaLSPContext *ctx, TSNo
         if (oname && cbm_type_is_unknown(cbm_scope_lookup(ctx->current_scope, oname))) {
             const char *cls_qn = java_resolve_type_name(ctx, oname);
             if (cls_qn) {
-                const CBMRegisteredFunc *f = java_lookup_method(ctx, cls_qn, mname, arity);
+                const CBMRegisteredFunc *f = java_lookup_method_str(ctx, cls_qn, mname, arity, sm);
                 if (f)
                     return f;
             }
@@ -4178,7 +4276,7 @@ static const CBMRegisteredFunc *lookup_method_for_call(JavaLSPContext *ctx, TSNo
     else if (recv && recv->kind == CBM_TYPE_TEMPLATE)
         recv_qn = recv->data.template_type.template_name;
     if (recv_qn)
-        return java_lookup_method(ctx, recv_qn, mname, arity);
+        return java_lookup_method_str(ctx, recv_qn, mname, arity, sm);
     return NULL;
 }
 
