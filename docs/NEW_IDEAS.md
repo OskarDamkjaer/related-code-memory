@@ -73,3 +73,18 @@ without it, because grep finds all callers there. Open:
 - Wording: say what the callers are for ("update them, or keep the old
   signature on purpose").
 - A Stop hook that runs `impact` on the diff.
+
+## Disk footprint of the indexer cache
+
+On neo4j `.codegraph/indexer` is 1.1 GB against 76 MB for the graph and 0.6
+GB for the bytecode cache. It is only needed to re-index incrementally (19 s
+instead of 46 s after a one-file change). Largest tables: nodes 187 MB,
+edges 152 MB, lsp_surface 150 MB, node_vectors 94 MB, then about 300 MB of
+edge indexes. `--mode moderate` gives the same size and contents (checked
+once). Eval worktrees filled a 250 GB disk with these (30 GB in 24
+checkouts).
+
+First step: an `index --compact` option that deletes the indexer database
+after the export (next refresh is a full index), and check whether
+node_vectors, token_vectors and nodes_fts can be skipped by the indexer for
+codegraph, which uses none of them.
