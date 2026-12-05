@@ -94,13 +94,21 @@ codegraph, which uses none of them.
 43 neo4j Scala files have ERROR nodes (1.7% of Scala lines; FINDINGS,
 "Scala calls from source"). The one cause minimized so far (case guard
 plus a body starting with `(` on the next line, in an anonymous class) is a
-grammar bug and covers 2 files. The other 41 look like other shapes: the
+grammar bug and covers 2 files, but one of them is a 2,096-line test
+builder that becomes a single ERROR node: about 7,900 compiler calls into
+it have no callee node, even with bytecode. The other 41 look like other shapes: the
 first error lines are `implicit val`, `case class` lines, `test("...") {`,
 `Seq(...).foreach { x =>`, self types. Upstream tree-sitter-scala is at
 0.26.15 with many parse fixes (colon lambdas, case clauses as expressions,
 typed lambdas); the vendored one is `14c5cfd2b8e0`. Building the indexer
 with the upstream `src/parser.c` and `src/scanner.c` was not tried:
 compiling a downloaded grammar needs the user's OK.
+
+The repository already keeps patched grammar forks (MANIFEST.md:
+`tools/tree-sitter-<lang>/patches/`, regenerated with `npx
+tree-sitter-cli@0.25.10 generate`). A one-rule scala fork that keeps a
+lambda out of `guard` is the narrow fix; the newer upstream is the broad
+one. Both need a downloaded tool or grammar compiled here.
 
 First step: with that OK, parse the 43 files with the upstream grammar
 (scratchpad tsh/main2.c prints ERROR ranges) and count error lines; if

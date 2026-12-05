@@ -1453,6 +1453,20 @@ PostfixExpr in Scala, not a lambda). It explains 2 of the 43 files. The
 vendored grammar is `14c5cfd2b8e0`; upstream (0.26.15) has had many Scala
 parse fixes since, not tried here (NEW_IDEAS).
 
+Compiler calls whose callee has no source node (Scala, neo4j, one run):
+137,828. Groups by callee: Scala 3 inline accessors `Foo$$inline$x`
+33,500 (24k of them ScalaTest internals such as `testImpl`), inline
+proxies `testFun$proxyN` 28,607, ScalaTest matchers (`should`, `equal`,
+`shouldBe`, `withClue`, `mock`) about 30k, nested objects and package
+object vals (`Outgoing`, `CTAny`, `Declared`) about 10k, and 7,950 whose
+callee sits in an ERROR range: 7,891 of those are in
+StatisticsBackedLogicalPlanningConfiguration.scala, which is one ERROR
+node (lines 1-2096) because of the guard bug above. With the two guard
+bodies joined to their line the file parses clean. So that one grammar
+bug costs about 7,900 call edges even with bytecode. Inline accessors of
+project members now map to the member (`source_names`): 4,321 calls,
+222 distinct edges.
+
 ### Kotlin: looked at, not changed (round three)
 
 In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls
