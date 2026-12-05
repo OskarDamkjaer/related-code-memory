@@ -644,6 +644,13 @@ an agent reading it had to find the lines itself. Changed: the hook now
 gives test files with their lines, like main callers. With 2 runs per cell
 the hook-vs-graph gap may be noise; the hook did not help here.
 
+Hook arm again with source overloads and test lines (2 runs): 13 and 0
+errors. All 13 were calls, in the same test file, to a test helper
+`write(swapper, ...)` whose signature the agent had changed; it fixed 3 of
+16 call sites. The hook left out callers in the edited file (assumed
+visible). Changed: it now lists them too ("called in this file at lines
+...").
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)

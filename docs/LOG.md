@@ -264,3 +264,5 @@ Read this first after a context compaction.
   .overloads; hook filters by the changed overload's arity; usages args=N.
   neo4j: 45,210 edges annotated, 169 edges match no overload (88% of their
   lines not in the compiler: wrong edges). Next: rerun a296 hook arm.
+- a296 hook arm v2: 13 / 0 errors; the 13 = same-file callers of a test
+  helper the agent changed. Hook now lists same-file call lines. Rerun v3.

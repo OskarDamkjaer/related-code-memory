@@ -144,19 +144,21 @@ def report(tools, rel, names, seen=None, arities=None):
                 continue
             _, rows, _ = q('''
                 MATCH (c)-[r:INVOKES]->(t:Method)-[:OVERRIDES]->*(m:Method {fqn:$f})
-                WHERE c.path <> $p AND (t = m OR r.confidence >= 0.8)
+                WHERE t = m OR r.confidence >= 0.8
                 RETURN c.path AS path, coalesce(r.lines, [r.line]) AS ls, r.argcs AS ac,
                        r.confidence AS conf,
                        coalesce(c.isTest, false) OR c.path CONTAINS '/test/' AS test
                 LIMIT 2000''', {'f': fqn, 'p': rel})
             callers = keep_arity(rows, want)
+            here = [c for c in callers if c[0] == rel]
+            callers = [c for c in callers if c[0] != rel]
             _, rel_m, _ = q('''
                 MATCH (m:Method {fqn:$f})-[x:OVERRIDES]-(o:Method)
                 RETURN CASE WHEN startNode(x) = m THEN 'overrides' ELSE 'overridden by' END,
                        o.fqn, o.path + ':' + toString(o.startLine) ORDER BY o.fqn LIMIT $lim''',
                             {'f': fqn, 'lim': MAX_ROWS})
             anon = tools.anonymous_subclasses(fqn, MAX_ROWS)
-            if not callers and not rel_m and not anon:
+            if not callers and not rel_m and not anon and not here:
                 continue
             seen.add(key)
             main = [c for c in callers if not c[3]]
@@ -173,6 +175,9 @@ def report(tools, rel, names, seen=None, arities=None):
             for _, apath, aline, atype in anon:
                 out.append(f'  overridden in an anonymous {atype.rsplit(".", 1)[-1]} at '
                            f'{apath}:{aline}')
+            for _, ls, _, _ in here:
+                lines = ','.join(str(x) for x in sorted(set(x for x in ls if x)))
+                out.append(f'  called in this file at lines {lines}')
             for path, ls, conf, _ in main[:MAX_ROWS]:
                 lines = ','.join(str(x) for x in sorted(set(x for x in ls if x)))
                 guess = '  (name match, may be wrong)' if (conf or 0) < 0.8 else ''
