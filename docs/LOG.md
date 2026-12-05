@@ -334,3 +334,4 @@ Read this first after a context compaction.
 - Field initializer writes (ctors / type for default ctor; merge records default-ctor puts): writes found 90.2 -> 96.9%, confirmed 99.0%.
 - Static initializer + enum constant writes; merge records <clinit> access: writes 96.2%/99.4% of 33,390; reads 91.7%/95.9% of 109,423.
 - Drop enum->own constant 'reads' (declarations): reads confirmed 95.9 -> 98.1%.
+- this.f reads in export: reads found 91.6 -> 92.4%. Next: var.f via resolver (3,252).

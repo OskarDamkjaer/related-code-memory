@@ -327,6 +327,16 @@ def test_hook_changed_names():
     assert ch('  void old() {', '  void renamed() {', 'X.java') == ['old']
 
 
+def test_this_read():
+    from cg_export import RE_THIS_READ
+    got = lambda t: RE_THIS_READ.findall(t)
+    assert got('return this.status;') == ['status']
+    assert got('this.f = 1;') == []          # a write only
+    assert got('this.n += 1;') == ['n']      # compound: read and write
+    assert got('this.go();') == []           # a call
+    assert got('x == this.a') == ['a']
+
+
 def test_java_declares():
     from cg_export import _java_declares as d, RE_BARE_NAME
     b = ('{ int x = 1; foo(mark, y); return mark; for (Foo f : fs) {} list.forEach(e -> g(e)); '

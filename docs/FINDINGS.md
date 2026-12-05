@@ -679,6 +679,12 @@ each, Java calls found / confirmed:
   constants: the indexer takes the constant declarations (`NONE(0, 0),`)
   as reads. The export drops that shape (2,480 edges over all JVM files):
   reads confirmed 95.9 -> 98.1%, found 91.7 -> 91.6%.
+- **`this.f` reads.** Of the 6,378 reads only the compiler saw, 1,115 were
+  `this.f` (`return this.status;`), 3,252 `var.f` through a variable of
+  another type, 614 `Type.F`, 181 on a call's result. The export now scans
+  `this.f` reads (not plain `this.f = ...`): 910 edges, reads found 91.6 ->
+  92.4%, confirmed unchanged 98.1%. `var.f` needs the variable's type, which
+  the resolver knows but does not emit for field access: the next step.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which

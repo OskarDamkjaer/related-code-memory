@@ -71,6 +71,7 @@ RE_BARE_NAME = re.compile(
 RE_FIELD_WRITE = re.compile(
     r'(?<![\w$@:.])(this\s*\.\s*)?([A-Za-z_]\w*)\s*(?:(?:[-+*/%&|^]|<<|>>>?)?=(?!=)|\+\+|--)'
     r'|(?:\+\+|--)\s*(this\s*\.\s*)?([A-Za-z_]\w*)\b')
+RE_THIS_READ = re.compile(r'(?<![\w$.])this\s*\.\s*([A-Za-z_]\w*)\b(?!\s*(?:\(|=(?!=)))')
 RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
 
@@ -1033,6 +1034,22 @@ class Exporter:
                     continue
                 seen.add(('READS', src, fld))
                 st['reads_from_qualified_name'] += 1
+                self.add_rel('READS', src, fld)
+            # `this.f` reads (`return this.status;`, `this.fsm.process(...)`, `this.n += 1`);
+            # a plain assignment `this.f = ...` is a write only
+            for m in RE_THIS_READ.finditer(text):
+                name = m.group(1)
+                if name not in field_names:
+                    continue
+                line = bisect.bisect_right(line_starts, m.start())
+                src = next((n for a, b, n in spans if a <= line <= b), None)
+                if src is None:
+                    continue
+                fld = field_in_scope(src, name)
+                if fld is None or ('READS', src, fld) in seen:
+                    continue
+                seen.add(('READS', src, fld))
+                st['reads_from_this_field'] += 1
                 self.add_rel('READS', src, fld)
             # Bare reads of a field in scope (`return extensions;`, `reader.close()`) and of
             # a statically imported constant. The indexer binds a bare name project-wide
