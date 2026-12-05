@@ -72,6 +72,42 @@ RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
 
 
+RE_VAR_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?var\s+\w+\s*=\s*')
+
+
+def _java_top_expr(text, start, end):
+    """The expression from `start` up to the first top-level `;` or `end`."""
+    depth, i = 0, start
+    while i < end:
+        c = text[i]
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            if depth == 0:
+                break
+            depth -= 1
+        elif c == ';' and depth == 0:
+            break
+        i += 1
+    return text[start:i].strip()
+
+
+def _java_last_call(expr):
+    """Name of the call an expression ends with: `db.beginTx()` -> beginTx,
+    `a.b(c(d)).e(f)` -> e. None when it does not end with a call."""
+    expr = expr.rstrip()
+    if not expr.endswith(')'):
+        return None
+    depth, i = 0, len(expr) - 1
+    while i >= 0:
+        depth += {')': 1, '(': -1}.get(expr[i], 0)
+        if depth == 0:
+            break
+        i -= 1
+    m = re.search(r'(\w+)\s*(?:<[^<>]*>)?\s*$', expr[:i])
+    return m.group(1) if m else None
+
+
 JAVA_NOT_TYPE = {'return', 'throw', 'else', 'case', 'new', 'yield', 'assert', 'instanceof',
                  'extends', 'super', 'this', 'do', 'default', 'import', 'package'}
 RE_LAMBDA_PARAMS = re.compile(r'(?:\(([^()]*)\)|\b([A-Za-z_]\w*))\s*->')
@@ -848,6 +884,7 @@ class Exporter:
         # `EntityType.NODE`): the indexer records the bare field name and binds it by
         # name alone, so most of these were dropped above. The type name in front of the
         # field resolves through the file's imports, which makes the reference exact.
+        calls_at = None                  # (caller, line) -> callees, for `try (var x = ...)`
         field_names = set()
         for _t, fs in fields_of.items():
             field_names.update(fs)
@@ -919,6 +956,43 @@ class Exporter:
                         continue
                     seen.add(('INVOKES', src, close, line))
                     st['close_from_try_with_resources'] += 1
+                    self.add_rel('INVOKES', src, close, line=line, confidence=0.9,
+                                 strategy='try_with_resources')
+                # `var x = expr`: the type is new X(...)'s, or the return type of the method
+                # the expression ends with (its INVOKES edge on that line names it)
+                for r in RE_VAR_RESOURCE.finditer(text, m.end() - 1, i):
+                    expr = _java_top_expr(text, r.end(), i - 1)
+                    eline = bisect.bisect_right(line_starts, r.end())
+                    tnid = None
+                    nm = re.match(r'new\s+([A-Z][\w.]*)', expr)
+                    if nm:
+                        tnid, _ = self.resolve_type_name(fi, nm.group(1), self.enclosing_type(src))
+                    else:
+                        last = _java_last_call(expr)
+                        if last:
+                            if calls_at is None:
+                                calls_at = defaultdict(list)
+                                for s0, t0, p0 in self.rel_rows['INVOKES']:
+                                    for l0 in (p0.get('lines') or [p0.get('line')]):
+                                        if l0:
+                                            calls_at[(s0, l0)].append(t0)
+                            for t0 in calls_at.get((src, eline), ()):
+                                if N[t0][1] != last:
+                                    continue
+                                rt = (N[t0][6].get('return_type') or '').split('<')[0].strip()
+                                tfi = self.files.get(N[t0][3])
+                                if rt and tfi is not None:
+                                    tnid, _ = self.resolve_type_name(tfi, rt, self.enclosing_type(t0))
+                                if tnid is not None:
+                                    break
+                    if tnid is None:
+                        continue
+                    close = next((close_of[t] for t in [tnid] + list(self.super_closure(tnid))
+                                  if t in close_of), None)
+                    if close is None or close == src or ('INVOKES', src, close, line) in seen:
+                        continue
+                    seen.add(('INVOKES', src, close, line))
+                    st['close_from_try_with_var'] += 1
                     self.add_rel('INVOKES', src, close, line=line, confidence=0.9,
                                  strategy='try_with_resources')
             for m in RE_QUALIFIED_MEMBER.finditer(text):
