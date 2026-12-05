@@ -455,6 +455,32 @@ neo4j with bytecode, export only (`--reuse-index`), one run: Java calls found
 new edges are confirmed 98% (`same_module`, 2,385), 97% (`suffix_match`,
 1,193) and 96% (`qualified_suffix`, 251).
 
+### Overloads from source (2026-12-05)
+
+Overloads share one `Method` node (the indexer's node identity is the
+qualified name); the indexer keeps the other declarations' spans as
+`variants`. The export now reads each declaration's parameters from source
+and counts the arguments at every call line into such a node:
+`Method.overloads` / `overloadCount` and `INVOKES.argcs` (aligned with
+`lines`) / `INVOKES.overloads` (the declarations that take that count), as
+the bytecode merge already did for compiled code. A method is skipped
+unless every declaration parses. neo4j source-only, one run: 5,126 methods
+with overloads, 45,210 call edges given an overload, 2.4 s.
+
+169 edges (233 call lines) take an argument count no overload takes. The
+compiler has no call to that method on 206 of those lines (88%): they are
+mostly wrong edges (e.g. `result.stream().count()` bound to
+`Iterables.count`). Too few to matter for accuracy (about 200 of 600,000
+edges), so they stay; the hook and `usages(args=N)` leave them out anyway.
+
+Parser bugs found on the way, both by checking the no-match edges against
+the compiler: `->` counted as a closing `>` (292 false no-matches), and
+declarations longer than 12 lines not read.
+
+Uses: the hook lists only the calls with the argument count of the
+overload that changed (a296e00e8be, `PageSwapper.write`, 3 overloads: from
+all calls of all three to the 7 of the vectored one); `usages` takes `args`.
+
 ### Inherited overloads with another argument count (2026-12-05)
 
 `sub.read(ch)` where `Sub` declares only `read(byte, ch)` and a superclass

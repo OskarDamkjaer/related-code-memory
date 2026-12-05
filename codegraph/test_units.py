@@ -295,6 +295,8 @@ def test_java_overload_parsing():
     assert e.java_decl_params(src, 4, 'foo')[2] is True
     assert e.java_call_argcs(src, 5, 'write') == {2}
     assert e.java_call_argcs(src, 8, 'write') == {0}
+    assert e.java_call_argcs(['c.m(p ->', '  p.add(A.B, "x", t));'], 1, 'm') == {1}
+    assert e.java_call_argcs(['f(a < b, c > d, x -> x)'], 1, 'f') == {3}
 
 
 def test_hook_arities():

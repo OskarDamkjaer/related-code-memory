@@ -1400,6 +1400,7 @@ class Exporter:
         as the bytecode merge gives them for compiled code (it wins where it answered)."""
         N, st = self.nodes, self.stats
         texts = {}
+        t0 = time.time()
 
         def lines_of(path):
             if path not in texts:
@@ -1425,8 +1426,10 @@ class Exporter:
                 d = java_decl_params(src, v.get('start_line') or 0, name)
                 if d is not None:
                     got.append(d)
-            if len(got) >= 2:
+            if len(got) == len(var):     # every declaration read, or none trusted
                 sigs[nid] = sorted(set(got), key=lambda d: (len(d[1]), d[0]))
+            else:
+                st['source_overload_unparsed'] += 1
         if not sigs:
             return
         self.src_overloads = {nid: [d[0] for d in ds] for nid, ds in sigs.items()}
@@ -1450,9 +1453,12 @@ class Exporter:
                             match.add(sig)
             if argcs:
                 props['argcs'] = argcs
+            if not match and argcs and all(n >= 0 for n in argcs):
+                st['source_overload_nomatch_' + str(props.get('origin') or 'none')] += 1
             if match:
                 props['overloads'] = ' | '.join(sorted(match))[:500]
                 st['source_overload_calls'] += 1
+        st['source_overloads_ms'] = int((time.time() - t0) * 1000)
 
     def write_rels(self):
         self.rel_files = []
@@ -1575,7 +1581,7 @@ def _java_balanced(text, i):
     return -1
 
 
-RE_GENERIC_ARGS = re.compile(r'(?<=[\w>])\s*<[\w\s,.?\[\]&]*>')
+RE_GENERIC_ARGS = re.compile(r'(?<=[\w>.])\s*<(?=[\w?])[\w\s,.?\[\]&]*>')
 
 
 def _java_split_top(inner):
@@ -1597,10 +1603,10 @@ def _java_split_top(inner):
         elif c in '"\'':
             q = c
             cur.append(c)
-        elif c in '([{<':
+        elif c in '([{':  # not < >: generic arguments are gone, and `->`, `a < b` remain
             depth += 1
             cur.append(c)
-        elif c in ')]}>':
+        elif c in ')]}':
             depth -= 1
             cur.append(c)
         elif c == ',' and depth == 0:
@@ -1620,7 +1626,7 @@ def java_decl_params(src, line, name):
     starts at 1-based `line` of `src` (a list of lines), or None."""
     if not line or line > len(src):
         return None
-    text = '\n'.join(src[line - 1:line + 12])
+    text = '\n'.join(src[line - 1:line + 60])
     m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*\(', text)
     if not m:
         return None
@@ -1644,7 +1650,7 @@ def java_call_argcs(src, line, name):
     if not line or line > len(src):
         return set()
     first = src[line - 1]
-    text = '\n'.join(src[line - 1:line + 30])
+    text = '\n'.join(src[line - 1:line + 60])
     out = set()
     for m in re.finditer(r'(?<![\w$])' + re.escape(name) + r'\s*\(', first):
         end = _java_balanced(text, m.end() - 1)

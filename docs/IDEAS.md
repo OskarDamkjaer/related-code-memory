@@ -58,12 +58,11 @@ and `usages` of a library type work without building the project. Index
 
 ### One node per overload
 
-Overloaded methods are one `:Method` node. With bytecode, `overloads` on the
-node and on each call tells them apart; without it, calls to any overload land
-on the same node. Splitting changes method identity throughout the indexer.
-
-First step: count how often it matters on neo4j and on a Scala project
-(methods with overloads that are called, share of calls to them).
+Overloads still share one `Method` node, but source graphs now carry which
+overload each call takes (FINDINGS, "Overloads from source"). Left: calls
+whose argument count fits several overloads (same count, different types),
+and Scala/Kotlin. Splitting the node remains a large change; no task has
+needed it yet.
 
 ## Scala and Kotlin from source
 

@@ -260,3 +260,7 @@ Read this first after a context compaction.
   hook named without lines; graph had every site). Hook now lists test
   lines. Overloads share a node there (single-page and vectored write):
   callers of both are mixed in the lists.
+- Overloads from source (export): Method.overloads, INVOKES.argcs and
+  .overloads; hook filters by the changed overload's arity; usages args=N.
+  neo4j: 45,210 edges annotated, 169 edges match no overload (88% of their
+  lines not in the compiler: wrong edges). Next: rerun a296 hook arm.
