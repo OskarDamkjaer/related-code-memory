@@ -63,6 +63,7 @@ typedef struct {
     const char **type_param_names; // NULL-terminated, e.g., ["T", "K", NULL] for template classes
     bool is_interface;
     bool is_object; // Kotlin `object`/`companion object` singleton (member calls are static)
+    bool is_enum;   // Java enum: a static member not declared as a field is a constant
 
     // --- TS-specific fields (NULL/empty for non-TS types — backward compatible) ---
     // TS interfaces / object types may be callable: `interface F { (x:number): string }`.

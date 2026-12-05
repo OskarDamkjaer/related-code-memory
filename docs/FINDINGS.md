@@ -584,10 +584,57 @@ each, Java calls found / confirmed:
   return type of the method the expression ends with: 2,787 more `close()`
   calls, 99.3% confirmed.
 
-Left (sample of 600 after these): calls on a lambda parameter (about 11%),
-on a call's result in Mockito and AssertJ chains (`when(...)`, `verify(...)`,
-custom assertions with a self type), on a `var` local initialised by
-`mock(X.class)`, and many small shapes.
+- **Lambdas passed to a project functional interface.** `transaction(ktx ->
+  ktx.dataRead())` with a `ThrowingConsumer<KernelTransaction, Exception>`
+  parameter: the hand-written SAM table only knows JDK interfaces. The
+  resolver now takes the project interface's one abstract method with the
+  lambda's parameter count and binds the parameters from the type arguments
+  (by name, or by position when the registry kept no type variable). Calls
+  found 94.52 -> 94.55%. Small, because two gaps kept it from running:
+  registry types carry no method list in the resolver passes (the methods
+  are now found through the registry's QN prefix index), and the file's own
+  methods had UNKNOWN parameter types when the type is imported, since the
+  signature parser does not read imports. `inTx(ThrowingConsumer<Transaction,
+  Exception> c)` declared in a test and called as `inTx(tx -> ...)` is the
+  common shape. Parameter types of the file's own methods are now re-read
+  through the file's scope, as return types already were.
+- **Methods from a second supertype.** Method lookup followed only the first
+  supertype of each type. `WritableChannel extends WritableByteChannel,
+  ChecksumWriter` hid `putChecksum`; a class's interfaces hid their default
+  methods. When the first chain has no match of the right arity, every other
+  supertype is now searched breadth first. Calls found 94.55 -> 95.16%,
+  confirmed 98.26 -> 98.41%; indexer time unchanged (46 s).
+- With both lambda gaps closed: calls found 95.16 -> 95.28%, confirmed
+  98.44%. Missed Java calls to project methods: 11,304 before the two
+  changes, 9,462 after.
+- **`X.class` arguments.** `<T> T m(..., Class<T> type)` called with
+  `Foo.class` is a Foo: `mock(Foo.class)`, `resolveDependency(Foo.class)`,
+  `readValue(in, Foo.class)`, `assertThrows(FooException.class, ...)`. Used
+  only when the call's type is otherwise unknown: for a project method, when
+  its parameter at the literal is a `Class` whose type argument did not
+  resolve; for a method the registry does not hold, by a short list of
+  library names. Calls found 95.28 -> 95.68%, confirmed 98.50%. Misses
+  9,462 -> 8,457; the `var x = mock(X.class)` bucket (176) is gone.
+- **Enum constants and member types through their owner.**
+  `TypeMarker.STRING8.getValue()` and `Status.Request.NoThreadsAvailable
+  .code()`: the extractor makes enum constants Variable definitions, so the
+  registry has no field for them, and `Status.Request` did not evaluate as
+  the nested type. Registry types now carry an enum flag; a static member of
+  an enum that is no field is a constant of it, and `Owner.Member` is the
+  member type when the registry holds one. Calls found 95.68 -> 95.85%,
+  confirmed 98.52%. Interface constants (`QueryObfuscator.PASSTHROUGH`) are
+  still missing: the cross-file field fold only takes owners labelled Class.
+
+Left (9,462 missed calls to project methods, bucketed by the text before
+the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which
+lambda parameters about 1,300, `var x = ...` locals about 900, written types
+about 1,000; calls on a call's result 18%; `a.b.m()` chains 9%; implicit
+`close()` 5%. Lambda misses are spread over many receiving methods: AssertJ
+`satisfies` 115, stream `map` 112 and `filter` 99, `forEach` 59. Two shapes
+need generic inference the resolver does not do: a project type that
+inherits a JDK type variable (`ResourceIterator<Node>.forEachRemaining(node
+-> ...)`), and a generic static method (`Iterables.forEach(nodes, n ->
+...)`).
 
 ### Synthetic grep-hard tasks at HEAD (2026-12-05)
 

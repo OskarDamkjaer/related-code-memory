@@ -66,6 +66,9 @@ static void java_emit_resolved(JavaLSPContext *ctx, const char *callee_qn, const
                                float confidence);
 static void java_emit_unresolved(JavaLSPContext *ctx, const char *expr_text, const char *reason);
 static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node);
+static bool java_is_type_node_kind(const char *k);
+static const CBMRegisteredFunc *lookup_method_for_call(JavaLSPContext *ctx, TSNode call,
+                                                       const CBMType **out_recv_type);
 static const CBMType *eval_object_creation(JavaLSPContext *ctx, TSNode node);
 static const CBMType *eval_field_access(JavaLSPContext *ctx, TSNode node);
 static const CBMType *eval_array_access(JavaLSPContext *ctx, TSNode node);
@@ -1850,6 +1853,40 @@ static const CBMType *eval_field_access(JavaLSPContext *ctx, TSNode node) {
     if (res && !cbm_type_is_unknown(res))
         return res;
 
+    /* `Marker.STRING8`, `Status.Request.NoThreads`: an enum constant is no
+     * field the registry holds (the extractor makes it a Variable), so a
+     * static member of an enum that is not a field or a nested type is a
+     * constant of the enum. Static: the object is the type's name, not a
+     * variable. */
+    if (!ts_node_is_null(obj) && recv && recv->kind == CBM_TYPE_NAMED &&
+        recv->data.named.qualified_name) {
+        const char *ok = ts_node_type(obj);
+        bool static_ref = false;
+        if (strcmp(ok, "identifier") == 0) {
+            char *oname = java_node_text(ctx, obj);
+            static_ref = oname && cbm_type_is_unknown(cbm_scope_lookup(ctx->current_scope, oname)) &&
+                         java_resolve_type_name(ctx, oname) != NULL;
+        } else if (strcmp(ok, "field_access") == 0 || strcmp(ok, "scoped_identifier") == 0) {
+            TSNode inner = ts_node_child_by_field_name(obj, "field", 5);
+            char *iname = ts_node_is_null(inner) ? NULL : java_node_text(ctx, inner);
+            /* `Status.Request`: the member names the nested type itself */
+            const char *dot = strrchr(recv->data.named.qualified_name, '.');
+            static_ref = iname && dot && strcmp(dot + 1, iname) == 0;
+        }
+        if (static_ref && isupper((unsigned char)fname[0])) {
+            /* `Status.Request`: a member type named through its owner */
+            const char *nested =
+                cbm_arena_sprintf(ctx->arena, "%s.%s", recv->data.named.qualified_name, fname);
+            if (nested && cbm_registry_lookup_type(ctx->registry, nested))
+                return cbm_type_named(ctx->arena, nested);
+        }
+        const CBMRegisteredType *rt =
+            static_ref ? cbm_registry_lookup_type(ctx->registry, recv->data.named.qualified_name)
+                       : NULL;
+        if (rt && rt->is_enum)
+            return recv;
+    }
+
     /* Last resort: if receiver is `this` or an unresolved identifier, fall
      * back to scope chain by name. */
     if (!ts_node_is_null(obj)) {
@@ -2005,7 +2042,39 @@ static const CBMRegisteredFunc *java_lookup_method_str(JavaLSPContext *ctx, cons
             cur = NULL;
         }
     }
-    return fallback;
+    /* Not on the first-supertype chain: every other supertype, breadth first
+     * (`WritableChannel extends WritableByteChannel, ChecksumWriter` declares
+     * putChecksum on its second; a class's interfaces declare defaults). */
+    const char *local[JAVA_TYPE_QUEUE_LOCAL] = {0};
+    JavaTypeQueue q = {.items = local, .cap = JAVA_TYPE_QUEUE_LOCAL};
+    java_type_queue_push(ctx->arena, &q, class_qn);
+    const CBMRegisteredFunc *found = NULL;
+    for (int head = 0; head < q.count && head < 256 && !found; head++) {
+        CBM_LSP_WORK(1);
+        const char *t = q.items[head];
+        if (head > 0) {
+            const CBMRegisteredFunc *m =
+                cbm_registry_lookup_method_by_args(ctx->registry, t, method_name, arg_count);
+            if (!m) {
+                const CBMRegisteredFunc *byname =
+                    cbm_registry_lookup_method(ctx->registry, t, method_name);
+                if (byname && java_func_takes(byname, arg_count))
+                    m = byname;
+            }
+            if (m && java_func_takes(m, arg_count) &&
+                (!str_args || java_func_accepts_strings(ctx, m, str_args))) {
+                found = m;
+                break;
+            }
+            if (!fallback)
+                fallback = m ? m : cbm_registry_lookup_method(ctx->registry, t, method_name);
+        }
+        const CBMRegisteredType *rt = cbm_registry_lookup_type(ctx->registry, t);
+        for (int k = 0; rt && rt->embedded_types && rt->embedded_types[k]; k++)
+            java_type_queue_push(ctx->arena, &q, rt->embedded_types[k]);
+    }
+    cbm_ht_free(q.seen); /* NULL-safe */
+    return found ? found : fallback;
 }
 
 /* A type declared in the project: the cross registrar and the own-file pass
@@ -2207,7 +2276,82 @@ static const CBMType *java_identity_generic(JavaLSPContext *ctx, TSNode node, TS
     return (t && !cbm_type_is_unknown(t)) ? t : NULL;
 }
 
+/* `<T> T m(..., Class<T> type, ...)` called with `X.class` is an X:
+ * `mock(Foo.class)`, `resolveDependency(Foo.class)`, `readValue(in, Foo.class)`,
+ * `assertThrows(FooException.class, ...)`. Asked only when the call's type is
+ * otherwise unknown. A project method qualifies when its parameter at the
+ * class literal is a Class whose type argument did not resolve (a type
+ * variable); a method the registry does not hold, by a few library names. */
+static const char *const JAVA_CLASS_ARG_GENERICS[] = {
+    "mock", "spy", "assertThrows", "assertThrowsExactly", "assertInstanceOf",
+    "catchThrowableOfType", "readValue", "convertValue", "treeToValue", "getBean",
+    "unwrap", "cast", NULL};
+
+static const CBMType *java_class_arg_generic(JavaLSPContext *ctx, TSNode node) {
+    TSNode args = ts_node_child_by_field_name(node, "arguments", 9);
+    if (ts_node_is_null(args))
+        return NULL;
+    uint32_t n = ts_node_named_child_count(args);
+    int lit = -1;
+    for (uint32_t i = 0; i < n && i < 16; i++) {
+        if (strcmp(ts_node_type(ts_node_named_child(args, i)), "class_literal") == 0) {
+            if (lit >= 0)
+                return NULL; /* two class literals: which one is T? */
+            lit = (int)i;
+        }
+    }
+    if (lit < 0)
+        return NULL;
+    TSNode cl = ts_node_named_child(args, (uint32_t)lit);
+    if (ts_node_named_child_count(cl) < 1)
+        return NULL;
+    TSNode tn = ts_node_named_child(cl, 0);
+    if (!java_is_type_node_kind(ts_node_type(tn)))
+        return NULL;
+    const CBMType *t = java_parse_type_node(ctx, tn);
+    if (!t || cbm_type_is_unknown(t) || t->kind != CBM_TYPE_NAMED)
+        return NULL;
+    const CBMType *recv = NULL;
+    const CBMRegisteredFunc *f = lookup_method_for_call(ctx, node, &recv);
+    if (f) {
+        if (!f->signature || f->signature->kind != CBM_TYPE_FUNC ||
+            !f->signature->data.func.param_types)
+            return NULL;
+        int pc = 0;
+        while (f->signature->data.func.param_types[pc])
+            pc++;
+        if (lit >= pc)
+            return NULL;
+        const CBMType *pt = f->signature->data.func.param_types[lit];
+        if (!pt || pt->kind != CBM_TYPE_TEMPLATE || !pt->data.template_type.template_name ||
+            strcmp(pt->data.template_type.template_name, "java.lang.Class") != 0 ||
+            pt->data.template_type.arg_count != 1 ||
+            !cbm_type_is_unknown(pt->data.template_type.template_args[0]))
+            return NULL;
+        return t;
+    }
+    TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
+    char *mname = ts_node_is_null(name_node) ? NULL : java_node_text(ctx, name_node);
+    if (!mname)
+        return NULL;
+    for (int i = 0; JAVA_CLASS_ARG_GENERICS[i]; i++) {
+        if (strcmp(JAVA_CLASS_ARG_GENERICS[i], mname) == 0)
+            return t;
+    }
+    return NULL;
+}
+
+static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode node);
+
 static const CBMType *eval_method_invocation(JavaLSPContext *ctx, TSNode node) {
+    const CBMType *t = eval_method_invocation_inner(ctx, node);
+    if (t && !cbm_type_is_unknown(t))
+        return t;
+    const CBMType *c = java_class_arg_generic(ctx, node);
+    return c ? c : t;
+}
+
+static const CBMType *eval_method_invocation_inner(JavaLSPContext *ctx, TSNode node) {
     TSNode obj = ts_node_child_by_field_name(node, "object", 6);
     TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
     if (ts_node_is_null(name_node))
@@ -3828,7 +3972,7 @@ static const CBMType *propagate_template(CBMArena *a, const char *recv_qn, const
 static bool java_bind_project_sam(JavaLSPContext *ctx, TSNode lambda, const char *fi_qn,
                                   const CBMType *const *fi_targs, int fi_targ_count) {
     const CBMRegisteredType *rt = cbm_registry_lookup_type(ctx->registry, fi_qn);
-    if (!rt || !rt->is_interface || !rt->method_qns)
+    if (rt && !rt->is_interface)
         return false;
     TSNode params_node = ts_node_child_by_field_name(lambda, "parameters", 10);
     TSNode body_node = ts_node_child_by_field_name(lambda, "body", 4);
@@ -3859,24 +4003,47 @@ static bool java_bind_project_sam(JavaLSPContext *ctx, TSNode lambda, const char
             }
         }
     }
+    /* The interface's methods: the registry types keep no method list here,
+     * so enumerate `fi_qn.*` functions through every registry layer. */
     const CBMRegisteredFunc *sam = NULL;
     const char *sam_name = NULL;
-    for (int i = 0; rt->method_qns[i]; i++) {
-        const CBMRegisteredFunc *f =
-            cbm_registry_lookup_method(ctx->registry, fi_qn, rt->method_names[i]);
-        if (!f || !f->signature || f->signature->kind != CBM_TYPE_FUNC)
+    bool ambiguous = false;
+    size_t fl = strlen(fi_qn);
+    char *prefix = (char *)cbm_arena_alloc(ctx->arena, fl + 2);
+    if (!prefix)
+        return false;
+    memcpy(prefix, fi_qn, fl);
+    prefix[fl] = '.';
+    prefix[fl + 1] = '\0';
+    CBMArena scratch;
+    cbm_arena_init(&scratch);
+    for (const CBMTypeRegistry *reg = ctx->registry; reg && !ambiguous; reg = reg->fallback) {
+        CBMQNPrefixIter it;
+        if (!cbm_registry_funcs_with_qn_prefix(reg, prefix, true, &scratch, &it))
             continue;
-        int pc = 0;
-        while (f->signature->data.func.param_types && f->signature->data.func.param_types[pc])
-            pc++;
-        if (pc != np)
-            continue;
-        if (sam_name && strcmp(sam_name, rt->method_names[i]) != 0)
-            return false;                 /* two candidates: not a functional interface */
-        sam = f;
-        sam_name = rt->method_names[i];
+        for (int fi = cbm_qn_prefix_iter_next(&it); fi >= 0; fi = cbm_qn_prefix_iter_next(&it)) {
+            CBM_LSP_WORK(1);
+            const CBMRegisteredFunc *f = &reg->funcs[fi];
+            if (!f->signature || f->signature->kind != CBM_TYPE_FUNC)
+                continue;
+            int pc = 0;
+            while (f->signature->data.func.param_types && f->signature->data.func.param_types[pc])
+                pc++;
+            if (pc != np)
+                continue;
+            const char *nm = f->qualified_name + fl + 1;
+            if (sam_name && strcmp(sam_name, nm) != 0) {
+                ambiguous = true; /* two candidates: not a functional interface */
+                break;
+            }
+            if (!sam) {
+                sam = f;
+                sam_name = nm;
+            }
+        }
     }
-    if (!sam)
+    cbm_arena_destroy(&scratch);
+    if (!sam || ambiguous)
         return false;
     CBMScope *saved = ctx->current_scope;
     ctx->current_scope = cbm_scope_push(ctx->arena, saved);
@@ -3892,7 +4059,7 @@ static bool java_bind_project_sam(JavaLSPContext *ctx, TSNode lambda, const char
                              : pt && pt->kind == CBM_TYPE_NAMED && !strchr(pt->data.named.qualified_name, '.')
                                  ? pt->data.named.qualified_name
                                  : NULL;
-            if (tv && rt->type_param_names) {
+            if (tv && rt && rt->type_param_names) {
                 for (int k = 0; rt->type_param_names[k]; k++) {
                     if (strcmp(rt->type_param_names[k], tv) == 0) {
                         pt = k < fi_targ_count ? fi_targs[k] : NULL;
@@ -5028,6 +5195,88 @@ static const CBMType *java_local_return_by_scope(JavaLSPContext *ctx, const CBMD
     return qn ? cbm_type_named(ctx->arena, qn) : NULL;
 }
 
+/* A declared type text read in the file's scope (imports, package, nested
+ * types), generics included: `ThrowingConsumer<Transaction, Exception>` with
+ * both names imported. UNKNOWN where a name does not resolve. */
+static const CBMType *java_type_text_by_scope(JavaLSPContext *ctx, const char *text, int depth) {
+    if (!text || !text[0] || depth > 4)
+        return cbm_type_unknown();
+    while (*text == ' ')
+        text++;
+    if (strncmp(text, "? extends ", 10) == 0)
+        text += 10;
+    else if (strncmp(text, "? super ", 8) == 0)
+        text += 8;
+    int dim = 0;
+    const char *no_arr = unwrap_array_text(ctx->arena, text, &dim);
+    const char *no_gen = strip_generics(ctx->arena, no_arr);
+    const char *inner = java_generic_args_inner(ctx->arena, no_arr);
+    if (!no_gen || !no_gen[0] || strcmp(no_gen, "?") == 0)
+        return cbm_type_unknown();
+    const CBMType *base = NULL;
+    if (is_java_primitive(no_gen)) {
+        base = cbm_type_builtin(ctx->arena, no_gen);
+    } else {
+        const char *qn = java_resolve_type_name(ctx, no_gen);
+        if (!qn)
+            return cbm_type_unknown();
+        base = cbm_type_named(ctx->arena, qn);
+    }
+    if (inner && base->kind == CBM_TYPE_NAMED) {
+        int gc = 0;
+        const char **arg_strs = split_generic_args(ctx->arena, inner, &gc);
+        if (arg_strs && gc > 0) {
+            const CBMType **gargs =
+                (const CBMType **)cbm_arena_alloc(ctx->arena, (size_t)(gc + 1) * sizeof(*gargs));
+            if (gargs) {
+                for (int i = 0; i < gc; i++)
+                    gargs[i] = java_type_text_by_scope(ctx, arg_strs[i], depth + 1);
+                gargs[gc] = NULL;
+                base = cbm_type_template(ctx->arena, base->data.named.qualified_name, gargs, gc);
+            }
+        }
+    }
+    while (dim-- > 0)
+        base = cbm_type_slice(ctx->arena, base);
+    return base;
+}
+
+/* As java_fix_local_returns, for parameters: a parameter whose declared type
+ * names an imported type (`inTx(ThrowingConsumer<Transaction, Exception> c)`)
+ * came out UNKNOWN, so a lambda passed to it had no parameter types. */
+static const CBMType *java_fix_local_params(JavaLSPContext *ctx, const CBMDefinition *d,
+                                            const CBMType *sig) {
+    const CBMType *const *pts = sig->data.func.param_types;
+    if (!pts || !d->signature_param_types || d->signature_param_count <= 0)
+        return NULL;
+    int pc = 0;
+    while (pts[pc])
+        pc++;
+    if (pc != d->signature_param_count)
+        return NULL;
+    const CBMType **fixed = NULL;
+    for (int j = 0; j < pc; j++) {
+        if (!cbm_type_is_unknown(pts[j]))
+            continue;
+        const char *text = d->signature_param_types[j];
+        if (!text || !text[0] || strcmp(text, "?") == 0)
+            continue;
+        const CBMType *t = java_type_text_by_scope(ctx, text, 0);
+        if (cbm_type_is_unknown(t))
+            continue;
+        if (!fixed) {
+            fixed = (const CBMType **)cbm_arena_alloc(ctx->arena, (size_t)(pc + 1) * sizeof(*fixed));
+            if (!fixed)
+                return NULL;
+            memcpy(fixed, pts, (size_t)(pc + 1) * sizeof(*fixed));
+        }
+        fixed[j] = t;
+    }
+    return fixed ? cbm_type_func(ctx->arena, sig->data.func.param_names, fixed,
+                                 sig->data.func.return_types)
+                 : NULL;
+}
+
 static void java_fix_local_returns(JavaLSPContext *ctx, CBMTypeRegistry *reg,
                                    const CBMFileResult *result) {
     if (!reg || !result)
@@ -5037,11 +5286,26 @@ static void java_fix_local_returns(JavaLSPContext *ctx, CBMTypeRegistry *reg,
         if (!f->signature || f->signature->kind != CBM_TYPE_FUNC)
             continue;
         const CBMType *const *rets = f->signature->data.func.return_types;
-        if (!rets || !rets[0] || !cbm_type_is_unknown(rets[0]))
+        bool ret_unknown = rets && rets[0] && cbm_type_is_unknown(rets[0]);
+        bool param_unknown = false;
+        for (int j = 0; f->signature->data.func.param_types &&
+                        f->signature->data.func.param_types[j];
+             j++) {
+            if (cbm_type_is_unknown(f->signature->data.func.param_types[j]))
+                param_unknown = true;
+        }
+        if (!ret_unknown && !param_unknown)
             continue;
         for (int k = 0; k < result->defs.count; k++) {
             const CBMDefinition *d = &result->defs.items[k];
             if (!d->qualified_name || strcmp(d->qualified_name, f->qualified_name) != 0)
+                continue;
+            if (param_unknown) {
+                const CBMType *ns = java_fix_local_params(ctx, d, f->signature);
+                if (ns)
+                    f->signature = ns;
+            }
+            if (!ret_unknown)
                 continue;
             const CBMType *t = java_local_return_by_scope(ctx, d);
             if (!t)
@@ -5080,6 +5344,7 @@ static void register_local_func_or_type_from_file(JavaLSPContext *ctx, CBMTypeRe
         stub.qualified_name = d->qualified_name;
         stub.short_name = d->name;
         stub.is_interface = (strcmp(d->label, "Interface") == 0);
+        stub.is_enum = (strcmp(d->label, "Enum") == 0);
         stub.namespace_qn = (ctx->package_name && ctx->package_name[0]) ? ctx->package_name
                             : (module_qn && module_qn[0])               ? module_qn
                                                                         : d->qualified_name;
@@ -5718,6 +5983,7 @@ static void java_register_types(CBMArena *arena, CBMTypeRegistry *reg, const CBM
         rt.qualified_name = d->qualified_name;
         rt.short_name = d->short_name;
         rt.is_interface = (strcmp(d->label, "Interface") == 0) || d->is_interface;
+        rt.is_enum = strcmp(d->label, "Enum") == 0;
         /* Project marker (java_is_project_type) and the package that
          * qualifies the type's own member signatures. */
         rt.namespace_qn = (d->namespace_name && d->namespace_name[0]) ? d->namespace_name

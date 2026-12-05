@@ -307,3 +307,21 @@ Read this first after a context compaction.
 - props3: graph 0,0; hook 0,0 (hook msgs 1,1). All misses of rounds 1-2 gone.
 - Next: lambdas passed to project functional interfaces (ThrowingConsumer).
 
+- Project-SAM lambdas: 94.52 -> 94.55% (committed, small).
+- Bucketing the 11,304 missed Java calls to project methods (scratchpad
+  b/bucket.py, b/ident.py): 60% `x.m()` on a plain name; of those 34% have a
+  written type (should be easy), 28% lambda params, 20% `var x = ...`.
+- Written-type misses: lookup walked only embedded_types[0]. BFS over other
+  supertypes: calls 94.55 -> 95.16%, confirmed 98.41%.
+- Project SAM barely fired: registry types have no method_qns in the
+  resolver passes (now QN prefix index), and own-file method params with
+  imported types were UNKNOWN (now re-read in file scope, like returns).
+  Calls 95.16 -> 95.28%, confirmed 98.44%. Misses 11,304 -> 9,462.
+- Next candidates: generic static method inference (Iterables.forEach),
+  inherited JDK type variables, `var x = ...` locals (~900).
+- X.class generic returns (mock, resolveDependency, readValue, assertThrows):
+  95.28 -> 95.68%, misses 9,462 -> 8,457.
+- Enum constants + Owner.Member nested types (is_enum flag on registry
+  types): 95.68 -> 95.85%, confirmed 98.52%. Indexer 46 s.
+- Open: interface constants (fold only takes Class owners), `fixture.tx`
+  in neo4j (repro of field-of-field works; something narrower).
