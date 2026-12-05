@@ -966,6 +966,47 @@ class Exporter:
                 seen.add(('READS', src, fld))
                 st['reads_from_bare_name'] += 1
                 self.add_rel('READS', src, fld)
+            # Recursion and delegation between overloads (`fmt(b) { return fmt(b, true); }`):
+            # overloads share one node, so the call is a self-loop, which the indexer drops.
+            # An unqualified or this-qualified call of the method's own name inside the body
+            # of one of its declarations (each overload's own span, from `variants`).
+            vspans = []
+            for a, b, nid in spans:
+                var = N[nid][6].get('variants') or []
+                got = [(v.get('start_line'), v.get('end_line'), nid) for v in var
+                       if v.get('start_line') and v.get('end_line')
+                       and (v.get('file_path') or path) == path]
+                vspans += got or [(a, b, nid)]
+            vspans.sort(key=lambda x: x[1] - x[0])
+            self_lines = defaultdict(set)
+            for a, b, nid in vspans:
+                name = N[nid][1]
+                if not name or name[:1].isupper():
+                    continue
+                lo = line_starts[a - 1] if a - 1 < len(line_starts) else len(text)
+                hi = line_starts[b] if b < len(line_starts) else len(text)
+                brace = text.find('{', lo, hi)
+                if brace < 0:
+                    continue
+                for m in re.finditer(r'(?<![\w$:.])(?:this\s*\.\s*)?' + re.escape(name) + r'\s*\(',
+                                     text[brace:hi]):
+                    st0 = brace + m.start()
+                    if not m.group(0).startswith('this'):
+                        before = text[max(0, st0 - 40):st0].rstrip()
+                        w = re.search(r'([\w>\]]+)$', before)
+                        if w and w.group(1) not in JAVA_NOT_TYPE:
+                            continue                         # a declaration `void name(`
+                    elif st0 > 0 and text[st0 - 1] == '.':
+                        continue
+                    line = bisect.bisect_right(line_starts, st0)
+                    inner = next((n for a2, b2, n in vspans if a2 <= line <= b2), None)
+                    if inner == nid:
+                        self_lines[nid].add(line)
+            for nid, ls in self_lines.items():
+                ls = sorted(ls)
+                st['invokes_self_from_source'] += 1
+                self.add_rel('INVOKES', nid, nid, line=ls[0], lines=ls[:200], confidence=0.9,
+                             strategy='self_call')
             # Writes: `this.f = ...`, `f = ...`, `f += ...`, `f++`, `--f` (bare ones as for reads)
             for m in RE_FIELD_WRITE.finditer(text):
                 this, name = m.group(1) or m.group(3), m.group(2) or m.group(4)

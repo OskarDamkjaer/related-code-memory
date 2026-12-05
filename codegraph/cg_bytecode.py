@@ -862,10 +862,10 @@ def merge(ex, classes):
                                 callee, op = find_member(sc, rn)
                                 todo += supers.get(sc, ())
                     if op == 'INVOKES':
-                        # one overload delegating to another is a call the single
-                        # Method node would otherwise hide
+                        # one overload delegating to another, or recursion: a call
+                        # the single Method node would otherwise hide
                         put('INVOKES', src, callee, line, readable(rd, rn), rc,
-                            loop=rn == name and rd != m['desc'])
+                            loop=rn == name)      # recursion too
                     elif op is not None:                          # property accessor
                         if kind.get(src) == 'method':
                             put(op, src, callee)
