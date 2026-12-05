@@ -389,3 +389,12 @@ Read this first after a context compaction.
 - Scala partial parses: 49 neo4j files with error ranges; minimizing the
   trigger in StatisticsBackedLogicalPlanningConfiguration.scala
   (scratchpad ddscala.py).
+- Scala callees without a source node (137,828): inline accessors mapped
+  (landed, -4,321); package objects as types on branch
+  claude/scala-package-objects-wip (-6,423 more, Java supertype drop not
+  explained yet); a grammar bug behind about 7,900 more, fix needs the
+  tree-sitter CLI (asked the user). Found a duplicate-FQN bug
+  (ImportCommandTest), in IDEAS.
+- Stopped here on the user's request (low on usage). New ideas written:
+  Rust rewrite of the export, JVM-based front end. The neo4j checkout's
+  index may be from an interrupted run: re-index before measuring.

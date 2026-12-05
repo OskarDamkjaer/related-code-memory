@@ -114,3 +114,38 @@ First step: with that OK, parse the 43 files with the upstream grammar
 (scratchpad tsh/main2.c prints ERROR ranges) and count error lines; if
 lower, vendor it, check node types the Scala extractor uses still exist,
 and compare `source_accuracy` for Scala.
+
+## Rewrite the export and merge in Rust
+
+The rebuild on neo4j is 85 s after the Python tuning (FINDINGS, "Rebuild
+speed"): 19 s indexer, about 60 s export (mapping pass, bytecode merge,
+CSV writing), 24 s import. Peak memory of the export is 3.6 GB, mostly
+Python objects for the bytecode data and the node maps. Further Python
+tuning gives little: the remaining time is spread over dict lookups and
+string handling. A Rust (or C, next to the indexer) export would read the
+indexer's SQLite and the javap cache directly, keep strings interned and
+write the import CSVs in one pass.
+
+First step: port only the bytecode merge (cg_bytecode.py), the largest and
+most self-contained part, behind the same input and output (the export's
+node and edge rows in, rows plus stats out), and check the merge counters
+match the Python ones exactly on neo4j. Delta refresh (IDEAS, "Refresh")
+would be easier to build into the new code than into the Python.
+
+## A JVM-based front end
+
+Tree-sitter plus a hand-written resolver is near its ceiling for Java
+(95.9% of calls found) and far below it for Scala (38%), and every gap
+left needs types: generic inference, implicits, parameterless members,
+overload choice. The compilers already compute all of this. A front end
+on the JVM could use javac's Tree API / `JavacTask` with attribution for
+Java, the Scala 3 compiler (or SemanticDB, see above) for Scala and the
+Kotlin compiler's analysis API for Kotlin, and emit the same node and edge
+rows the export writes today. Cost: it needs the build's classpath (Maven
+or Gradle resolution) and a JVM, and is slower than tree-sitter on a
+cold run; tree-sitter stays as the fallback for projects that do not build.
+
+First step: a javac plugin or `JavacTask` program that attributes one neo4j
+module and writes CALLS rows with declaring class and descriptor, and
+compare it with the bytecode merge for that module (it should be close to
+100% confirmed and also cover lambdas and code that is inlined away).
