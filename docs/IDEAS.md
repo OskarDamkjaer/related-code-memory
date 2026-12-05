@@ -20,9 +20,10 @@ None open.
 
 ### Java from source: the last 6% of calls, field access
 
-Calls from source are now 92.2% found / 98.1% confirmed by the merge
-counters (FINDINGS, "Return types of a file's own methods" and "Inherited
-overloads with another argument count"); field reads 83%, writes 78%. The
+Calls from source are now 93.0% found / 98.2% confirmed by the merge
+counters (FINDINGS, "Return types of a file's own methods", "Inherited
+overloads with another argument count", "Field access from source");
+field reads 94.1% / 95.1%, writes 90.2% / 98.8%. The
 misses are bucketed (LOG item 15); done: own-file return types, Mockito
 identity generics, pattern variables, constructor calls from `new`,
 inherited overloads by argument count. Lambda parameters on the call's line are only 840 calls

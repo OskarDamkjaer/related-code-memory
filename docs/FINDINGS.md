@@ -9,8 +9,9 @@ number changed over the rounds, the earlier value is kept and marked as such.
 
 - Relate holds neo4j/neo4j (13k files, 71k commits) as 380k nodes and 2.7M
   relationships, built in about 2 minutes and queried in milliseconds.
-- Java from source: inheritance 99.7% found at 100% right, calls 94% at 96%,
-  field reads 83%, writes 78%. With class files merged in, calls are the compiler's.
+- Java from source, against the compiler on neo4j: inheritance 99.7% found at
+  100% right, calls 93% at 98%, field reads 94% at 95%, writes 90% at 99%.
+  With class files merged in, calls are the compiler's.
 - Kotlin and Scala from source: half of the calls or fewer, many of them
   wrong for Scala. With class files, 94 to 99% of compiled calls map to source.
 - With a shell, agents answered as well without the graph as with it, on
@@ -497,6 +498,59 @@ neo4j with bytecode, one run: Java calls found 91.9% -> 92.2% (+1,505
 compiler calls found), confirmed 97.8% -> 98.1%. `lsp_inherited_dispatch`
 +839 edges at 100% confirmed; `lsp_type_dispatch` confirmed 99.2% -> 99.6%
 (wrong overloads gone).
+
+### Field access from source, and three resolver gaps (2026-12-05)
+
+neo4j with bytecode, one run each, Java, found / confirmed against the
+compiler:
+
+| Change | calls | reads | writes |
+|---|---|---|---|
+| before | 92.2 / 98.1 | 82.7 / 83.4 | 78.1 / 98.5 |
+| reads of compile-time constants not counted | | 82.7 / 94.6 | |
+| bounded type variables, anonymous-class callers | 93.0 / 98.2 | 83.0 / 94.6 | 78.2 / 98.6 |
+| bare field reads from source | | 94.1 / 95.1 | |
+| field writes from source | | | 90.2 / 98.8 |
+
+- **Inlined constants.** javac copies a compile-time constant (`static final
+  int X = 3`, and `final` instance fields with a constant initializer) into
+  every reader, so the class files have no read of it. 12,208 source READS
+  were counted as wrong for that reason. The merge now reads `ConstantValue`
+  from javap and labels them `origin: inlined`; the accuracy measure leaves
+  them out. A measurement fix: the graph did not change.
+- **`this.f` and a local of the same name.** `Relationship relationship =
+  relationship(id); this.relationship.properties(...)`: the resolver looked
+  `this.relationship` up from the current scope and found the local. It now
+  looks in the class's scope frame first. Rare (no visible change in the
+  totals), but it was the call 3 of 4 agents missed in the props task.
+- **Bounded type variables.** `class StoreScanChunk<T extends
+  StorageEntityCursor>` and `record.properties(...)` on a `T record`: the
+  resolver had no type for `T`. Class and method type parameters are now in
+  scope with their first bound, as erasure does. Two of the remaining misses
+  in the props task were of this shape.
+- **Anonymous classes.** Code in `new Runnable() { public void run() {...} }`
+  inside a method was given to `Outer.run`, which has no node, so the edge
+  fell back to the class and the LSP pass (which names the enclosing method)
+  did not join: such calls were name matches on the class. They now belong to
+  the enclosing method, as in the class files. Inside a field initializer
+  nothing changed.
+- **Bare field reads.** `return extensions;`, `reader.close()` on a field:
+  the indexer binds a bare name project-wide and gives up on common names
+  (`random`, `reader`, `path`), and the export dropped many of the rest as
+  not in scope. A source scan in the export now adds a read for every bare
+  identifier that names a field in scope (own type, supertypes, outer types)
+  or a statically imported field, unless the method declares a local,
+  parameter or lambda parameter of that name. 12,073 edges, of which 11,914
+  the compiler has (about 230 more are inlined constants); unconfirmed reads
+  did not grow. 16,077 candidates were skipped as declared locally.
+- **Field writes.** The same scan for `this.f = ...`, `f = ...`, `f += ...`,
+  `f++`: 2,631 edges. Of the writes still missing, a quarter (sample of 300)
+  are field initializers, which the compiler writes in the constructor; the
+  source has nothing in the constructor to point at.
+
+What is left in reads (sample of 400 before the scan): reads through a
+variable of another type (`node.id`, 15%), which the export drops because
+the indexer loses the receiver.
 
 ### Synthetic grep-hard tasks at HEAD (2026-12-05)
 
@@ -1379,10 +1433,11 @@ indexer binary changed and starts from scratch.
 
 - Overloads are one `Method` node; self-calls and delegation between
   overloads are invisible.
-- About 6% of Java calls are missing from source, mostly calls on
+- About 7% of Java calls are missing from source, mostly calls on
   intermediate results whose type the resolver cannot work out.
-- Field access is 78 to 83% complete. Record components and many constants
-  are not `Field` nodes.
+- Field access from source: reads 94%, writes 90% of what the compiler
+  emits. Writes from field initializers (the compiler puts them in the
+  constructor) and reads through a variable of another type are the rest.
 - Scala and Kotlin from source alone: about half the calls or fewer, see
   round two. Use bytecode for those.
 - No reflection or dependency injection. Without bytecode also no generated

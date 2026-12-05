@@ -286,3 +286,18 @@ Read this first after a context compaction.
   to a same-named local. Fixed in java_lsp.c (class_scope). Hook now also
   fires on Bash writes (git diff against the indexed commit). Neo4j
   accuracy rerun running; then a props rerun with the hook.
+- props rerun (props2, after the this.field fix and Bash-aware hook): graph
+  1,1; hook 0,1; hook messages 1 and 2. Line 365 missed by none. Misses now:
+  calls on `T record` / `CURSOR cursor` (bounded type variables) and one
+  missing import.
+
+## 19. Field access and resolver gaps (2026-12-05)
+
+- Inlined constants: 12,208 READS counted wrong; origin inlined now. Reads
+  confirmed 83 -> 95%.
+- Bounded type variables + anonymous-class callers (indexer): calls 92.2 ->
+  93.0% found.
+- Bare field reads (export scan): reads found 83.0 -> 94.1%.
+- Field writes (export scan): writes found 78.2 -> 90.2%.
+- Details in FINDINGS "Field access from source, and three resolver gaps".
+
