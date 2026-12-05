@@ -331,3 +331,4 @@ Read this first after a context compaction.
 - Record components as fields: 96.06 -> 96.10%, misses 7,286.
 - Drop Java suffix_match < 0.2 confidence: found 96.10 -> 95.79%, confirmed 98.51 -> 99.24%.
 - Merge: anonymous subclass ctor call at creation site: lsp_constructor 97.7 -> 99.9%, calls confirmed 99.38%.
+- Field initializer writes (ctors / type for default ctor; merge records default-ctor puts): writes found 90.2 -> 96.9%, confirmed 99.0%.

@@ -62,6 +62,7 @@ RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\
 # a bare identifier that is read: not after `.`/`::`/`@`, not a call, not assigned
 # (`x = ...`, `x += ...`, `x++`), not a `case X` label
 # below this indexer confidence a Java suffix_match guess is dropped (FINDINGS)
+RE_ANNOTATION = re.compile(r'@[\w.]+(?:\s*\([^)]*\))?')
 LOW_GUESS = 0.2
 RE_BARE_NAME = re.compile(
     r'(?<![\w.$@:])(?<!case )(?<!::)([A-Za-z_]\w*)\b(?!\s*(?:\(|[-+*/%&|^]?=[^=]|\+\+|--|::|\.class\b))')
@@ -935,6 +936,17 @@ class Exporter:
                 by_file[N[nid][3]].append((N[nid][4], N[nid][5], nid))
             if k == 'method' and N[nid][1] == 'close' and self.parent.get(nid) is not None:
                 close_of.setdefault(self.parent[nid], nid)
+        # instance field initializers run in every constructor of the type
+        ctors_of = defaultdict(list)
+        fields_in_file = defaultdict(list)
+        for nid, k in self.kind.items():
+            p0 = self.parent.get(nid)
+            if p0 is None:
+                continue
+            if k == 'method' and N[nid][1] == N[p0][1]:
+                ctors_of[p0].append(nid)
+            elif k == 'field' and N[nid][4]:
+                fields_in_file[N[nid][3]].append(nid)
         for path, fi in self.files.items():
             if fi.lang != 'Java' or path not in by_file:
                 continue
@@ -1113,6 +1125,27 @@ class Exporter:
                 seen.add(('WRITES', src, fld))
                 st['writes_from_source_scan'] += 1
                 self.add_rel('WRITES', src, fld)
+            # `private final LongAdder hits = new LongAdder();`: javac writes the field in
+            # every constructor (the type itself when it declares none: its default one)
+            for fid in fields_in_file.get(path, ()):
+                owner = self.parent.get(fid)
+                a = N[fid][4]
+                if owner is None or a - 1 >= len(line_starts) or N[owner][0] == 'Interface':
+                    continue
+                lo = line_starts[a - 1]
+                semi = text.find(';', lo)
+                if semi < 0:
+                    continue
+                decl = RE_ANNOTATION.sub(' ', text[lo:semi])
+                if re.search(r'\bstatic\b', decl) or \
+                        not re.search(r'(?<![\w$])' + re.escape(N[fid][1]) + r'\s*=(?!=)', decl):
+                    continue
+                for c0 in ctors_of.get(owner) or [owner]:
+                    if ('WRITES', c0, fid) in seen:
+                        continue
+                    seen.add(('WRITES', c0, fid))
+                    st['writes_from_field_initializer'] += 1
+                    self.add_rel('WRITES', c0, fid)
 
     def resolve_missing_supertypes(self):
         """The indexer stores declared supertypes by name (base_classes) but only links

@@ -658,6 +658,16 @@ each, Java calls found / confirmed:
   enclosing method looked unconfirmed. The merge now adds that call where
   the anonymous class is created. `lsp_constructor` confirmed 97.7 ->
   99.9%; Java calls confirmed 99.24 -> 99.38%.
+- **Field initializers.** `private final LongAdder hits = new LongAdder();`
+  is a write javac puts in every constructor: 1,470 of the 2,160 missed
+  writes were in constructors. The export now adds WRITES from each
+  constructor of the type to each instance field declared with an
+  initializer, or from the type when it declares no constructor; the merge
+  in turn records the default constructor's writes against the type (it
+  only recorded field access from methods). Java writes found 90.2 ->
+  96.9%, confirmed 98.8 -> 99.0%; the compiler count grew 21,989 -> 24,207
+  with the default constructors. Static initializers are left out: a
+  compile-time constant has no write, so the comparison would be noise.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which

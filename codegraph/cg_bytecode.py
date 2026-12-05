@@ -899,7 +899,10 @@ def merge(ex, classes):
                     if f is None and dt is not None:              # Kotlin: companion state
                         ct = cls_by.get(canon(d) + '.Companion')  # lives in the outer class
                         f = fields_of[ct].get(rn) if ct is not None else None
-                    if f is not None and kind.get(src) == 'method':
+                    if f is not None and (kind.get(src) == 'method'
+                                          or (name == '<init>' and op != 'get')):
+                        # a default constructor (no source node: the type) writes the
+                        # fields whose declarations initialise them
                         put('READS' if op == 'get' else 'WRITES', src, f)
 
     # indexer edges out of compiled code that the compiler did not confirm
