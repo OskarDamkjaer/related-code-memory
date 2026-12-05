@@ -77,6 +77,11 @@ update updated add remove result min max minBy maxBy sum count indexOf iterator 
 concat equals hashCode toString asScala asJava withFilter transform keys values keySet
 mapValues view apply unapply andThen compose getClass isInstanceOf asInstanceOf startsWith
 endsWith split trim length append prepend clear subsetOf union intersect diff'''.split())
+# ... that Scala code also calls without a receiver dot (`a union b`, `xs contains x`) or on
+# the enclosing case class (`copy(..)`)
+SCALA_INFIX_NAMES = {'copy', 'map', 'foreach', 'filter', 'contains', 'union', 'intersect',
+                     'diff', 'subsetOf', 'zip', 'min', 'max', 'getOrElse', 'orElse', 'exists',
+                     'forall'}
 RE_BARE_NAME = re.compile(
     r'(?<![\w.$@:])(?<!case )(?<!::)([A-Za-z_]\w*)\b(?!\s*(?:\(|[-+*/%&|^]?=[^=]|\+\+|--|::|\.class\b))')
 # a field assignment or increment: `[this.]name op= `, `name++`, `--name` (groups 1/3:
@@ -774,7 +779,7 @@ class Exporter:
                             name = N[t][1] or ''
                             op = not re.search(r'[A-Za-z0-9_]', name)
                             lib = name in SCALA_LIBRARY_NAMES and (
-                                '.' in callee or name in ('copy', 'map', 'foreach', 'filter'))
+                                '.' in callee or name in SCALA_INFIX_NAMES)
                             if op or lib:
                                 st['dropped_scala_library_name_guess'] += 1
                                 self.debug_drop('dropped_scala_library_name_guess', s, t, p)
