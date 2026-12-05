@@ -1901,7 +1901,8 @@ class Exporter:
                         elif isinstance(v, bool):
                             v = 'true' if v else 'false'
                         elif isinstance(v, str):
-                            v = RE_WS.sub(' ', v)
+                            if not v.isprintable() or '  ' in v:  # any whitespace but ' '
+                                v = RE_WS.sub(' ', v)
                         row.append(v)
                     wr.writerow(row)
                     n += 1

@@ -311,11 +311,17 @@ def cmd_index(argv):
     elif a.bytecode is None:
         log('no class files found (target/classes, build/classes). Build the project first '
             '(mvn package, gradle assemble) for a complete graph; Kotlin and Scala need it.')
+    # The export builds millions of small objects that live until it ends, and the
+    # cyclic collector rescans them again and again: on neo4j it cost about a third
+    # of the export. Little of it forms cycles, so collect once afterwards instead.
+    import gc
+    gc.disable()
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
                             max_commits=a.max_commits, min_cochange=a.min_cochange,
                             bytecode_paths=bc,
                             bytecode_cache=os.path.join(p['base'], 'bytecode-cache'),
                             git_cache=os.path.join(p['base'], 'git-log.cache')).run()
+    gc.enable()
     timings['export_s'] = round(time.time() - t1, 1)
 
     t2 = time.time()

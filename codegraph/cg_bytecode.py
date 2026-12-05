@@ -11,6 +11,7 @@ that was not compiled have no origin.
 """
 import hashlib
 import json
+import marshal
 import os
 import re
 import subprocess
@@ -117,6 +118,7 @@ def strip_generics(s):
     return ''.join(out)
 
 
+@lru_cache(maxsize=1 << 20)
 def split_ref(ref, this):
     """'a/b/C.name:desc' | 'name:desc' | 'a/b/C."<init>":()V' -> (class, name, desc)"""
     head, _, desc = ref.partition(':')
@@ -129,6 +131,7 @@ def split_ref(ref, this):
     return this, head, desc
 
 
+@lru_cache(maxsize=1 << 20)
 def readable(desc, name):
     """(ILjava/lang/String;[J)V -> name(int, String, long[])"""
     prim = {'I': 'int', 'J': 'long', 'Z': 'boolean', 'B': 'byte', 'C': 'char', 'S': 'short',
@@ -289,6 +292,9 @@ def _class_names(path):
             and not n.startswith('META-INF')]
 
 
+RE_CACHE_ENTRY = re.compile(r'[0-9a-f]{20}\.(?:json|marshal)')
+
+
 def _stamp(path):
     if os.path.isdir(path):
         n, newest = 0, 0
@@ -304,13 +310,17 @@ def _stamp(path):
 
 def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THREADS', '2'))):
     """javap every jar / class directory; results are cached per input."""
+    used = set()
+
     def one(path):
-        key = hashlib.sha1(f'{PARSER_VERSION}|{os.path.abspath(path)}|{_stamp(path)}'
-                           .encode()).hexdigest()[:20]
-        cf = os.path.join(cache_dir, key + '.json') if cache_dir else None
+        key = hashlib.sha1(f'{PARSER_VERSION}|{sys.version_info[:2]}|{os.path.abspath(path)}|'
+                           f'{_stamp(path)}'.encode()).hexdigest()[:20]
+        cf = os.path.join(cache_dir, key + '.marshal') if cache_dir else None
+        if cf:
+            used.add(os.path.basename(cf))
         if cf and os.path.exists(cf):
-            with open(cf) as f:
-                return json.load(f)
+            with open(cf, 'rb') as f:
+                return marshal.loads(f.read())   # load(f) reads in small pieces: 3x slower
         res = javap(path, _class_names(path))
         jar_mtime = None if os.path.isdir(path) else os.stat(path).st_mtime
         for n, c in res.items():
@@ -325,8 +335,8 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
                     c['mtime'] = None
         if cf:
             os.makedirs(cache_dir, exist_ok=True)
-            with open(cf + '.tmp', 'w') as f:
-                json.dump(res, f)
+            with open(cf + '.tmp', 'wb') as f:
+                marshal.dump(res, f)
             os.replace(cf + '.tmp', cf)
         return res
     t = time.time()
@@ -336,6 +346,15 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
             for n, c in res.items():
                 classes.setdefault(n, c)
     log(f'{len(classes)} classes from {len(paths)} jars/directories in {time.time()-t:.0f}s')
+    if cache_dir and os.path.isdir(cache_dir):
+        # entries of jars and class directories that have since changed (or of an older
+        # cache format) are never read again: drop them, or the cache grows every build
+        for f in os.listdir(cache_dir):
+            if RE_CACHE_ENTRY.fullmatch(f) and f not in used:
+                try:
+                    os.remove(os.path.join(cache_dir, f))
+                except OSError:
+                    pass
     return classes
 
 
@@ -592,7 +611,15 @@ def merge(ex, classes):
 
     supers = {n: [s for s in c['supers'] if s in classes] for n, c in classes.items()}
 
+    declaring_memo = {}
+
     def declaring(cls, name, desc):
+        k = (cls, name, desc)
+        if k not in declaring_memo:
+            declaring_memo[k] = declaring_uncached(cls, name, desc)
+        return declaring_memo[k]
+
+    def declaring_uncached(cls, name, desc):
         seen, todo = set(), [cls]
         while todo:
             c = todo.pop(0)
@@ -604,7 +631,15 @@ def merge(ex, classes):
             todo += supers[c]
         return None
 
+    field_memo = {}
+
     def declaring_field(cls, name):
+        k = (cls, name)
+        if k not in field_memo:
+            field_memo[k] = declaring_field_uncached(cls, name)
+        return field_memo[k]
+
+    def declaring_field_uncached(cls, name):
         seen, todo = set(), [cls]
         while todo:
             c = todo.pop(0)
