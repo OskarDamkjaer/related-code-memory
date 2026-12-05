@@ -551,6 +551,37 @@ appears only where it matters. The hook repeats what grep found. For the
 hook (or the graph at all) to help on correctness, the changed method needs
 a name that grep cannot narrow down, such as `write`, `close` or `apply`.
 
+Grep-hard task, 0507e6778c8 (add a `MemoryTracker` parameter to
+`CommandReader.read`). Found by scanning 4,000 commits for signature changes
+of interface methods with common names whose changed callers never name the
+declaring type: here 12 of 14 changed caller files do not, the calls read
+`commandReaderFactory.get(version).read(channel)`. The commit message is
+vague, so the task text was written out (light.py `TASK_MSG`). Compile check
+over the 4 modules the graph lists; real commit 0 errors, interface change
+alone 3. Two runs each:
+
+| setup | main files found | compile errors | what was missed | cost |
+| --- | --- | --- | --- | --- |
+| graph, run 1 | 5 / 6 | 3 | anonymous override in EnrichmentCommandReaderFactory | $0.53 |
+| hook, run 1 | 6 / 6 | 0 | - | $0.69 |
+| graph, run 2 | 6 / 6 | 26 | test callers in LogCommandSerializationV5_11Test and others | $0.34 |
+| hook, run 2 | 6 / 6 | 3 | test callers in SchemaRuleCommandTest | $0.37 |
+
+First task where runs fail to compile, and first where every agent asked the
+graph on its own (`usages` of `CommandReader.read` and
+`BaseCommandReader.read`, 2 calls per run). Each miss traced to the graph:
+
+- SchemaRuleCommandTest calls `read` on a `LogCommandSerialization`, which
+  binds to that class's override. `usages` listed the overriders but not
+  their callers. Fixed: `usages` and the hook list callers of overriding
+  methods.
+- V5_11Test `reader.read(channel)` had no edge: an indexer bug (FINDINGS,
+  "Inherited overloads with another argument count"). Fixed.
+- The anonymous `BaseCommandReader` in EnrichmentCommandReaderFactory is not
+  a node, so nothing said it overrides `read`. Fixed in the tools:
+  `usages` and the hook list overrides in anonymous classes, found from
+  `new T(...) {` in the source at CREATES edges into the type's family.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)
