@@ -108,7 +108,8 @@ def report(tools, rel, names, seen=None):
                 RETURN CASE WHEN startNode(x) = m THEN 'overrides' ELSE 'overridden by' END,
                        o.fqn, o.path + ':' + toString(o.startLine) ORDER BY o.fqn LIMIT $lim''',
                             {'f': fqn, 'lim': MAX_ROWS})
-            if not callers and not rel_m:
+            anon = tools.anonymous_subclasses(fqn, MAX_ROWS)
+            if not callers and not rel_m and not anon:
                 continue
             seen.add(fqn)
             main = [c for c in callers if not c[3]]
@@ -116,6 +117,9 @@ def report(tools, rel, names, seen=None):
             out.append(f'{fqn}{norm(sig).replace("( ", "(")}:')
             for kind, ofqn, at in rel_m:
                 out.append(f'  {kind} {ofqn}  {at}')
+            for _, apath, aline, atype in anon:
+                out.append(f'  overridden in an anonymous {atype.rsplit(".", 1)[-1]} at '
+                           f'{apath}:{aline}')
             for path, ls, conf, _ in main[:MAX_ROWS]:
                 lines = ','.join(str(x) for x in sorted(set(x for x in ls if x)))
                 guess = '  (name match, may be wrong)' if (conf or 0) < 0.8 else ''

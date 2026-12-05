@@ -7,6 +7,7 @@ swaps in a new store, the child is restarted on the next call.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -783,6 +784,53 @@ class Tools:
                 return rows
         return []
 
+    def anonymous_subclasses(self, fqn, limit=60):
+        """Anonymous classes (`new T(...) { ... }`) of the type declaring method `fqn`, or of
+        its subtypes, whose body declares a method of the same name. They are not nodes in
+        the graph, so OVERRIDES misses them; the CREATES edge plus the source text finds
+        them. Rows: (enclosing method fqn, path, line, created type fqn)."""
+        name = fqn.rsplit('.', 1)[-1]
+        _, rows, _ = self.db.query('''
+            MATCH (t:Type)-[:DECLARES]->(:Method {fqn:$f})
+            MATCH (s:Type)-[:EXTENDS|IMPLEMENTS]->*(t)
+            MATCH (c)-[r:CREATES]->(s)
+            RETURN DISTINCT c.fqn, c.path, r.line, s.fqn ORDER BY c.path, r.line
+            LIMIT 2000''', {'f': fqn})
+        out, files = [], {}
+        decl = re.compile(r'[\w>\]]\s+' + re.escape(name) + r'\s*\([^;{]*\)[^;{]*\{')
+        for cf, path, line, sf in rows:
+            if not path or not line:
+                continue
+            if path not in files:
+                try:
+                    with open(os.path.join(self.repo, path), errors='replace') as f:
+                        files[path] = f.read().split('\n')
+                except OSError:
+                    files[path] = []
+            src = files[path]
+            head = ' '.join(src[line - 1:line + 3])
+            simple = sf.rsplit('.', 1)[-1]
+            m = re.search(r'new\s+(?:[\w.]+\.)?' + re.escape(simple) +
+                          r'\s*(?:<[^>]*>)?\s*\([^;]*?\)\s*\{', head)
+            if not m:
+                continue
+            # the anonymous body: up to the matching brace, scanned on the following lines
+            body, depth, started = [], 0, False
+            for text in src[line - 1:line + 400]:
+                for ch in text:
+                    if ch == '{':
+                        depth, started = depth + 1, True
+                    elif ch == '}':
+                        depth -= 1
+                body.append(text)
+                if started and depth <= 0:
+                    break
+            if decl.search('\n'.join(body)):
+                out.append((cf, path, line, sf))
+                if len(out) >= limit:
+                    break
+        return out
+
     @staticmethod
     def kind_of(labels):
         for k in ('Constructor', 'Method', 'Field', 'Interface', 'Enum', 'Class', 'TypeAlias',
@@ -1056,6 +1104,13 @@ class Tools:
             section('Overridden by', '''MATCH (o:Method)-[:OVERRIDES]->+(m:Method {fqn:$f})
                 RETURN o.fqn AS method, o.path + ':' + toString(o.startLine) AS at
                 ORDER BY method LIMIT $limit''')
+            anon = self.anonymous_subclasses(fqn, limit)
+            if anon:
+                out.append(f'\nOverridden in anonymous classes ({len(anon)}; not nodes in the '
+                           'graph, found from `new T() { ... }` in the source):')
+                out.append(table(['created in', 'at', 'type'],
+                                 [(c, f'{p}:{l}', t) for c, p, l, t in anon], limit,
+                                 total_note=False))
             if not rf:
                 n += section('Callers of the overriding methods (they break too if the signature '
                         'changes)', f'''
