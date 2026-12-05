@@ -253,3 +253,6 @@ Read this first after a context compaction.
   before picking a task. Now a296e00e8be (PageSwapper.write loses
   totalAffectedPages; other write overloads exist), install running in
   /home/user/work/compile-a29.
+- a296e00e8be set up: install 617 s, graph modules = real modules (3),
+  real 0 errors, interface alone 3. Running graph vs hook x2 (compa29.sh,
+  log /home/user/work/light/compa29.log).
