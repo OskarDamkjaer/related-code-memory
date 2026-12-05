@@ -59,8 +59,31 @@ RE_TRY_RESOURCES = re.compile(r'\btry\s*\(')
 # one declared resource: `[final] Type[<...>] name =` (not `var`, whose type is not written)
 RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\s+\w+\s*=')
 # `Type.member` or `Outer.Inner.member` that is not a call and not an assignment target
+# a bare identifier that is read: not after `.`/`::`/`@`, not a call, not assigned
+# (`x = ...`, `x += ...`, `x++`), not a `case X` label
+RE_BARE_NAME = re.compile(
+    r'(?<![\w.$@:])(?<!case )(?<!::)([A-Za-z_]\w*)\b(?!\s*(?:\(|[-+*/%&|^]?=[^=]|\+\+|--|::|\.class\b))')
 RE_QUALIFIED_MEMBER = re.compile(
     r'(?<![\w.$@])([A-Z]\w*(?:\.[A-Z]\w*)*)\.([A-Za-z_]\w*)\b(?!\s*(?:\(|=[^=]|\.class\b))')
+
+
+JAVA_NOT_TYPE = {'return', 'throw', 'else', 'case', 'new', 'yield', 'assert', 'instanceof',
+                 'extends', 'super', 'this', 'do', 'default', 'import', 'package'}
+RE_LAMBDA_PARAMS = re.compile(r'(?:\(([^()]*)\)|\b([A-Za-z_]\w*))\s*->')
+
+
+def _java_declares(body, name):
+    """Does Java method body text declare `name`: `Type name =`, `Type name;`,
+    `for (Type name :`, `catch (E name)`, `instanceof T name`, or a lambda parameter?"""
+    n = re.escape(name)
+    for m in re.finditer(r'([\w>\]]+)\s+' + n + r'\s*(?:[=;:,)&|]|$)', body):
+        if m.group(1) not in JAVA_NOT_TYPE:
+            return True
+    for m in RE_LAMBDA_PARAMS.finditer(body):
+        params = m.group(1) if m.group(1) is not None else m.group(2)
+        if name in re.findall(r'\w+', params or ''):
+            return True
+    return False
 
 
 def parse_scala_imports(text, fi):
@@ -820,6 +843,39 @@ class Exporter:
         # `EntityType.NODE`): the indexer records the bare field name and binds it by
         # name alone, so most of these were dropped above. The type name in front of the
         # field resolves through the file's imports, which makes the reference exact.
+        field_names = set()
+        for _t, fs in fields_of.items():
+            field_names.update(fs)
+        decl_cache = {}
+
+        def declared_in(text, line_starts, span, name):
+            """Does the method's text declare `name` as a local, catch, for or lambda
+            parameter? (text has comments and strings blanked)"""
+            key = (span[2], name)
+            if key not in decl_cache:
+                a = line_starts[span[0] - 1] if span[0] - 1 < len(line_starts) else 0
+                b = line_starts[span[1]] if span[1] < len(line_starts) else len(text)
+                body = text[a:b]
+                brace = body.find('{')
+                body = body[brace:] if brace >= 0 else body   # parameters: shadowed_by_param
+                decl_cache[key] = _java_declares(body, name)
+            return decl_cache[key]
+
+        def static_field(fi, name):
+            owner = fi.static_imports.get(name)
+            cands = [owner] if owner else list(fi.wild)
+            for o in cands:
+                t = self.type_by_fqn.get(o)
+                if t is None:
+                    continue
+                f = fields_of.get(t, {}).get(name)
+                if f is None:
+                    f = next((fields_of[sup][name] for sup in self.super_closure(t)
+                              if name in fields_of.get(sup, {})), None)
+                if f is not None:
+                    return f
+            return None
+
         by_file = defaultdict(list)
         close_of = {}                    # type -> its own close() method
         for nid, k in self.kind.items():
@@ -876,6 +932,34 @@ class Exporter:
                     continue
                 seen.add(('READS', src, fld))
                 st['reads_from_qualified_name'] += 1
+                self.add_rel('READS', src, fld)
+            # Bare reads of a field in scope (`return extensions;`, `reader.close()`) and of
+            # a statically imported constant. The indexer binds a bare name project-wide
+            # and gives up on common names (random, reader, path), so most were missing.
+            # Skipped when the method declares a local, parameter or lambda parameter of
+            # that name; writes (`x = ...`) are left to the indexer.
+            for m in RE_BARE_NAME.finditer(text):
+                name = m.group(1)
+                if name not in field_names:
+                    continue
+                line = bisect.bisect_right(line_starts, m.start())
+                span = next(((a, b, n) for a, b, n in spans if a <= line <= b), None)
+                if span is None:
+                    continue
+                src = span[2]
+                fld = field_in_scope(src, name)
+                if fld is None:
+                    fld = static_field(fi, name)
+                    if fld is None:
+                        continue
+                if ('READS', src, fld) in seen:
+                    continue
+                if shadowed_by_param(src, name) or declared_in(text, line_starts, span, name):
+                    seen.add(('READS', src, fld))
+                    st['bare_read_shadowed'] += 1
+                    continue
+                seen.add(('READS', src, fld))
+                st['reads_from_bare_name'] += 1
                 self.add_rel('READS', src, fld)
 
     def resolve_missing_supertypes(self):

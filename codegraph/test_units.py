@@ -327,6 +327,18 @@ def test_hook_changed_names():
     assert ch('  void old() {', '  void renamed() {', 'X.java') == ['old']
 
 
+def test_java_declares():
+    from cg_export import _java_declares as d, RE_BARE_NAME
+    b = ('{ int x = 1; foo(mark, y); return mark; for (Foo f : fs) {} list.forEach(e -> g(e)); '
+         'm((a, b) -> a); if (o instanceof Bar bar && q) {} }')
+    for n in ('x', 'f', 'e', 'b', 'bar'):
+        assert d(b, n), n
+    for n in ('mark', 'y', 'fs', 'q'):
+        assert not d(b, n), n
+    reads = [m.group(1) for m in RE_BARE_NAME.finditer('a = b + c.d; e++; f(g); h == i; this::j; case K: L')]
+    assert reads == ['b', 'c', 'g', 'h', 'i', 'case', 'L'], reads  # keywords are no field names
+
+
 def test_hook_shell_write():
     import cg_hook as h
     for cmd in ["sed -i 's/a/b/' x.java", "sed -E -i.bak 's/a/b/' x", "perl -pi -e 's/a/b/' x",
