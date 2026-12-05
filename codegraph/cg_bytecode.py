@@ -69,6 +69,8 @@ def source_names(name):
     n = name
     if '$$' in n:                                      # Scala private member: a$b$C$$name
         n = n.rsplit('$$', 1)[1] or n
+        if n.startswith('inline$'):                    # Scala 3 accessor for an inline method
+            n = n[7:] or n
     if '-' in n:                                       # Kotlin value classes: foo-WZ4Q5Ns
         n = n.split('-')[0]
     if '$' in n:
