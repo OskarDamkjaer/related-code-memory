@@ -2948,6 +2948,39 @@ static TSNode java_type_declaration_body(TSNode node) {
     return body;
 }
 
+/* A record_declaration's components: bound in `scope` when given, and
+ * registered as fields of `class_qn` in `reg` when given. */
+static void append_field_to_class(CBMTypeRegistry *reg, CBMArena *a, const char *class_qn,
+                                  const char *field_name, const CBMType *ftype);
+static void java_set_own_field(CBMTypeRegistry *reg, CBMArena *a, const char *class_qn,
+                               const char *field_name, const CBMType *ftype);
+static void java_bind_record_components(JavaLSPContext *ctx, TSNode node, CBMScope *scope,
+                                        CBMTypeRegistry *reg, const char *class_qn) {
+    if (strcmp(ts_node_type(node), "record_declaration") != 0)
+        return;
+    TSNode params = ts_node_child_by_field_name(node, "parameters", 10);
+    if (ts_node_is_null(params))
+        return;
+    uint32_t n = ts_node_named_child_count(params);
+    for (uint32_t i = 0; i < n; i++) {
+        TSNode p = ts_node_named_child(params, i);
+        if (strcmp(ts_node_type(p), "formal_parameter") != 0)
+            continue;
+        TSNode tn = ts_node_child_by_field_name(p, "type", 4);
+        TSNode nn = ts_node_child_by_field_name(p, "name", 4);
+        if (ts_node_is_null(tn) || ts_node_is_null(nn))
+            continue;
+        char *pname = java_node_text(ctx, nn);
+        const CBMType *pt = java_parse_type_node(ctx, tn);
+        if (!pname || !pt)
+            continue;
+        if (scope)
+            cbm_scope_bind(scope, pname, pt);
+        if (reg && class_qn)
+            java_set_own_field(reg, ctx->arena, class_qn, pname, pt);
+    }
+}
+
 static void java_process_class_decl(JavaLSPContext *ctx, TSNode node) {
     TSNode name_node = ts_node_child_by_field_name(node, "name", 4);
     if (ts_node_is_null(name_node))
@@ -2993,9 +3026,12 @@ static void java_process_class_decl(JavaLSPContext *ctx, TSNode node) {
         for (uint32_t i = 0; i < n; i++) {
             TSNode c = ts_node_named_child(body, i);
             const char *k = ts_node_type(c);
-            if (strcmp(k, "field_declaration") == 0)
+            if (strcmp(k, "field_declaration") == 0 || strcmp(k, "constant_declaration") == 0)
                 process_field_decl(ctx, c);
         }
+        /* A record's components are its fields: `chunkStart.kernelVersion()`
+         * in a method of `record R(LogEntryChunkStart chunkStart, ...)`. */
+        java_bind_record_components(ctx, node, ctx->current_scope, NULL, NULL);
         /* Second pass: methods + constructors + nested types. */
         for (uint32_t i = 0; i < n; i++) {
             TSNode c = ts_node_named_child(body, i);
@@ -5856,13 +5892,13 @@ static void java_class_fields_walk(JavaLSPContext *ctx, CBMTypeRegistry *reg, TS
     ctx->enclosing_class_qn = class_qn;
     push_enclosing_class(ctx, class_qn);
 
-    /* An enum's fields and methods sit in its enum_body_declarations. */
+    /* An enum's constants sit in its enum_body, its fields and methods in the
+     * enum_body_declarations that java_type_declaration_body returns. */
     TSNode members[2] = {body, (TSNode){0}};
-    for (uint32_t i = 0; i < ts_node_named_child_count(body); i++) {
-        TSNode c = ts_node_named_child(body, i);
-        if (strcmp(ts_node_type(c), "enum_body_declarations") == 0)
-            members[1] = c;
-    }
+    TSNode raw = ts_node_child_by_field_name(class_node, "body", 4);
+    if (!ts_node_is_null(raw) && !ts_node_eq(raw, body))
+        members[1] = raw;
+    java_bind_record_components(ctx, class_node, NULL, reg, class_qn);
     for (int mi = 0; mi < 2; mi++) {
     TSNode list = members[mi];
     if (ts_node_is_null(list))

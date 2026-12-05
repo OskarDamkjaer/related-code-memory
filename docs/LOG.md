@@ -328,3 +328,4 @@ Read this first after a context compaction.
 - Own-file fields re-read in the cross pass (imported field types, interface
   and enum constants, enum body fields) + Mockito inOrder: 95.85 -> 96.06%,
   misses 8,457 -> 7,393. Indexer 46 s.
+- Record components as fields: 96.06 -> 96.10%, misses 7,286.

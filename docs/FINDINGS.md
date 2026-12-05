@@ -635,6 +635,12 @@ each, Java calls found / confirmed:
   With Mockito's `inOrder(...)` typed as `InOrder` (a small table of
   library static methods): calls found 95.85 -> 96.06%, confirmed 98.52%.
   Missed calls to project methods 8,457 -> 7,393.
+- **Record components** are fields inside the record: `chunkStart.getTimeWritten()`
+  in a method of `record ChunkedBatchRepresentation(LogEntryChunkStart
+  chunkStart, ...)` was a name guess, and on that line the guess was a wrong
+  edge (`LogEntryCommit.getTimeWritten`). Components are now bound in the
+  class scope and registered as fields; interface constants are bound too.
+  Calls found 96.06 -> 96.10%, misses 7,393 -> 7,286.
 
 Left (9,462 missed calls to project methods, bucketed by the text before
 the call; scratchpad scripts, one run): `x.m()` on a plain name 56%, of which
