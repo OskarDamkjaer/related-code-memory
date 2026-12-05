@@ -370,3 +370,22 @@ Read this first after a context compaction.
 - Meanwhile (dev worktree, not on the branch yet): Scala name guesses at
   operators and library methods dropped. Scala calls confirmed 56 -> 70%,
   found 38.3 -> 37.7%.
+
+## 21. Baseline on two harder synthetic tasks; Scala and Java quality (2026-12-05)
+
+- pkren and expren (round 20 selection), baseline / graph / hook x2,
+  scripts synth5.sh and synth5b.sh (the expren graph and hook runs were
+  rerun after the disk filled with indexer caches; compile logs of the
+  runs before the incident show BUILD SUCCESS).
+- Result: all 12 runs 0 compile errors. pkren cost baseline $0.38/$0.47,
+  graph $0.17/$0.18, hook $0.24/$0.08; expren baseline $0.20/$0.14, graph
+  $0.16/$0.11, hook $0.23/$0.16. expren baseline cut 1,288 grep hits by
+  the argument shape. FINDINGS, "Synthetic tasks against a baseline".
+- User direction after this round: speed paused (may move parts to
+  another language), focus on Scala and Java quality.
+- Landed from the dev worktree: Scala guess drop (confirmed 56 -> 70%),
+  Java element types through stream factories and map/flatMap (calls
+  95.78 -> 95.89% found). C tests 472 passed, Python unit tests pass.
+- Scala partial parses: 49 neo4j files with error ranges; minimizing the
+  trigger in StatisticsBackedLogicalPlanningConfiguration.scala
+  (scratchpad ddscala.py).

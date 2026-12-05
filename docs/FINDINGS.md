@@ -703,6 +703,19 @@ inherits a JDK type variable (`ResourceIterator<Node>.forEachRemaining(node
 -> ...)`), and a generic static method (`Iterables.forEach(nodes, n ->
 ...)`).
 
+### Element types through streams (2026-12-05)
+
+The resolver lost the element type at `Stream.of(a, b)`,
+`Arrays.stream(xs)`, `List.of(...)`, `Optional.ofNullable(x)` and at
+`.map(x -> ...)`, so calls on the lambda parameter further down the chain
+had no edge. It now knows those factories (and `Collections.singleton*`,
+`StreamSupport.stream`, `Stream.concat`), binds the lambda parameter of
+`map`/`flatMap` on `Stream` and `Optional` and takes the body's type, and
+types an enum's `values()` and `valueOf`. neo4j, one run: Java calls 95.78
+-> 95.89% found, 99.38 -> 99.46% confirmed. A guess at why it is small, not
+checked: most stream chains in neo4j start from a project method that
+already returns a typed `Stream<T>`.
+
 ### Synthetic grep-hard tasks at HEAD (2026-12-05)
 
 Real commits of the shape (signature change, callers that never name the
@@ -758,6 +771,43 @@ Round 2's misses were calls on a `T record` / `CURSOR cursor` receiver
 (bounded type variables) and one missing import; round 3 has none. Cost
 $0.32-0.55 a run. The graph arm now does as well as the hook arm here: the
 gaps were in the graph, and `usages` alone was enough once they were closed.
+
+### Synthetic tasks against a baseline (2026-12-05)
+
+The rounds above never ran an arm without the graph. Four more tasks at
+the same HEAD, every caller file chosen so it does not name the interface,
+two runs per arm (sonnet), scored by compiling:
+
+- idget: add `boolean allowCreate` to `IdGeneratorSupplier.get(IdType)`
+  (14 calls in 8 files, 286 methods named `get`).
+- tokren: rename `TokenSet.contains(int)` (3 calls, 73 same-named methods).
+- pkren: rename `StoragePropertyCursor.propertyKey` (15 sites, 290 grep
+  hits, `PropertyCursor.propertyKey` as a decoy).
+- expren: rename `PathExpander.expand` (11 sites, 14 implementations,
+  1,288 grep hits).
+
+Cost per run, both runs (turns in brackets for pkren):
+
+| task | baseline | graph | hook |
+|---|---|---|---|
+| idget | $0.22 avg | $0.15 avg | $0.17 avg |
+| tokren | $0.23 avg | $0.10 avg | $0.14 avg |
+| pkren | $0.38, $0.47 (20, 53) | $0.17, $0.18 (9, 12) | $0.24, $0.08 (25, 7) |
+| expren | $0.20, $0.14 | $0.16, $0.11 | $0.23, $0.16 |
+
+Every one of the 24 runs compiled with 0 errors, baseline included. Every
+graph and hook run asked `usages` once. So on these tasks the graph does
+not change correctness; it makes the agent cheaper, 30-60% on three tasks
+and about 20% on expren.
+
+Why baseline gets them right: grep finds the callers by something other
+than the type name. In idget the variables name the type
+(`idGeneratorFactory.get(`); in expren the agent grepped for the argument
+shape (`expand(path, state)`, `BranchState`) and cut 1,288 hits to the
+real ones in two commands. "Callers never name the type" and "many hits
+for the method name" do not make a task grep-hard. A selection that would:
+count call sites whose line shares no identifier (type, variable, argument)
+with the declaration. Not tried.
 
 ### Post-edit hook (2026-12-04)
 
@@ -1370,6 +1420,21 @@ read like field access, and the unconfirmed edges are name guesses
 (`unique_name`, `suffix_match`) that need the receiver's type. For Scala the
 answer stays: build first.
 
+Wrong guesses dropped (2026-12-05): a low-confidence Scala `suffix_match`
+or `unique_name` edge whose callee is an operator (`+`, `->`, `&&`) or a
+collection, Option or Any method on a receiver (`xs.map`, `opt.getOrElse`,
+infix `a contains b`) was a project method that shares the name. A sample
+of 20 under confidence 0.1: all wrong. Dropping them (11,676 edges) moves
+Scala calls on neo4j from 38.3% found / 56% confirmed to 37.7% / 70%. One
+run.
+
+Partial parses: 49 Scala files in neo4j come out of tree-sitter with error
+ranges, and the methods inside those ranges have no node. In
+`StatisticsBackedLogicalPlanningConfiguration.scala` one method (a
+`.view.collect { case (...) if ... => ... }` with the guard on its own
+line) puts lines 1-151 and others in error ranges; deleting that method
+parses the file cleanly. Not minimized further yet (NEW_IDEAS).
+
 ### Kotlin: looked at, not changed (round three)
 
 In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls
@@ -1631,8 +1696,9 @@ indexer binary changed and starts from scratch.
 
 - Overloads are one `Method` node; delegation between overloads shows as a
   self-call.
-- About 5.5% of Java calls are missing from source: calls on lambda
-  parameters, on results in Mockito/AssertJ chains, and many small shapes.
+- About 4% of Java calls are missing from source (neo4j, 95.9% found):
+  generic method inference, `var` locals, JDK seed gaps and many small
+  shapes.
 - Field access from source: reads 94%, writes 90% of what the compiler
   emits. Writes from field initializers (the compiler puts them in the
   constructor) and reads through a variable of another type are the rest.
