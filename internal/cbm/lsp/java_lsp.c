@@ -3819,6 +3819,99 @@ static const CBMType *propagate_template(CBMArena *a, const char *recv_qn, const
     return return_t;
 }
 
+/* A lambda passed where a project functional interface is expected
+ * (`transaction(ktx -> ...)` with ThrowingConsumer<KernelTransaction, E>): the
+ * interface's one method taking as many parameters as the lambda is the SAM
+ * (static and default methods rarely share that count); its parameter types,
+ * with the interface's type parameters replaced by the call's type arguments,
+ * type the lambda's parameters. Walks the body and returns true when bound. */
+static bool java_bind_project_sam(JavaLSPContext *ctx, TSNode lambda, const char *fi_qn,
+                                  const CBMType *const *fi_targs, int fi_targ_count) {
+    const CBMRegisteredType *rt = cbm_registry_lookup_type(ctx->registry, fi_qn);
+    if (!rt || !rt->is_interface || !rt->method_qns)
+        return false;
+    TSNode params_node = ts_node_child_by_field_name(lambda, "parameters", 10);
+    TSNode body_node = ts_node_child_by_field_name(lambda, "body", 4);
+    if (ts_node_is_null(body_node))
+        return false;
+    /* the lambda's parameter names */
+    const char *names[8];
+    TSNode decl_types[8];
+    int np = 0;
+    if (!ts_node_is_null(params_node)) {
+        const char *pk = ts_node_type(params_node);
+        if (strcmp(pk, "identifier") == 0) {
+            names[np] = java_node_text(ctx, params_node);
+            decl_types[np++] = (TSNode){0};
+        } else {
+            uint32_t pc = ts_node_named_child_count(params_node);
+            for (uint32_t pi = 0; pi < pc && np < 8; pi++) {
+                TSNode p = ts_node_named_child(params_node, pi);
+                const char *k = ts_node_type(p);
+                if (strcmp(k, "identifier") == 0) {
+                    names[np] = java_node_text(ctx, p);
+                    decl_types[np++] = (TSNode){0};
+                } else if (strcmp(k, "formal_parameter") == 0) {
+                    TSNode nn = ts_node_child_by_field_name(p, "name", 4);
+                    names[np] = ts_node_is_null(nn) ? NULL : java_node_text(ctx, nn);
+                    decl_types[np++] = ts_node_child_by_field_name(p, "type", 4);
+                }
+            }
+        }
+    }
+    const CBMRegisteredFunc *sam = NULL;
+    const char *sam_name = NULL;
+    for (int i = 0; rt->method_qns[i]; i++) {
+        const CBMRegisteredFunc *f =
+            cbm_registry_lookup_method(ctx->registry, fi_qn, rt->method_names[i]);
+        if (!f || !f->signature || f->signature->kind != CBM_TYPE_FUNC)
+            continue;
+        int pc = 0;
+        while (f->signature->data.func.param_types && f->signature->data.func.param_types[pc])
+            pc++;
+        if (pc != np)
+            continue;
+        if (sam_name && strcmp(sam_name, rt->method_names[i]) != 0)
+            return false;                 /* two candidates: not a functional interface */
+        sam = f;
+        sam_name = rt->method_names[i];
+    }
+    if (!sam)
+        return false;
+    CBMScope *saved = ctx->current_scope;
+    ctx->current_scope = cbm_scope_push(ctx->arena, saved);
+    for (int j = 0; j < np; j++) {
+        if (!names[j])
+            continue;
+        const CBMType *pt = NULL;
+        if (!ts_node_is_null(decl_types[j])) {
+            pt = java_parse_type_node(ctx, decl_types[j]);
+        } else {
+            pt = sam->signature->data.func.param_types[j];
+            const char *tv = pt && pt->kind == CBM_TYPE_TYPE_PARAM ? pt->data.type_param.name
+                             : pt && pt->kind == CBM_TYPE_NAMED && !strchr(pt->data.named.qualified_name, '.')
+                                 ? pt->data.named.qualified_name
+                                 : NULL;
+            if (tv && rt->type_param_names) {
+                for (int k = 0; rt->type_param_names[k]; k++) {
+                    if (strcmp(rt->type_param_names[k], tv) == 0) {
+                        pt = k < fi_targ_count ? fi_targs[k] : NULL;
+                        break;
+                    }
+                }
+            }
+            /* A type variable the registry did not keep (UNKNOWN): by position, as in
+             * Consumer<T>, BiConsumer<T, U>, ThrowingConsumer<T, E>, Function<T, R>. */
+            if ((!pt || cbm_type_is_unknown(pt)) && j < fi_targ_count)
+                pt = fi_targs[j];
+        }
+        cbm_scope_bind(ctx->current_scope, names[j], pt ? pt : cbm_type_unknown());
+    }
+    java_resolve_calls_in_node(ctx, body_node);
+    ctx->current_scope = saved;
+    return true;
+}
+
 /* Given a method-invocation node and its resolved CBMRegisteredFunc, walk
  * each lambda argument: bind its formal_parameters to the SAM's parameter
  * types (with generic substitution from the receiver's template args), then
@@ -3952,8 +4045,11 @@ static uint32_t bind_lambda_args(JavaLSPContext *ctx, TSNode call_node,
         if (!fi_qn)
             continue;
         const JavaSAMSpec *sam = find_sam(fi_qn);
-        if (!sam)
+        if (!sam) {
+            if (java_bind_project_sam(ctx, arg, fi_qn, fi_targs, fi_targ_count))
+                handled_mask |= ((uint32_t)1u << i);
             continue;
+        }
 
         /* If the FI's targs are type-variables (TYPE_PARAM kind) referring to
          * the receiver's parameters, substitute them. We use the shape: when
