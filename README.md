@@ -188,7 +188,8 @@ gets what source parsing cannot give and grep cannot find:
 - **Certainty.** Every call, instantiation, field access and supertype edge
   carries `origin`: `both` (source and compiler agree), `bytecode` (only the
   compiler saw it), `source` (the compiler does not have it; rare, often a
-  macro or an inlined call). Calls that were matched by method name alone and
+  macro or an inlined call), `inlined` (a read of a compile-time constant,
+  which the compiler copies into the reader). Calls that were matched by method name alone and
   that the compiler does not have are left out of the graph. On neo4j, calls
   from compiled Java go from 94% to 100% of what the compiler emitted.
 - **The JDK and libraries.** `(:Type:External)` and `(:Method:External)` nodes

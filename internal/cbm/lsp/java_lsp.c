@@ -449,6 +449,62 @@ static const char *java_flattened_member(JavaLSPContext *ctx, const char *head_q
                : NULL;
 }
 
+/* Push the type parameters declared by `decl` (a class, interface, record or
+ * method: its `type_parameters` field). Returns the count before, for
+ * java_pop_tparams. */
+static int java_push_tparams(JavaLSPContext *ctx, TSNode decl) {
+    int before = ctx->tparam_count;
+    TSNode tps = ts_node_child_by_field_name(decl, "type_parameters", 15);
+    if (ts_node_is_null(tps))
+        return before;
+    uint32_t n = ts_node_named_child_count(tps);
+    for (uint32_t i = 0; i < n && ctx->tparam_count < JAVA_MAX_TPARAMS; i++) {
+        TSNode tp = ts_node_named_child(tps, i);
+        if (strcmp(ts_node_type(tp), "type_parameter") != 0)
+            continue;
+        TSNode name = (TSNode){0}, bound = (TSNode){0};
+        uint32_t m = ts_node_named_child_count(tp);
+        for (uint32_t j = 0; j < m; j++) {
+            TSNode c = ts_node_named_child(tp, j);
+            const char *k = ts_node_type(c);
+            if (strcmp(k, "type_identifier") == 0 || strcmp(k, "identifier") == 0) {
+                if (ts_node_is_null(name))
+                    name = c;
+            } else if (strcmp(k, "type_bound") == 0 && ts_node_named_child_count(c) > 0) {
+                bound = ts_node_named_child(c, 0);
+            }
+        }
+        char *nm = ts_node_is_null(name) ? NULL : java_node_text(ctx, name);
+        if (!nm)
+            continue;
+        int k = ctx->tparam_count++;
+        ctx->tparam_names[k] = nm;
+        ctx->tparam_bounds[k] = bound;
+        ctx->tparam_busy[k] = false;
+    }
+    return before;
+}
+
+static void java_pop_tparams(JavaLSPContext *ctx, int before) {
+    ctx->tparam_count = before;
+}
+
+/* The erasure of type variable `name` if it is in scope with a bound: the bound's
+ * type. NULL when `name` is no type variable in scope or has no bound. */
+static const CBMType *java_tparam_bound(JavaLSPContext *ctx, const char *name) {
+    for (int i = ctx->tparam_count - 1; i >= 0; i--) {
+        if (strcmp(ctx->tparam_names[i], name) != 0)
+            continue;
+        if (ts_node_is_null(ctx->tparam_bounds[i]) || ctx->tparam_busy[i])
+            return NULL;
+        ctx->tparam_busy[i] = true;
+        const CBMType *t = java_parse_type_node(ctx, ctx->tparam_bounds[i]);
+        ctx->tparam_busy[i] = false;
+        return t && !cbm_type_is_unknown(t) ? t : NULL;
+    }
+    return NULL;
+}
+
 const CBMType *java_parse_type_node(JavaLSPContext *ctx, TSNode node) {
     if (ts_node_is_null(node))
         return cbm_type_unknown();
@@ -469,6 +525,11 @@ const CBMType *java_parse_type_node(JavaLSPContext *ctx, TSNode node) {
         char *name = java_node_text(ctx, node);
         if (!name)
             return cbm_type_unknown();
+        if (ctx->tparam_count > 0) {          /* a type variable hides a type of its name */
+            const CBMType *b = java_tparam_bound(ctx, name);
+            if (b)
+                return b;
+        }
         const char *qn = java_resolve_type_name(ctx, name);
         if (qn)
             return cbm_type_named(ctx->arena, qn);
@@ -2498,6 +2559,7 @@ static void process_method_decl(JavaLSPContext *ctx, TSNode node, const char *cl
     ctx->enclosing_class_qn = class_qn;
     ctx->enclosing_super_qn = super_qn;
     ctx->current_scope = cbm_scope_push(ctx->arena, saved_scope);
+    int saved_tparams = java_push_tparams(ctx, node);
 
     /* Bind formal parameters into scope. */
     TSNode params = ts_node_child_by_field_name(node, "parameters", 10);
@@ -2540,6 +2602,7 @@ static void process_method_decl(JavaLSPContext *ctx, TSNode node, const char *cl
     ctx->enclosing_method_qn = saved_method;
     ctx->enclosing_class_qn = saved_class;
     ctx->enclosing_super_qn = saved_super;
+    java_pop_tparams(ctx, saved_tparams);
 }
 
 static void process_constructor_decl(JavaLSPContext *ctx, TSNode node, const char *class_qn,
@@ -2653,6 +2716,7 @@ static void java_process_class_decl(JavaLSPContext *ctx, TSNode node) {
         class_qn = cbm_arena_strdup(ctx->arena, cname);
     }
 
+    int saved_tparams = java_push_tparams(ctx, node);
     const char *super_qn = class_super_qn(ctx, node);
     if (!super_qn)
         super_qn = "java.lang.Object";
@@ -2709,7 +2773,7 @@ static void java_process_class_decl(JavaLSPContext *ctx, TSNode node) {
     pop_enclosing_class(ctx);
     ctx->enclosing_class_qn = saved_class;
     ctx->enclosing_super_qn = saved_super;
-    ctx->enclosing_class_short = saved_short;
+    ctx->enclosing_class_short = saved_short;    java_pop_tparams(ctx, saved_tparams);
 }
 
 /* The file's package declaration and import declarations, once. */

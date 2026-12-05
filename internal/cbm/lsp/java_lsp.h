@@ -123,6 +123,13 @@ typedef struct {
     const char *enclosing_super_qn;     /* QN of the immediate superclass (NULL ⇒ Object) */
     const char *enclosing_class_short;  /* short name of enclosing class — for "this" + ctor */
     CBMScope *class_scope;              /* scope frame holding the enclosing class's fields: `this.f` */
+    /* Type parameters in scope (enclosing classes', then the method's), innermost
+     * last: `T extends Foo` makes a `T x` receiver a Foo, as erasure does. */
+#define JAVA_MAX_TPARAMS 48
+    const char *tparam_names[JAVA_MAX_TPARAMS];
+    TSNode tparam_bounds[JAVA_MAX_TPARAMS]; /* first bound; null node when unbounded */
+    bool tparam_busy[JAVA_MAX_TPARAMS];     /* bound being parsed (`T extends Comparable<T>`) */
+    int tparam_count;
     const char **enclosing_class_stack; /* nested-class stack (enclosing_class_qn at each depth) */
     int enclosing_class_depth;
     int enclosing_class_cap;

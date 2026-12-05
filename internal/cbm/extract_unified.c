@@ -2915,6 +2915,23 @@ static void push_boundary_scopes(CBMExtractCtx *ctx, TSNode node, const CBMLangS
                 }
             }
         }
+        /* Java: a method of an anonymous class (`new T() { void run() {...} }`)
+         * has no node. Inside a method its code belongs to that method, as in the
+         * class files and as the LSP pass names the caller; its own scope would
+         * be Outer.run, which no node has, and the edges fell back to the class. */
+        if (ctx->language == CBM_LANG_JAVA && !skip_nested) {
+            TSNode body = ts_node_parent(node);
+            TSNode up = ts_node_is_null(body) ? body : ts_node_parent(body);
+            if (!ts_node_is_null(up) && strcmp(ts_node_type(body), "class_body") == 0 &&
+                strcmp(ts_node_type(up), "object_creation_expression") == 0) {
+                for (int i = 0; i < state->scope_top; i++) {
+                    if (state->scopes[i].kind == SCOPE_FUNC) {
+                        skip_nested = true;
+                        break;
+                    }
+                }
+            }
+        }
         if (!skip_nested) {
             const char *fqn = compute_func_qn(ctx, node, spec, state);
             if (fqn && push_function_scope(state, depth, fqn, node)) {

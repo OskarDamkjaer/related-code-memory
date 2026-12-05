@@ -1862,6 +1862,27 @@ const char *cbm_enclosing_func_qn(CBMArena *a, TSNode node, CBMLanguage lang, co
     if (ts_node_is_null(func_node)) {
         return module_qn;
     }
+    /* Java: a method of an anonymous class (`new T() { void run() {...} }`) has no
+     * node of its own. Inside a method, its code belongs to that method, as in the
+     * class files (and as the LSP pass names the caller); the walk below would
+     * name it Outer.run, which no node has, and the edge fell back to the class. */
+    if (lang == CBM_LANG_JAVA) {
+        for (TSNode cur = ts_node_parent(func_node); !ts_node_is_null(cur);
+             cur = ts_node_parent(cur)) {
+            const char *k = ts_node_type(cur);
+            if (strcmp(k, "class_body") == 0) {
+                TSNode up = ts_node_parent(cur);
+                if (!ts_node_is_null(up) &&
+                    strcmp(ts_node_type(up), "object_creation_expression") == 0 &&
+                    !ts_node_is_null(cbm_find_enclosing_func(up, lang))) {
+                    return cbm_enclosing_func_qn(a, up, lang, source, project, rel_path,
+                                                 module_qn, test_macro_names, pp_test_spans,
+                                                 scala_ctx);
+                }
+                break;
+            }
+        }
+    }
     /* The preprocessed view: a raw GoogleTest definition's body is that test. */
     if (pp_test_spans && strcmp(ts_node_type(func_node), "function_definition") == 0) {
         const char *raw_test = cbm_test_span_owner_qn(pp_test_spans, func_node);

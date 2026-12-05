@@ -200,7 +200,7 @@ def test_source_accuracy():
     idx = {t: {} for t in ('INVOKES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS')}
     idx['INVOKES'] = {(1, 2): both, (1, 3): both, (1, 4): bc_, (1, 'xm:java.X.y'): bc_,
                       (5, 2): src, (5, 6): {}}            # {}: not out of compiled code
-    idx['READS'] = {(1, 7): both}
+    idx['READS'] = {(1, 7): both, (1, 9): {'origin': 'inlined'}}  # a constant: not counted
     lang = {1: 'java', 5: 'java'}.get
     acc = bc.source_accuracy(idx, {(1, 8)}, lang)['java']
     assert acc['calls']['found'] == round(2 / 3, 4)           # JDK targets do not count

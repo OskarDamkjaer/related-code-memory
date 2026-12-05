@@ -30,7 +30,7 @@ RE_LINE = re.compile(r'^\s+line (\d+): (\d+)$')
 RE_ENCL = re.compile(r'^EnclosingMethod: \S+\s+// (\S+)$')
 RE_ANON = re.compile(r'\$\d')
 RE_INLINED = re.compile(r'^\s+\d+\s+\d+\s+\d+\s+\$i\$f\$(\S+)\s')
-PARSER_VERSION = 5
+PARSER_VERSION = 6
 
 # compiler plumbing nobody asks about
 NOISE = ('kotlin.jvm.internal.', 'scala.runtime.', 'kotlin.coroutines.jvm.internal.',
@@ -234,6 +234,11 @@ def javap(classpath, names):
                     cur['methods'].setdefault(name, []).append(meth)
                 else:
                     cur['fields'].append(d.rstrip(';').split('=')[0].split()[-1])
+                continue
+            if line.startswith('    ConstantValue: ') and meth is None and cur['fields']:
+                # a compile-time constant: javac copies its value into every reader, so
+                # the class files have no read of it
+                cur.setdefault('constants', []).append(cur['fields'][-1])
                 continue
             if meth is not None:
                 if line.startswith('    flags: '):
@@ -895,6 +900,14 @@ def merge(ex, classes):
     # the compiler puts a Scala closure's calls on the class, not on the method the
     # closure is written in: (type, callee) pairs it has seen anywhere in that type
     in_type = {(enc_of(s), t) for (s, t), p in idx['INVOKES'].items() if p.get('origin')}
+    constants = set()                    # field nodes javac inlines: reads leave no trace
+    for n, c in classes.items():
+        dt = node_of.get(n)
+        if dt is not None:
+            for name in c.get('constants') or ():
+                f = fields_of[dt].get(name)
+                if f is not None:
+                    constants.add(f)
     dropped = set()
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         for (s, t), p in idx[typ].items():
@@ -911,6 +924,9 @@ def merge(ex, classes):
                         dropped.add((s, t))
                         st['bytecode_dropped_INVOKES'] += 1
                         continue
+                    elif typ == 'READS' and t in constants:
+                        p['origin'] = 'inlined'
+                        st['bytecode_inlined_READS'] += 1
                     else:
                         p['origin'] = 'source'
                         st[f'bytecode_unconfirmed_{typ}'] += 1
