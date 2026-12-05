@@ -243,3 +243,8 @@ Read this first after a context compaction.
   4/4; the 1 is an agent slip on a listed line. Cost $0.48 -> $0.62 avg.
 - Next: more grep-hard commits (scan.py/hard.py; copy them into
   codegraph/eval so they survive).
+- Next grep-hard task: 3ac7672a105 (boolean `identifier` added to both
+  InputEntityVisitor.property overloads; 25 files, calls look like
+  `visitor.property(key, v)`). Compile worktree /home/user/work/compile-3ac,
+  install running. Plan: graph lists modules, sanity (real 0, iface >0),
+  then graph vs hook x2 with TASK_MSG.
