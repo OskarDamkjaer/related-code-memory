@@ -15,7 +15,10 @@ usage: light.py NEO4J_CLONE WORK_DIR SHA [SHA ...]   (MODEL env, default sonnet;
        the touched modules are test-compiled on their own, errors counted;
        EXTRA_MODULES=a,b: compile these modules too, e.g. every module that implements
        or calls the changed method, so a missed caller in an untouched module counts;
-       TASK_MSG=text: the task instead of the commit message)
+       TASK_MSG=text: the task instead of the commit message;
+       TAG=x: suffix for worktree and result names (several tasks on one SHA);
+       SYNTH=1: TASK_MSG is a synthetic task on SHA itself (worktrees at SHA, no real
+       commit to compare files with; score by COMPILE_WT at SHA))
 """
 import json
 import os
@@ -54,7 +57,8 @@ def compile_errors(repo, sha, diff, out):
     test-compile for the modules the real commit touched) and count compile errors over
     those modules and the ones the agent touched. Reverted afterwards."""
     cw = os.environ['COMPILE_WT']
-    real = sh('git', 'diff', '--name-only', sha + '^', sha, cwd=repo).stdout.split()
+    real = [] if SYNTH else sh('git', 'diff', '--name-only', sha + '^', sha,
+                               cwd=repo).stdout.split()
     touched = [l[6:] for l in diff.splitlines() if l.startswith('+++ b/')]
     mods = sorted(set(modules(real + touched)) |
                   {m for m in os.environ.get('EXTRA_MODULES', '').split(',') if m})
@@ -76,12 +80,21 @@ def compile_errors(repo, sha, diff, out):
         sh('git', 'clean', '-fdq', cwd=cw)
 
 
+# SYNTH=1: a synthetic task (TASK_MSG) on SHA itself, with no real commit to compare with
+SYNTH = bool(os.environ.get('SYNTH'))
+
+
+def base(sha):
+    return sha if SYNTH else sha + '^'
+
+
 def run(repo, work, sha, setup):
-    wt = os.path.join(work, f'{sha[:10]}-{setup}')
-    out = os.path.join(work, 'results', f'{sha[:10]}-{setup}')
+    name = sha[:10] + (('-' + os.environ['TAG']) if os.environ.get('TAG') else '')
+    wt = os.path.join(work, f'{name}-{setup}')
+    out = os.path.join(work, 'results', f'{name}-{setup}')
     os.makedirs(out, exist_ok=True)
     if not os.path.isdir(wt):
-        sh('git', 'worktree', 'add', '-q', '--detach', wt, sha + '^', cwd=repo)
+        sh('git', 'worktree', 'add', '-q', '--detach', wt, base(sha), cwd=repo)
     mcp = os.path.join(out, 'mcp.json')
     if setup in ('graph', 'hook'):
         if not os.path.isdir(os.path.join(wt, '.codegraph', 'graph')):
@@ -129,17 +142,17 @@ def run(repo, work, sha, setup):
                     tools[c['name']] = tools.get(c['name'], 0) + 1
         elif ev.get('type') == 'result':
             result = ev
-    real = main_files(repo, [sha + '^', sha])
+    real = [] if SYNTH else main_files(repo, [sha + '^', sha])
     sh('git', 'add', '-A', cwd=wt)
-    got = main_files(wt, ['--cached', sha + '^'])
-    diff = sh('git', 'diff', '--cached', '--binary', sha + '^', '--', '.',
+    got = main_files(wt, ['--cached', base(sha)])
+    diff = sh('git', 'diff', '--cached', '--binary', base(sha), '--', '.',
               ':(exclude).codegraph', ':(exclude).claude', ':(exclude).mcp.json',
               ':(exclude)CLAUDE.md', cwd=wt).stdout
     sh('git', 'reset', '-q', cwd=wt)
     with open(os.path.join(out, 'agent.diff'), 'w') as f:
         f.write(diff)
     errors = compile_errors(repo, sha, diff, out) if os.environ.get('COMPILE_WT') else None
-    row = {'sha': sha[:10], 'setup': setup, 'cost': round(result.get('total_cost_usd') or 0, 2),
+    row = {'sha': name, 'setup': setup, 'cost': round(result.get('total_cost_usd') or 0, 2),
            'turns': result.get('num_turns'), 'wall_s': round(wall),
            'tool_calls': sum(tools.values()),
            'graph_calls': sum(v for k, v in tools.items() if k.startswith('mcp__codegraph')),

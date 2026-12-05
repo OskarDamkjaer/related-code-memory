@@ -269,3 +269,14 @@ Read this first after a context compaction.
 - a296 hook arm v3: 0 / 0 errors ($0.15, $0.23). Hook gaps found by the
   bench so far: overrides' callers, anonymous overrides, test lines,
   overload mixing, same-file callers.
+
+## 18. Synthetic grep-hard tasks at neo4j HEAD
+
+- Real commits of the shape run out (12k-commit scan: mostly 2020-2022).
+  compile-head: worktree at HEAD (2994b43b), mvn install 268 s.
+  Candidates from the graph: interface methods with common names, one
+  overload, 5-30 caller files in >= 2 modules, most never naming the type.
+  Picked StorageEntityCursor.properties (+CursorContext; 7 modules) and
+  MinimalIndexAccessor.drop (+boolean deleteFiles; 6 modules). Baseline 0
+  errors, interface alone 2 / 12. light.py: SYNTH=1, TAG. Running graph vs
+  hook x2 on both (scratchpad/synth.sh, log light/synth.log).
