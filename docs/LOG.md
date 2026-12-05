@@ -256,3 +256,7 @@ Read this first after a context compaction.
 - a296e00e8be set up: install 617 s, graph modules = real modules (3),
   real 0 errors, interface alone 3. Running graph vs hook x2 (compa29.sh,
   log /home/user/work/light/compa29.log).
+- a296 result: graph 0/0 errors, hook 5/1 (agent slips in test files the
+  hook named without lines; graph had every site). Hook now lists test
+  lines. Overloads share a node there (single-page and vectored write):
+  callers of both are mixed in the lists.

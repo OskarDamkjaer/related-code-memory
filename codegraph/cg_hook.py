@@ -128,7 +128,10 @@ def report(tools, rel, names, seen=None):
                 out.append(f'  ... {len(main) - MAX_ROWS} more main-code callers; ask the '
                            f'`usages` tool for {fqn}')
             if tests:
-                shown = ', '.join(os.path.basename(c[0]) for c in tests[:8])
+                def at(c):
+                    lines = ','.join(str(x) for x in sorted(set(x for x in c[1] if x)))
+                    return f'{os.path.basename(c[0])}:{lines}' if lines else os.path.basename(c[0])
+                shown = ', '.join(at(c) for c in tests[:8])
                 out.append(f'  and {len(tests)} test file{"s" if len(tests) > 1 else ""}: '
                            f'{shown}{", ..." if len(tests) > 8 else ""}')
     if not out:

@@ -599,6 +599,25 @@ end up the same here; what made the difference is what `usages` returns,
 which every run asked for. Two runs per cell, so read the before/after as a
 direction, not a rate.
 
+Second grep-hard task, a296e00e8be (drop `totalAffectedPages` from the
+vectored `PageSwapper.write`; 4 main and test files; `PageSwapper` has other
+`write` overloads, which share one node). Fixed tools from the start; real
+commit 0 errors, interface change alone 3. Two runs each:
+
+| setup | files found | compile errors | cost |
+| --- | --- | --- | --- |
+| graph, run 1 | 4 / 4 | 0 | $0.29 |
+| hook, run 1 | 4 / 4 | 5 | $0.26 |
+| graph, run 2 | 4 / 4 | 0 | $0.34 |
+| hook, run 2 | 4 / 4 | 1 | $0.30 |
+
+Every run asked `usages` once. The graph had every missed call site (e.g.
+SingleFilePageSwapperTest:257); the hook runs edited those test files and
+missed single calls in them. The hook listed test files by name only, so
+an agent reading it had to find the lines itself. Changed: the hook now
+gives test files with their lines, like main callers. With 2 runs per cell
+the hook-vs-graph gap may be noise; the hook did not help here.
+
 ## Agent behaviour
 
 ### What agents did with the tools (round one)
