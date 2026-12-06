@@ -32,7 +32,7 @@ is open to a person at the same time, through a shell or Neo4j Browser.
   library types become nodes.
 - **Kotlin and Scala need bytecode.** From source the graph has roughly half
   of the Kotlin calls and 38% of the Scala calls (matched by name; reads and
-  writes of Scala vals are better, 50% and 76% found on neo4j).
+  writes of Scala vals are better, 56% and 76% found on neo4j).
 
 ## Where it is weak
 

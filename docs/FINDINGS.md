@@ -1475,14 +1475,14 @@ same index.
 
 | neo4j, Scala | before | after |
 | --- | --- | --- |
-| compiler calls without a callee node | 133,525 | 67,871 |
+| compiler calls without a callee node | 133,525 | 67,869 |
 | compiler calls mapped to a source node | 669,417 | 707,787 |
 | calls from source, found / confirmed | 37.5% / 69.9% | 37.8% / 71.9% |
-| reads from source, found / confirmed | 0% / 0% | 50% / 72% |
+| reads from source, found / confirmed | 0% / 0% | 56% / 76% |
 | writes from source, found / confirmed | 0% / 0% | 76% / 89% |
-| compiler reads the source graph could have (denominator) | 2,083 | 28,432 |
-| Field nodes added from class files | 23,623 | 7,744 |
-| unconfirmed READS (Java and Scala) | 24,085 | 7,613 |
+| compiler reads the source graph could have (denominator) | 2,083 | 30,617 |
+| Field nodes added from class files | 23,623 | 1,131 |
+| unconfirmed READS (Java and Scala) | 24,085 | 7,404 |
 
 Java numbers did not move (supertypes 99.88% confirmed, 190 unconfirmed
 against 193).
@@ -1551,7 +1551,28 @@ What was done, in the order of the steps:
   is only used in the constructor is no field in the class file but is a
   Field node here; those are most of the 1,667 unconfirmed WRITES.
 
-What the 67,871 are: 31,130 ScalaTest and Mockito methods a test class
+- **Trait vals and nested objects, class-file-only fields 7,744 -> 1,131.**
+  A class that mixes in a trait has a field for each of the trait's vals,
+  and an outer class has a module field for each nested object. The merge
+  made a Field of each (`SomeParserTest.pos` next to the trait's `pos`),
+  so reads of one trait val were spread over its implementers. It now
+  skips a field that a supertype declares (5,186) or that is a nested
+  object; the accessor call then resolves to the trait's val.
+- **Anonymous classes in Scala 3.** Found by the SemanticDB comparison
+  below: Scala 3 names every anonymous class `Foo$$anon$N`, without the
+  method, and the merge put its code on the type `Foo`. The class file's
+  EnclosingMethod attribute names the method; it is used now. 652 more
+  INVOKES, 564 more CREATES and 586 more READS edges start at a method
+  instead of its type.
+
+- **`x.name` with a declared receiver.** A dropped use is kept after all
+  when the caller's text has `x.name` and declares `x: T` where `T` is
+  the val's owner or a subtype: 2,585 uses kept, reads 49% -> 56% found,
+  75% -> 76% confirmed. The other 32,303 dropped uses have a receiver
+  whose type is not written (a val with an inferred type, a pattern
+  variable, a call result); that is type inference and stops here.
+
+What the 67,869 are: 31,130 ScalaTest and Mockito methods a test class
 inherits (`should`, `equal`, `shouldBe`, `mock`; the class file has a
 forwarder, the source has nothing), 24,693 inline accessors of ScalaTest
 internals, and about 12,000 in a long tail: defs local to a method
@@ -1568,6 +1589,39 @@ the methods in those ranges are missing. Trying upstream tree-sitter-scala
 0.26.15 was started and stopped: its `parser.c` and `scanner.c` compile
 against the vendored runtime (ABI 15), but running the result was refused
 by the permission check in this environment.
+
+### SemanticDB against class files: tried, not adopted (2026-12-06)
+
+Idea: scalac writes SemanticDB files with every reference resolved; use
+them instead of the name-matching Scala resolver. One module
+(neo4j `community/cypher/front-end/util`, 102 files), one run.
+
+Getting them needs no pom change: neo4j's Cypher code is Scala 3 and its
+pom passes the property `scala.wunused.conf` to scalac, so
+`mvn -o compile -pl <module> -Dscala.wunused.conf=-Xsemanticdb` (after
+touching a source file) writes 102 files, 2.8 MB, in 16 s.
+`codegraph/eval/semanticdb.py` reads them (a 30-line protobuf reader),
+puts each reference on the graph method whose lines contain it and
+compares the pairs with the edges the class files gave:
+
+| edges out of the module | class files | SemanticDB | both | source graph today |
+| --- | --- | --- | --- | --- |
+| calls to project methods | 991 | 844 | 689 (70%) | 330 |
+| reads of project vals | 799 | 847 | 696 (87%) | 420 |
+
+(Measured before the declared-receiver rule above.)
+
+About 82% of the SemanticDB edges are also compiler edges. What it lacks
+are the calls the compiler inserts: implicit conversions (`Cardinality.lift`
+on every arithmetic line), `unapply` in patterns, `apply`. What it has
+and class files do not is mostly attribution: overloads share one graph
+node, so a reference in another overload lands on the type.
+
+Conclusion: not adopted. It needs the same build as class files and finds
+fewer edges than they do; twice what the source resolver finds, but a
+project that builds already gets the complete graph from its class files.
+It was useful as a second opinion: it showed the anonymous-class
+attribution bug above. The script stays for that use.
 
 ### Kotlin: looked at, not changed (round three)
 

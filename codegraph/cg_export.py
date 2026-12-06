@@ -750,8 +750,9 @@ class Exporter:
             """A use of a Scala val is matched by name only. Keep it when the val's owner
             is in scope without a receiver: the enclosing types, their supertypes and
             companions, an enclosing package object, an import of the owner's members,
-            or `Owner.name` written in the text. `x.name` on some other value is a guess
-            (about 1 in 5 right on neo4j) and is dropped."""
+            `Owner.name` written in the text, or `x.name` where the text declares
+            `x: Owner`. Any other `x.name` is a guess (about 1 in 5 right on neo4j)
+            and is dropped."""
             owner = self.parent.get(t)
             if owner is None:
                 return True
@@ -775,6 +776,17 @@ class Exporter:
                     return True
             if owner in self.pkg_object_types:
                 return False
+            # `x.name` where the text declares `x: Owner` (or a subtype of it)
+            text = self.node_text(s)
+            for m in re.finditer(r'(?<![\w.])(\w+)\s*\.\s*' + re.escape(name) + r'\b', text):
+                d = re.search(r'(?<![\w.])' + re.escape(m.group(1)) + r'\s*:\s*([A-Z][\w.]*)', text)
+                if d is None:
+                    continue
+                got, _ = self.resolve_type_name(fi, d.group(1), enc)
+                if got is not None and (got == owner or owner in self.super_closure(got)
+                                        or self.fqn.get(got, '').rstrip('$') == ofqn):
+                    st['scala_val_by_declared_receiver'] += 1
+                    return True
             oname = N[owner][1]
             if re.search(r'(?<![\w.])' + re.escape(oname) + r'\s*\.\s*' + re.escape(name) + r'\b',
                          self.node_text(s)):

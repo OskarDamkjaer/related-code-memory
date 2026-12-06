@@ -28,6 +28,7 @@ written down before the runs (`tasks.json`, `truth/`).
 | `truth3.py` | ground truth for B1-B5 from bytecode only; also checks a call chain an agent gave for B5 → `truth/truth3.json` |
 | `truth/Q5_rubric.md` | the rubric the judge uses for Q5 |
 | `bytecode.py` | graph accuracy: recall and precision of types, methods, fields, inheritance, calls and field access against `javap` output |
+| `semanticdb.py` | Scala: references from scalac's SemanticDB files for one module, compared with the graph's call and read edges there |
 | `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
 | `matrix_report.py` | the tables across that model matrix |

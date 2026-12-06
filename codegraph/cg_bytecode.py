@@ -603,6 +603,25 @@ def merge(ex, classes):
 
     # Properties the source graph has no node for (Kotlin `val x` in a class or
     # constructor, Scala vals and case class parameters): take them from the class file.
+    supers = {n: [s for s in c['supers'] if s in classes] for n, c in classes.items()}
+
+    def inherited_member(n, name):
+        """Scala: does a supertype of compiled class `n` declare `name`? A class that
+        mixes in a trait gets a field for each of the trait's vals; the val belongs to
+        the trait."""
+        seen, todo = {n}, list(supers[n])
+        while todo:
+            sc = todo.pop()
+            if sc in seen:
+                continue
+            seen.add(sc)
+            t_sc = node_of.get(sc)
+            if name in classes[sc]['fields'] or (t_sc is not None and (
+                    name in fields_of[t_sc] or name in methods_of[t_sc])):
+                return True
+            todo += supers[sc]
+        return False
+
     props = {}                           # id -> (type node, name, jvm type, line)
     for n, c in classes.items():
         t = node_of.get(n)
@@ -624,6 +643,12 @@ def merge(ex, classes):
         for name, line in names.items():
             if name in fields_of[t] or (lang == 'scala' and name in methods_of[t]):
                 continue
+            if lang == 'scala' and inherited_member(n, name):
+                st['bytecode_scala_fields_of_supertype'] += 1
+                continue
+            if lang == 'scala' and (canon(n + '.' + name) in obj_by
+                                    or canon(n + '.' + name) in cls_by):
+                continue                # the module field of a nested object
             for mname in (name, 'get' + name[:1].upper() + name[1:]):
                 for m in c['methods'].get(mname, ()):
                     line = line or m.get('line') or 0
@@ -633,7 +658,6 @@ def merge(ex, classes):
             ex.add_rel('DECLARES', t, key)
     st['bytecode_properties_added'] = len(props)
 
-    supers = {n: [s for s in c['supers'] if s in classes] for n, c in classes.items()}
 
     declaring_memo = {}
 
@@ -780,9 +804,12 @@ def merge(ex, classes):
         if '$$anon' in cls:                                # Scala: Foo$$anon$1, Foo$$anonfun$bar$1
             outer, _, rest = cls.partition('$$anon')
             m = re.match(r'^fun\$(.+?)\$\d+$', rest)
-            for o in (outer, outer + '$'):
-                if o in classes:
-                    return caller_node(o, m.group(1) if m else '<clinit>', depth + 1)
+            # Scala 3 names every anonymous class Foo$$anon$N; the method it is written
+            # in is in its EnclosingMethod attribute (below)
+            if m or not classes.get(cls, {}).get('enclosing'):
+                for o in (outer, outer + '$'):
+                    if o in classes:
+                        return caller_node(o, m.group(1) if m else '<clinit>', depth + 1)
         enc = classes[cls].get('enclosing') if cls in classes else None
         if enc:
             ec, _, em = enc.rpartition('.') if '.' in enc and enc not in classes else (enc, '', '')

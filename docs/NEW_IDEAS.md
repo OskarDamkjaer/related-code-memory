@@ -3,49 +3,6 @@
 Ideas that came up while working through IDEAS.md. Same shape: what we know, a
 first step.
 
-## Scala from SemanticDB instead of the parser
-
-Scala calls from source stall at about 38% because the missing ones need
-types (parameterless members, receiver-dependent names). scalac can write
-SemanticDB files (`-Xsemanticdb`, a compiler plugin in Scala 2, built into
-Scala 3) with every symbol occurrence resolved, including in code that is
-not run. That needs a compile, like bytecode, but it keeps source positions
-and covers what bytecode loses (inlined code, macros' call sites, exact
-source ranges for each reference).
-
-Checked on 2026-12-06, one module: neo4j's Cypher code is Scala 3, and its
-pom passes the property `scala.wunused.conf` (empty by default) to scalac,
-so no pom change is needed:
-`mvn -o compile -pl community/cypher/front-end/util -Dscala.wunused.conf=-Xsemanticdb`
-(after touching one source file, or nothing is recompiled) takes 16 s and
-writes 102 files for 102 sources, 2.8 MB, under
-`target/classes/META-INF/semanticdb/`. A 30-line protobuf reader
-(TextDocuments, field 6 = occurrences with range, symbol and role) counts
-1,492 references to project methods, 2,113 to project vals and objects
-and 1,841 to project types, each with its line. The graph with class files
-has 1,020 call edges (1,378 call sites) to project methods out of that
-module, 347 of them also from source.
-
-First step now: map each reference to its enclosing definition (the
-definition occurrences of the same file give the ranges), turn method
-references into CALLS rows and val references into READS, and compare
-them edge by edge with the bytecode merge for this module. Then decide
-whether SemanticDB replaces the Scala resolver when a build exists, or
-only adds what bytecode loses (inlined calls, exact positions).
-
-## Scala field access
-
-Partly done (FINDINGS, "Scala: guard workaround, package objects, vals with
-an owner"): vals and constructor parameters have a source node with an
-owner, and a use is kept when the owner is in scope. neo4j, one run: reads
-50% found / 72% confirmed, writes 76% / 89%. Left: `x.name` on a value of
-another type (dropped, about 1 in 5 was right), which is half of the
-compiler's reads; it needs the receiver's type, so it follows from the
-SemanticDB idea. Also left: 7,744 fields that still come from class files
-only (not looked at), and class-body vals keep a file-level name in the
-indexer, so two classes in one file with a val of the same name share one
-node (not counted).
-
 ## Java calls on the result of another call: what is left
 
 Done this round (FINDINGS, "More missed calls"): supertype BFS, project
@@ -155,7 +112,7 @@ Tree-sitter plus a hand-written resolver is near its ceiling for Java
 left needs types: generic inference, implicits, parameterless members,
 overload choice. The compilers already compute all of this. A front end
 on the JVM could use javac's Tree API / `JavacTask` with attribution for
-Java, the Scala 3 compiler (or SemanticDB, see above) for Scala and the
+Java, the Scala 3 compiler (or SemanticDB, see FINDINGS) for Scala and the
 Kotlin compiler's analysis API for Kotlin, and emit the same node and edge
 rows the export writes today. Cost: it needs the build's classpath (Maven
 or Gradle resolution) and a JVM, and is slower than tree-sitter on a
