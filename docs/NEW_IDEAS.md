@@ -13,16 +13,38 @@ not run. That needs a compile, like bytecode, but it keeps source positions
 and covers what bytecode loses (inlined code, macros' call sites, exact
 source ranges for each reference).
 
-First step: check whether neo4j's scala-maven-plugin setup can add the
-option to one module, read the `.semanticdb` protobufs with a small decoder
-and compare its call sites with the bytecode merge on that module.
+Checked on 2026-12-06, one module: neo4j's Cypher code is Scala 3, and its
+pom passes the property `scala.wunused.conf` (empty by default) to scalac,
+so no pom change is needed:
+`mvn -o compile -pl community/cypher/front-end/util -Dscala.wunused.conf=-Xsemanticdb`
+(after touching one source file, or nothing is recompiled) takes 16 s and
+writes 102 files for 102 sources, 2.8 MB, under
+`target/classes/META-INF/semanticdb/`. A 30-line protobuf reader
+(TextDocuments, field 6 = occurrences with range, symbol and role) counts
+1,492 references to project methods, 2,113 to project vals and objects
+and 1,841 to project types, each with its line. The graph with class files
+has 1,020 call edges (1,378 call sites) to project methods out of that
+module, 347 of them also from source.
+
+First step now: map each reference to its enclosing definition (the
+definition occurrences of the same file give the ranges), turn method
+references into CALLS rows and val references into READS, and compare
+them edge by edge with the bytecode merge for this module. Then decide
+whether SemanticDB replaces the Scala resolver when a build exists, or
+only adds what bytecode loses (inlined calls, exact positions).
 
 ## Scala field access
 
-Scala reads/writes are 0% from source: `x.foo` on a `val` is an accessor
-call in the class file and the merge turns it into READS when the callee is
-an accessor. The source graph has neither. Probably follows from the
-SemanticDB idea; not worth a text heuristic.
+Partly done (FINDINGS, "Scala: guard workaround, package objects, vals with
+an owner"): vals and constructor parameters have a source node with an
+owner, and a use is kept when the owner is in scope. neo4j, one run: reads
+50% found / 72% confirmed, writes 76% / 89%. Left: `x.name` on a value of
+another type (dropped, about 1 in 5 was right), which is half of the
+compiler's reads; it needs the receiver's type, so it follows from the
+SemanticDB idea. Also left: 7,744 fields that still come from class files
+only (not looked at), and class-body vals keep a file-level name in the
+indexer, so two classes in one file with a val of the same name share one
+node (not counted).
 
 ## Java calls on the result of another call: what is left
 
@@ -91,29 +113,23 @@ codegraph, which uses none of them.
 
 ## A newer tree-sitter-scala
 
-43 neo4j Scala files have ERROR nodes (1.7% of Scala lines; FINDINGS,
-"Scala calls from source"). The one cause minimized so far (case guard
-plus a body starting with `(` on the next line, in an anonymous class) is a
-grammar bug and covers 2 files, but one of them is a 2,096-line test
-builder that becomes a single ERROR node: about 7,900 compiler calls into
-it have no callee node, even with bytecode. The other 41 look like other shapes: the
-first error lines are `implicit val`, `case class` lines, `test("...") {`,
-`Seq(...).foreach { x =>`, self types. Upstream tree-sitter-scala is at
-0.26.15 with many parse fixes (colon lambdas, case clauses as expressions,
-typed lambdas); the vendored one is `14c5cfd2b8e0`. Building the indexer
-with the upstream `src/parser.c` and `src/scanner.c` was not tried:
-compiling a downloaded grammar needs the user's OK.
+Blocked on a permission, not on work. 41 neo4j Scala files have ERROR nodes
+(15,153 lines) after the guard workaround (FINDINGS). Each remaining cause
+is a different grammar bug; two shapes are named in FINDINGS. Upstream
+tree-sitter-scala is at 0.26.15 (`5bcbc36`), ABI 15 like the vendored
+runtime, with `src/parser.c` and `src/scanner.c` checked in, so no
+tree-sitter CLI is needed. On 2026-12-06 both files compiled against
+`internal/cbm/vendored/ts_runtime`; running the binary was refused by the
+permission check.
 
-The repository already keeps patched grammar forks (MANIFEST.md:
-`tools/tree-sitter-<lang>/patches/`, regenerated with `npx
-tree-sitter-cli@0.25.10 generate`). A one-rule scala fork that keeps a
-lambda out of `guard` is the narrow fix; the newer upstream is the broad
-one. Both need a downloaded tool or grammar compiled here.
-
-First step: with that OK, parse the 43 files with the upstream grammar
-(scratchpad tsh/main2.c prints ERROR ranges) and count error lines; if
-lower, vendor it, check node types the Scala extractor uses still exist,
-and compare `source_accuracy` for Scala.
+First step, for whoever may run it: build a small program that parses a
+list of files and counts lines under ERROR nodes, once with
+`internal/cbm/vendored/grammars/scala/{parser,scanner}.c` and once with
+upstream's, and run both on neo4j's 3,335 Scala files (vendored: 42 files,
+17,249 lines without the workaround). If upstream is lower, vendor it,
+check that the node types in `scala_*_types` (lang_specs.c) and the Scala
+extractor still exist, drop `cbm_scala_mask_guard_arrows` if its test
+passes without it, and compare `source_accuracy` for Scala.
 
 ## Rewrite the export and merge in Rust
 

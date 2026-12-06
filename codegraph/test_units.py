@@ -40,6 +40,18 @@ def test_bytecode_names():
     assert bc.SYNTHETIC.match('copy$default$3') and not bc.SYNTHETIC.match('copyTo')
 
 
+def test_scala_package_object_names():
+    # a.b.package$ and a.b.package are the package object of a.b: its type has the
+    # package's own fqn, its members sit directly under it
+    assert bc.canon('a.b.package$') == 'a.b'
+    assert bc.canon('a.b.package') == 'a.b'
+    assert bc.canon('a.b.package$Inner$') == 'a.b.Inner'
+    # Scala 3 inline proxies are compiler-made, like default-argument getters
+    assert bc.SYNTHETIC.match('testFun$proxy12$1')
+    assert bc.SYNTHETIC.match('x$proxy3')
+    assert not bc.SYNTHETIC.match('proxy1')
+
+
 def test_staleness():
     with tempfile.TemporaryDirectory() as d:
         def git(*a):

@@ -72,31 +72,29 @@ needed it yet.
 
 ### Scala from source
 
-Done on neo4j's Cypher modules (Maven compiles them, no sbt needed):
-supertypes 1% -> 68% found (97% of declared ones), `apply`/`unapply` calls
-added; calls overall 38% found, 70% confirmed after dropping name guesses
-at operators and library methods. See FINDINGS. What remains needs types
-(NEW_IDEAS: SemanticDB).
+Done on neo4j's Cypher modules (Maven compiles them, no sbt needed), see
+FINDINGS "Scala supertypes", "Scala calls from source" and "Scala: guard
+workaround, package objects, vals with an owner". State on 2026-12-06, one
+run: from source, supertypes 68% found (97% of declared ones), calls 38%
+found / 72% confirmed, reads 50% / 72%, writes 76% / 89%. With class files,
+compiler calls without a callee node went from 137,828 to 67,869, and what
+is left is ScalaTest and Mockito members that tests inherit (31k),
+ScalaTest inline accessors (25k) and a long tail (12k): nothing worth more
+work.
 
-State on 2026-12-05 (FINDINGS, "Scala calls from source"): the gaps that
-cost edges even with bytecode are callees without a source node, 137,828
-compiler calls. Done: Scala 3 inline accessors (4,321 calls). Open, in
-order of size:
+Nothing left here that a text rule or a small fix reaches:
 
-- A grammar bug (case guard plus a body starting with `(` on the next
-  line, in an anonymous class) turns a 2,096-line file into one ERROR
-  node: about 7,900 calls. Fix: a patched scala grammar fork or a newer
-  upstream (NEW_IDEAS, "A newer tree-sitter-scala"). Needs the user's OK
-  to run the tree-sitter CLI or compile a downloaded grammar.
-- Package objects: their vals have no node, and their defs are top-level
-  Functions. Work in progress on branch `claude/scala-package-objects-wip`
-  (package_object as a type, fqn = the package, merge lookup): Scala
-  calls without a callee node 133,507 -> 127,084, one run. Before landing:
-  find out why Java supertypes confirmed fell 99.88 -> 98.94% in the same
-  run (this change, or the duplicate-FQN bug above); rerun a full index
-  with and without the change and compare `unconfirmed_EXTENDS`.
-- ScalaTest matchers (`should`, `equal`, about 30k) and nested-object
-  accessors: library calls and module accessors, little value.
+- **Blocked: a newer tree-sitter-scala.** 41 neo4j files still have ERROR
+  nodes (15,153 lines, 1.5% of Scala lines), from grammar bugs other than
+  the guard one that is now worked around. Upstream 0.26.15 compiles
+  against the vendored runtime, but running a downloaded grammar was
+  refused by the permission check here. Needs the user to allow it or to
+  run it (NEW_IDEAS, "A newer tree-sitter-scala", has the steps).
+- **Moved to NEW_IDEAS: calls and `x.name` reads need types.** The 62% of
+  calls and half of the reads the source graph misses depend on the
+  receiver's type. The next step is SemanticDB, which neo4j's build can
+  write without a pom change (NEW_IDEAS, "Scala from SemanticDB"). Until
+  then: for Scala, build first.
 
 ### Kotlin from source
 

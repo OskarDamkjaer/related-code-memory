@@ -58,7 +58,8 @@ def canon(n):
     n = n.replace('$', '.')
     while '..' in n:
         n = n.replace('..', '.')
-    return n.strip('.').replace('.package.', '.')      # Scala package object members
+    n = n.strip('.').replace('.package.', '.')         # Scala package object members
+    return n[:-8] if n.endswith('.package') else n     # and the package object itself
 
 
 @lru_cache(maxsize=None)
@@ -90,7 +91,8 @@ SYNTHETIC = re.compile(r'^(copy|.+\$default\$\d+|unapply|unapplySeq|canEqual|pro
                        r'productElement|productPrefix|productIterator|productElementName|'
                        r'productElementNames|component\d+|_\d+|\$init\$|invokeSuspend|'
                        r'\$values|values|valueOf|readResolve|writeReplace|andThen|compose|'
-                       r'curried|tupled|\$deserializeLambda\$|hashCode|equals|toString)$')
+                       r'curried|tupled|\$deserializeLambda\$|hashCode|equals|toString|'
+                       r'.+\$proxy\d+(\$\d+)?)$')        # Scala 3 inline proxies
 
 
 @lru_cache(maxsize=None)
@@ -676,6 +678,29 @@ def merge(ex, classes):
     def simple(n):
         return n.rsplit('.', 1)[-1].rsplit('$', 1)[-1]
 
+    nested_memo, kind_of_nested = {}, {}
+
+    def nested_type(cls, name):
+        """The class or object `name` nested in compiled class `cls` or in a supertype:
+        Scala reaches an implicit class (a conversion method) and a nested object (a
+        module accessor) through a method of the outer instance with the same name."""
+        k = (cls, name)
+        if k not in nested_memo:
+            r, seen, todo = None, set(), [cls]
+            while todo and r is None:
+                c = todo.pop(0)
+                if c in seen:
+                    continue
+                seen.add(c)
+                q = canon(c + '.' + name)
+                for table, what in ((cls_by, 'class'), (obj_by, 'object')):
+                    if r is None and table.get(q) is not None:
+                        r = table[q]
+                        kind_of_nested[r] = what
+                todo += supers.get(c, ())
+            nested_memo[k] = r
+        return nested_memo[k]
+
     member_memo = {}
 
     def find_member(cls, name):
@@ -700,7 +725,8 @@ def merge(ex, classes):
                     f = top_fields.get(pre + cand)
                     if f is not None:
                         return f, op
-            return None, None
+            if cls not in node_of:          # a Scala package object is both
+                return None, None
         t = node_of.get(cls)
         if t is None:
             return None, None
@@ -777,6 +803,7 @@ def merge(ex, classes):
 
     # index the rows the indexer produced
     idx = {}
+    type_access = set()                  # (READS | WRITES, type, field) outside a source method
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         idx[typ] = {(s, t): p for s, t, p in ex.rel_rows[typ]}
     compiled_nodes = {t for n, t in node_of.items() if not is_stale(n)}
@@ -947,10 +974,17 @@ def merge(ex, classes):
                     elif op is not None:                          # property accessor
                         if kind.get(src) == 'method':
                             put(op, src, callee)
+                        else:                     # class-body code and its closures
+                            type_access.add((op, src, callee))
                     elif rn == 'apply' and d.endswith('$') and cls_by.get(canon(d)) is not None:
                         put('CREATES', src, cls_by[canon(d)], line)   # Scala case class Foo(...)
-                    elif cls_by.get(canon(d + '.' + rn)) is not None:
-                        put('CREATES', src, cls_by[canon(d + '.' + rn)], line)  # implicit class
+                    elif nested_type(d, rn) is not None:
+                        nt = nested_type(d, rn)
+                        if kind_of_nested[nt] == 'class':
+                            put('CREATES', src, nt, line)         # implicit class
+                        else:                                     # accessor of a nested object
+                            st[f'bytecode_{lang}_calls_compiler_generated'] += 1
+                            continue
                     elif SYNTHETIC.match(rn) or d not in node_of and d not in facade:
                         st[f'bytecode_{lang}_calls_compiler_generated'] += 1
                         continue
@@ -983,6 +1017,11 @@ def merge(ex, classes):
     # the compiler puts a Scala closure's calls on the class, not on the method the
     # closure is written in: (type, callee) pairs it has seen anywhere in that type
     in_type = {(enc_of(s), t) for (s, t), p in idx['INVOKES'].items() if p.get('origin')}
+    # the same for Scala accessors: a val read in a class body or in a closure there
+    # (a ScalaTest `test("...") { }`) is an accessor call outside any source method
+    for typ in ('READS', 'WRITES'):
+        type_access |= {(typ, enc_of(s), t) for (s, t), p in idx[typ].items()
+                        if p.get('origin')}
     constants = set()                    # field nodes javac inlines: reads leave no trace
     for n, c in classes.items():
         dt = node_of.get(n)
@@ -1007,6 +1046,11 @@ def merge(ex, classes):
                         dropped.add((s, t))
                         st['bytecode_dropped_INVOKES'] += 1
                         continue
+                    elif typ in ('READS', 'WRITES') and kind.get(s) == 'type' \
+                            and (typ, s, t) in type_access \
+                            and (N[s][3] or '').endswith('.scala'):
+                        p['origin'] = 'both'
+                        st[f'bytecode_confirmed_{typ}_in_type'] += 1
                     elif typ == 'READS' and t in constants:
                         p['origin'] = 'inlined'
                         st['bytecode_inlined_READS'] += 1

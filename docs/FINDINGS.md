@@ -1467,6 +1467,108 @@ bug costs about 7,900 call edges even with bytecode. Inline accessors of
 project members now map to the member (`source_names`): 4,321 calls,
 222 distinct edges.
 
+### Scala: guard workaround, package objects, vals with an owner (2026-12-06)
+
+All numbers: neo4j at 2994b43b with class files, one full index before, one
+after each indexer change, the export steps in between by re-export of the
+same index.
+
+| neo4j, Scala | before | after |
+| --- | --- | --- |
+| compiler calls without a callee node | 133,525 | 67,871 |
+| compiler calls mapped to a source node | 669,417 | 707,787 |
+| calls from source, found / confirmed | 37.5% / 69.9% | 37.8% / 71.9% |
+| reads from source, found / confirmed | 0% / 0% | 50% / 72% |
+| writes from source, found / confirmed | 0% / 0% | 76% / 89% |
+| compiler reads the source graph could have (denominator) | 2,083 | 28,432 |
+| Field nodes added from class files | 23,623 | 7,744 |
+| unconfirmed READS (Java and Scala) | 24,085 | 7,613 |
+
+Java numbers did not move (supertypes 99.88% confirmed, 190 unconfirmed
+against 193).
+
+What was done, in the order of the steps:
+
+- **Guard workaround, 133,525 -> 125,629.** The grammar bug above (a case
+  guard whose arrow ends the line, in an anonymous class) is worked around
+  before parsing: on a line that is a whole guard, `cond =>` becomes
+  `cond=>;`, the same length and the same tree as an unaffected case
+  (INDEXER_PATCHES 4). It rewrites 1,199 lines in neo4j;
+  StatisticsBackedLogicalPlanningConfiguration.scala goes from one ERROR
+  node to none and no other file changes: 42 files with errors and 17,249
+  error lines before, 41 and 15,153 after. A first version without the
+  bracket check broke four files where the guard holds a lambda
+  (`exists(x =>`). The guard can also sit on its own line after the `case`
+  line; that is the shape in the 2,096-line file.
+- **Package objects, 125,629 -> 119,194.** `package object b` is a type
+  whose fqn is the package (`a.b`), so `a.b.package$.helper` and the
+  accessor of `val Limit` map to `a.b.helper` and `a.b.Limit`. The WIP run
+  had Java supertypes fall from 99.88% to 98.94% confirmed. Cause: the
+  indexer links a supertype it cannot find to a node named like a segment
+  of its import, and `io.netty.util.ReferenceCounted` or
+  `java.util.Iterator` now found the package object `util`: 72 Java
+  classes extended `org.neo4j.cypher.internal.util`. The export drops a
+  supertype edge into a package object (`dropped_supertype_package_object`
+  72). It was this change, not the duplicate-FQN bug; that one only moves
+  Java calls without a callee node between 131 and 670 from run to run.
+- **Vals with an owner, 119,194 -> 110,498.** 5,668 Scala vals already had
+  a source node, but named after the file (`api.MAX_METHOD_LIMIT` for a val
+  of `object CodeGeneration`) and without an owner, so the merge added a
+  second Field from the class file and no accessor call found the source
+  one. The indexer stores the owner in `parent_class`; the export now uses
+  it for the owner and the fqn. 4,267 duplicate Field nodes are gone.
+  That left 19,356 fields that came from class files only.
+- **Uses of a val: a scope rule.** With owners the source READS could be
+  measured: 72% found but 34% confirmed, because a use is matched by name
+  alone (`x.n` became a read of some class's `n`; across files about 1 in
+  5 was right). A use is now kept when the owner is in scope without a
+  receiver: the enclosing types, their supertypes and companions, an
+  enclosing package object, an import of the owner's members, or
+  `Owner.name` in the text. 13,808 uses dropped; reads 68% found, 63%
+  confirmed; writes 11% found, 70% confirmed. A read in a class body or in a closure
+  there (a ScalaTest `test("...") { }`) is confirmed when the compiler has
+  that accessor call anywhere in the type (2,346 edges).
+- **Nested objects and implicit classes through supertypes, and inline
+  proxies, 110,498 -> 67,871.** An implicit class or object nested in a
+  trait is reached through a method of the inheriting class
+  (`SomeTest.LogicalPlanOps(plan)`); the lookup now walks the supertypes:
+  13,627 more calls mapped (197 more CREATES edges). Accessors of nested
+  objects and Scala 3 inline proxies (`testFun$proxyN$1`, 28,600) are
+  counted as compiler-generated, which they are.
+
+- **Constructor parameters, class-file-only fields 19,356 -> 7,744.**
+  Nearly all of the 19,356 were constructor parameters (10,313 on the
+  class's own line, 8,725 within 15 lines of it). The indexer now emits
+  each `class_parameter` as a variable named under its class
+  (INDEXER_PATCHES 4), 12,910 nodes. Named under the class and not the
+  file, because a file of case classes repeats `value` and `position` and
+  a file-level name keeps one of them. Two export rules came with it: an
+  assignment to a parameter is a named argument (`copy(x = 1)`), 7,332
+  dropped, and the class WRITES its parameters, as the class file says.
+  Reads: the compiler reads the source graph can be compared with went
+  from 11,156 to 28,432, found 68% -> 50% (7,570 -> 14,320 edges),
+  confirmed 63% -> 72%. Writes 76% found, 89% confirmed. A parameter that
+  is only used in the constructor is no field in the class file but is a
+  Field node here; those are most of the 1,667 unconfirmed WRITES.
+
+What the 67,871 are: 31,130 ScalaTest and Mockito methods a test class
+inherits (`should`, `equal`, `shouldBe`, `mock`; the class file has a
+forwarder, the source has nothing), 24,693 inline accessors of ScalaTest
+internals, and about 12,000 in a long tail: defs local to a method
+(`nextId$1`), members of classes declared inside a method, backtick names.
+None of the first two groups is a call into project code.
+
+The other 41 files with parse errors are other grammar bugs. Two shapes
+seen at the start of an error, not minimized: a `for` guard that continues
+after `||` and comment lines with a parenthesised term (ConflictFinder.scala,
+689 lines), and a named argument whose value is an `if`/`else` starting on
+the next line (RemoteBatchingStrategy.scala, 723 lines). With bytecode they
+cost few callee nodes (59 calls land in an ERROR range); from source alone
+the methods in those ranges are missing. Trying upstream tree-sitter-scala
+0.26.15 was started and stopped: its `parser.c` and `scanner.c` compile
+against the vendored runtime (ABI 15), but running the result was refused
+by the permission check in this environment.
+
 ### Kotlin: looked at, not changed (round three)
 
 In ktor's compiled Kotlin code the source graph has 5,086 of the 9,369 calls

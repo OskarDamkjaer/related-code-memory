@@ -4,7 +4,7 @@ The indexer under `src/`, `internal/` and `vendored/` is
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) at
 upstream commit `809b60f7` (2026-12-04), MIT. This is a hard fork: we do not
 merge from upstream. Everything that differs from that commit in the C code is
-listed here, about 410 lines in 14 files. To see it:
+listed here, about 550 lines in 17 files. To see it:
 
 ```bash
 git diff 809b60f7 HEAD -- src internal tests
@@ -86,6 +86,30 @@ removes a whole class of dropped calls. The owner-chain part is worth an
 issue rather than this patch, because the thread-local switch and the
 Java-only scope are workarounds for how the Kotlin resolver names nested
 types.
+
+## 4. Scala: case guards in anonymous classes, package objects, constructor parameters
+
+Three changes for Scala (FINDINGS, "Scala: guard workaround, package objects,
+vals with an owner").
+
+| Bug | Fix | Where |
+| --- | --- | --- |
+| tree-sitter-scala `14c5cfd2b8e0` reads a case guard whose arrow ends the line as the start of a lambda when the match sits in an anonymous class body; a 2,096-line neo4j file became one ERROR node | before parsing, `cond =>` at the end of a whole guard line becomes `cond=>;` (same length, same line breaks, same tree as an unaffected case); lines with unbalanced brackets are left alone | `cbm.c` `cbm_scala_mask_guard_arrows`, called from `extract_parse_bytes` |
+| `package object b { ... }` was no definition: its vals had no owner and its defs were file-level functions | `package_object` is a Scala class type | `lang_specs.c` `scala_class_types` |
+| constructor parameters (`case class A(x: Int)`) had no definition | each `class_parameter` is a Variable with `parent_class` and a qualified name under the class (`A.x`), so same-named parameters of several classes in one file stay apart | `extract_defs.c` `extract_scala_class_parameters` |
+
+Tests: `extract_scala_guard_arrow_in_anonymous_class`,
+`extract_scala_package_object_is_a_type` and
+`extract_scala_class_parameters_are_variables` in `tests/test_extraction.c`.
+
+Effect on neo4j with class files, one run: compiler calls without a callee
+node 133,525 → 125,629 (guard) → 119,194 (package objects, with the export
+change that names them). Constructor parameters: fields that only class
+files had 19,356 → 7,744.
+
+Upstream: the package object and the constructor parameters are **worth
+offering**. The guard rewrite is a
+workaround for a grammar bug and goes away with a newer grammar.
 
 ## The indexer's test suite
 

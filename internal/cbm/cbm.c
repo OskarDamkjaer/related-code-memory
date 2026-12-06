@@ -3366,6 +3366,90 @@ const char *cbm_c_mask_crlf_splices(CBMArena *a, const char *source, int source_
     return out ? out : source;
 }
 
+/* codegraph: tree-sitter-scala (14c5cfd2b8e0) reads a case guard whose arrow
+ * ends the line as the start of a lambda (`p =>` newline `(n, f)`) when the
+ * match sits in an anonymous class body; the case then has no arrow and the
+ * rest of the file can become one ERROR node. A guard is a PostfixExpr and
+ * cannot be a lambda. `cond =>` at the end of a guard line becomes `cond=>;`:
+ * the same length and line breaks, and the same tree as an unaffected case.
+ * Only lines that are a whole guard: `case ... if ...` or an `if ...` line
+ * right after a `case` line, with balanced brackets (a lambda inside the
+ * guard, `exists(x =>`, is left alone). Copied only when a line matches. */
+static bool scala_opchar(char c) {
+    return c != '\0' && strchr("_!#%&*+-/:<=>?@\\^|~ \t", c) != NULL;
+}
+
+static bool scala_starts(const char *s, const char *end, const char *word) {
+    size_t n = strlen(word);
+    return (size_t)(end - s) >= n && memcmp(s, word, n) == 0;
+}
+
+static const char *cbm_scala_mask_guard_arrows(CBMArena *a, const char *source, int source_len) {
+    if (!a || !source) {
+        return source;
+    }
+    char *out = NULL;
+    bool prev_open_case = false; /* previous non-blank line: `case ...` without `=>` at its end */
+    const char *stop = source + source_len;
+    for (const char *ls = source; ls < stop;) {
+        const char *nl = memchr(ls, '\n', (size_t)(stop - ls));
+        const char *le = nl ? nl : stop;
+        const char *s = ls;
+        const char *e = le;
+        while (s < e && (*s == ' ' || *s == '\t')) {
+            s++;
+        }
+        while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) {
+            e--;
+        }
+        if (e > s) {
+            bool is_case = scala_starts(s, e, "case ");
+            bool arrow = e - s > 4 && e[-1] == '>' && e[-2] == '=' && e[-3] == ' ' &&
+                         !scala_opchar(e[-4]);
+            bool guard = false;
+            if (arrow && is_case) {
+                for (const char *p = s; p + 4 <= e && !guard; p++) {
+                    guard = memcmp(p, " if ", 4) == 0;
+                }
+            } else if (arrow && prev_open_case) {
+                guard = scala_starts(s, e, "if ");
+            }
+            if (guard) {
+                int depth[3] = {0, 0, 0};
+                for (const char *p = s; p < e; p++) {
+                    switch (*p) {
+                    case '(': depth[0]++; break;
+                    case ')': depth[0]--; break;
+                    case '[': depth[1]++; break;
+                    case ']': depth[1]--; break;
+                    case '{': depth[2]++; break;
+                    case '}': depth[2]--; break;
+                    default: break;
+                    }
+                }
+                guard = depth[0] == 0 && depth[1] == 0 && depth[2] == 0;
+            }
+            if (guard) {
+                if (!out) {
+                    out = (char *)cbm_arena_alloc(a, (size_t)source_len + 1);
+                    if (!out) {
+                        return source;
+                    }
+                    memcpy(out, source, (size_t)source_len);
+                    out[source_len] = '\0';
+                }
+                char *w = out + (e - source) - 3;
+                w[0] = '=';
+                w[1] = '>';
+                w[2] = ';';
+            }
+            prev_open_case = is_case && !(e[-1] == '>' && e[-2] == '=');
+        }
+        ls = nl ? nl + 1 : stop;
+    }
+    return out ? out : source;
+}
+
 /* The bytes the grammar parses. PHP that leaves PHP mode (`?> markup <?php`)
  * is parsed with its markup blanked (#2000), and a C-family line splice before
  * a CRLF is rewritten (#1546); both rewrites keep the length and every line
@@ -3378,6 +3462,9 @@ static const char *extract_parse_bytes(CBMArena *a, CBMLanguage language, const 
     }
     if (c_splice_lang(language)) {
         return cbm_c_mask_crlf_splices(a, source, source_len);
+    }
+    if (language == CBM_LANG_SCALA) {
+        return cbm_scala_mask_guard_arrows(a, source, source_len);
     }
     return source;
 }

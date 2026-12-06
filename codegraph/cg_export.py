@@ -30,6 +30,7 @@ MEMBER_LABELS = {'Method', 'Function', 'Field', 'Variable'}
 
 # `package object name` (Scala) declares members of package `name`
 RE_PKG = re.compile(r'^\s*package\s+(?:object\s+)?([\w.]+)', re.M)
+RE_PKG_OBJECT = re.compile(r'^\s*package\s+object\s+(\w+)', re.M)
 RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re.M)
 RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
 RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
@@ -44,7 +45,7 @@ def log(msg):
 
 class FileInfo:
     __slots__ = ('id', 'path', 'ext', 'lang', 'package', 'imports', 'wild', 'static_imports',
-                 'modqn', 'stem', 'artifact', 'is_test')
+                 'modqn', 'stem', 'artifact', 'is_test', 'pkg_object')
 
     def __init__(self):
         self.imports = {}        # simple name -> fqn (explicit imports)
@@ -52,6 +53,7 @@ class FileInfo:
         self.static_imports = {}  # member name -> owner fqn
         self.package = ''
         self.artifact = ''
+        self.pkg_object = ''     # Scala: name of the file's `package object`
 
 
 # comments, string and char literals of a Java file (blanked before scanning it)
@@ -222,6 +224,9 @@ def parse_source(repo, fi):
         return
     if fi.lang == 'Scala':
         fi.package = '.'.join(m.group(1) for m in RE_PKG.finditer(text[:20000]))
+        m = RE_PKG_OBJECT.search(text[:20000])
+        if m and fi.package.endswith(m.group(1)):
+            fi.pkg_object = m.group(1)
         parse_scala_imports(text, fi)
         return
     m = RE_PKG.search(text[:20000])
@@ -376,6 +381,9 @@ class Exporter:
         self.fqn = {}
         self.kind = {}           # id -> 'type' | 'method' | 'field' | 'other'
         self.parent = {}         # member/nested type id -> enclosing type id
+        self.pkg_object_types = set()   # Scala `package object` type nodes (fqn = the package)
+        self._lines = {}                # path -> source lines (node_text)
+        self.scala_ctor_params = set()  # Scala constructor parameters (Field nodes)
         self.type_by_fqn = {}
         self.types_by_name = defaultdict(list)
         self.types_by_pkg = defaultdict(dict)   # package -> simple name -> id (top-level)
@@ -408,7 +416,17 @@ class Exporter:
                     dirqn = fi.modqn.rsplit('.', 1)[0]
                     if qn.startswith(dirqn + '.'):
                         local = qn[len(dirqn) + 1:]
-            if local is not None:
+            if local is not None and fi.pkg_object:
+                # the package object is the package itself: drop its name once
+                po = fi.pkg_object
+                if local in (po, po + '#object'):
+                    local = ''
+                elif local.startswith(po + '.'):
+                    local = local[len(po) + 1:]
+            if local == '':
+                self.fqn[nid] = fi.package
+                self.pkg_object_types.add(nid)
+            elif local is not None:
                 local = local.replace('#object', '$')
                 self.fqn[nid] = (fi.package + '.' + local) if fi.package else local
             else:
@@ -424,6 +442,22 @@ class Exporter:
                         self.nodes[pid][3] == self.nodes[nid][3]:
                     self.parent[nid] = pid
                     break
+        # Scala: a val in a class or object body has a file-level qualified name; the
+        # indexer names its owner in `parent_class`. A constructor parameter is named
+        # under its class and already has it as parent.
+        for nid, k in self.kind.items():
+            n = self.nodes[nid]
+            if k != 'field' or not (n[3] or '').endswith(('.scala', '.sc')):
+                continue
+            if nid in self.parent:
+                if n[2] == self.nodes[self.parent[nid]][2] + '.' + n[1]:
+                    self.scala_ctor_params.add(nid)
+                continue
+            pid = by_qn.get(n[6].get('parent_class') or '')
+            if pid is not None and self.kind.get(pid) == 'type' and self.nodes[pid][3] == n[3] \
+                    and pid in self.fqn:
+                self.parent[nid] = pid
+                self.fqn[nid] = self.fqn[pid] + '.' + n[1]
         for nid, k in self.kind.items():
             if k != 'type':
                 continue
@@ -449,6 +483,19 @@ class Exporter:
             nid = self.parent[nid]
             seen += 1
         return nid
+
+    def node_text(self, nid):
+        """Source text of a node (its lines), '' when the file cannot be read."""
+        n = self.nodes[nid]
+        lines = self._lines.get(n[3])
+        if lines is None:
+            try:
+                with open(os.path.join(self.repo, n[3]), encoding='utf-8', errors='replace') as f:
+                    lines = f.read().split('\n')
+            except OSError:
+                lines = []
+            self._lines[n[3]] = lines
+        return '\n'.join(lines[max(0, (n[4] or 0) - 1):n[5] or 0])
 
     def enclosing_type(self, nid):
         k = self.kind.get(nid)
@@ -551,6 +598,11 @@ class Exporter:
             if typ != 'OVERRIDE':
                 # the indexer links supertypes by simple name; check against the imports
                 fi = self.files.get(N[s][3])
+                if t in self.pkg_object_types:
+                    # nothing extends a package object: the indexer matched a package
+                    # segment of the supertype's import (`io.netty.util.X` -> `util`)
+                    self.stats['dropped_supertype_package_object'] += 1
+                    continue
                 if fi is not None and fi.lang and fi.lang != 'Scala' and self.kind.get(t) == 'type':
                     # resolve the name as written (Outer.Inner keeps its qualifier)
                     written = N[t][1]
@@ -583,6 +635,8 @@ class Exporter:
         self.supertypes_closure()
         for nid, pid in self.parent.items():
             self.add_rel('DECLARES', pid, nid)
+        for nid in self.scala_ctor_params:        # the primary constructor assigns them
+            self.add_rel('WRITES', self.parent[nid], nid)
         for nid, k in kind.items():
             if k == 'type':
                 fi = self.files.get(N[nid][3])
@@ -668,7 +722,12 @@ class Exporter:
             """Field usage edges from the indexer are matched by name only. For a bare or
             this-qualified identifier in Java/Kotlin, bind to the field actually in scope."""
             fi = jvm_file(s)
-            if fi is None or fi.lang == 'Scala':
+            if fi is not None and fi.lang == 'Scala':
+                if scala_val_visible(fi, s, t):
+                    return t
+                st['dropped_scala_val_not_visible'] += 1
+                return None
+            if fi is None:
                 return t if member_visible(s, t) else None
             name = N[t][1]
             qual = callee.rpartition('.')[0].strip() if callee else ''
@@ -686,6 +745,43 @@ class Exporter:
                 return t
             st['dropped_field_not_in_scope'] += 1
             return None
+
+        def scala_val_visible(fi, s, t):
+            """A use of a Scala val is matched by name only. Keep it when the val's owner
+            is in scope without a receiver: the enclosing types, their supertypes and
+            companions, an enclosing package object, an import of the owner's members,
+            or `Owner.name` written in the text. `x.name` on some other value is a guess
+            (about 1 in 5 right on neo4j) and is dropped."""
+            owner = self.parent.get(t)
+            if owner is None:
+                return True
+            name = N[t][1]
+            ofqn = self.fqn.get(owner, '').rstrip('$')
+            enc = self.enclosing_type(s)
+            e, hops = enc, 0
+            while e is not None and hops < 20:
+                if owner == e or owner in self.super_closure(e) \
+                        or self.fqn.get(e, '').rstrip('$') == ofqn:
+                    return True
+                e = self.parent.get(e)
+                hops += 1
+            if owner in self.pkg_object_types and \
+                    (fi.package == ofqn or fi.package.startswith(ofqn + '.')):
+                return True
+            if fi.imports.get(name) == ofqn + '.' + name:
+                return True
+            for w in fi.wild:                  # Scala imports may be relative
+                if w == ofqn or ofqn.endswith('.' + w):
+                    return True
+            if owner in self.pkg_object_types:
+                return False
+            oname = N[owner][1]
+            if re.search(r'(?<![\w.])' + re.escape(oname) + r'\s*\.\s*' + re.escape(name) + r'\b',
+                         self.node_text(s)):
+                got, _ = self.resolve_type_name(fi, oname, enc)
+                if got is not None and self.fqn.get(got, '').rstrip('$') == ofqn:
+                    return True
+            return False
 
         def member_visible(s, t):
             """Is member t (field/method) plausibly what code in s refers to by name?"""
@@ -873,6 +969,10 @@ class Exporter:
                     out = ('REFERENCES', s, t, {})
             elif typ == 'WRITES':
                 if tk == 'field':
+                    if t in self.scala_ctor_params:
+                        # `copy(x = 1)`, `Foo(x = 1)`: a named argument, not an assignment
+                        st['dropped_scala_named_argument'] += 1
+                        continue
                     t2 = resolve_field(s, t, callee, write=True)
                     if t2 is None:
                         st['dropped_field_not_visible'] += 1; self.debug_drop('dropped_field_not_visible', s, t, p)

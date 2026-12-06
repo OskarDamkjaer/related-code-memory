@@ -11514,6 +11514,80 @@ TEST(extract_scala_trait_companion_and_standalone_object) {
     PASS();
 }
 
+/* codegraph: a case guard whose arrow ends the line, in an anonymous class
+ * body, with a body that starts with `(`. tree-sitter-scala 14c5cfd2b8e0 read
+ * the guard as a lambda and the whole file became one ERROR node; the parse
+ * bytes are rewritten (cbm_scala_mask_guard_arrows). Both guard shapes: on
+ * the `case` line and on the line after it. A lambda inside a guard stays. */
+TEST(extract_scala_guard_arrow_in_anonymous_class) {
+    CBMFileResult *r = extract("class K {\n"
+                               "  def f = new X {\n"
+                               "    def m = x match {\n"
+                               "      case x if p =>\n"
+                               "        (n, f)\n"
+                               "      case Y(a, b)\n"
+                               "        if a == b =>\n"
+                               "        (a, b)\n"
+                               "      case z if z.exists(q =>\n"
+                               "          q > 1) => (z, z)\n"
+                               "    }\n"
+                               "  }\n"
+                               "  def after(): Int = 1\n"
+                               "}\n",
+                               CBM_LANG_SCALA, "t", "K.scala");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    ASSERT_FALSE(r->parse_incomplete);
+    ASSERT_TRUE(has_def_qn(r, "t.K.K.f"));
+    ASSERT_TRUE(has_def_qn(r, "t.K.K.after"));
+
+    cbm_free_result(r);
+    PASS();
+}
+
+/* codegraph: `package object b` is a type (its vals and defs get an owner), so
+ * the export can name them a.b.Limit and a.b.helper. */
+TEST(extract_scala_package_object_is_a_type) {
+    CBMFileResult *r = extract("package a\n"
+                               "\n"
+                               "package object b {\n"
+                               "  val Limit: Int = 10\n"
+                               "  def helper(x: Int): Int = x + Limit\n"
+                               "  object Inner {\n"
+                               "    def deep(): Int = 1\n"
+                               "  }\n"
+                               "}\n",
+                               CBM_LANG_SCALA, "t", "a/b/package.scala");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    ASSERT_TRUE(has_def_qn(r, "t.a.b.package.b"));
+    ASSERT_TRUE(has_def_qn(r, "t.a.b.package.b.helper"));
+    ASSERT_TRUE(has_def_qn(r, "t.a.b.package.b.Inner.deep"));
+    ASSERT_TRUE(has_def_qn(r, "t.a.b.package.Limit"));
+
+    cbm_free_result(r);
+    PASS();
+}
+
+/* codegraph: constructor parameters are the class's vals, named under the
+ * class so that two case classes in one file keep their own `value`. */
+TEST(extract_scala_class_parameters_are_variables) {
+    CBMFileResult *r = extract("case class A(value: Int, private val y: String)(implicit z: Long)\n"
+                               "class C[T](val value: T, q: Int = 1) { def m = q }\n",
+                               CBM_LANG_SCALA, "t", "A.scala");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    ASSERT_TRUE(has_def_qn(r, "t.A.A.value"));
+    ASSERT_TRUE(has_def_qn(r, "t.A.A.y"));
+    ASSERT_TRUE(has_def_qn(r, "t.A.A.z"));
+    ASSERT_TRUE(has_def_qn(r, "t.A.C.value"));
+    ASSERT_TRUE(has_def_qn(r, "t.A.C.q"));
+    ASSERT_TRUE(has_def_qn(r, "t.A.C.m"));
+
+    cbm_free_result(r);
+    PASS();
+}
+
 /* Companion detection is answered per scope from a cache built on the first
  * query in that scope, so the same name must be judged against its own
  * scope's siblings only: `object Node` is a companion at the top level and
@@ -17794,6 +17868,9 @@ SUITE(extraction) {
     RUN_TEST(extract_ts_member_call_flags_is_method);
     RUN_TEST(extract_scala_companion_owners_are_distinct);
     RUN_TEST(extract_scala_trait_companion_and_standalone_object);
+    RUN_TEST(extract_scala_guard_arrow_in_anonymous_class);
+    RUN_TEST(extract_scala_package_object_is_a_type);
+    RUN_TEST(extract_scala_class_parameters_are_variables);
     RUN_TEST(extract_scala_companion_detection_is_scoped);
     RUN_TEST(extract_scala_object_beside_class_gets_object_fence);
     RUN_TEST(extract_scala_import_selectors_and_aliases);

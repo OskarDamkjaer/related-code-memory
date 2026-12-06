@@ -14743,6 +14743,51 @@ static void fence_fields_named_like_methods(CBMExtractCtx *ctx, int methods_from
     }
 }
 
+/* codegraph: Scala constructor parameters (`case class A(x: Int)`,
+ * `class B(val y: T, z: Int)`) are the class's vals: each becomes a Variable
+ * owned by the class. Unlike a class-body val its qualified name is scoped to
+ * the class, because a file of case classes repeats the same parameter names
+ * and a module-level name would keep one of them. */
+static void extract_scala_class_parameters(CBMExtractCtx *ctx, TSNode class_node,
+                                           const char *class_qn) {
+    if (!class_qn) {
+        return;
+    }
+    uint32_t n = ts_node_child_count(class_node);
+    for (uint32_t i = 0; i < n; i++) {
+        TSNode list = ts_node_child(class_node, i);
+        if (ts_node_is_null(list) || strcmp(ts_node_type(list), "class_parameters") != 0) {
+            continue;
+        }
+        uint32_t pn = ts_node_named_child_count(list);
+        for (uint32_t j = 0; j < pn; j++) {
+            TSNode param = ts_node_named_child(list, j);
+            if (ts_node_is_null(param) || strcmp(ts_node_type(param), "class_parameter") != 0) {
+                continue;
+            }
+            TSNode name_node = ts_node_child_by_field_name(param, "name", 4);
+            if (ts_node_is_null(name_node)) {
+                continue;
+            }
+            char *name = cbm_node_text(ctx->arena, name_node, ctx->source);
+            if (!name || !name[0] || strcmp(name, "_") == 0) {
+                continue;
+            }
+            CBMDefinition def;
+            memset(&def, 0, sizeof(def));
+            def.name = name;
+            def.qualified_name = cbm_arena_sprintf(ctx->arena, "%s.%s", class_qn, name);
+            def.label = "Variable";
+            def.file_path = ctx->rel_path;
+            def.parent_class = class_qn;
+            def.start_line = ts_node_start_point(param).row + TS_LINE_OFFSET;
+            def.end_line = ts_node_end_point(param).row + TS_LINE_OFFSET;
+            def.is_exported = cbm_is_exported(name, ctx->language);
+            cbm_defs_push(&ctx->result->defs, ctx->arena, def);
+        }
+    }
+}
+
 // Extract class-level variables (field declarations inside class bodies).
 // A declaration that extract_class_fields already made a Field (the defs from
 // `fields_from` on) is not minted again: Java, C# and Solidity list the same
@@ -14753,6 +14798,10 @@ static void extract_class_variables(CBMExtractCtx *ctx, TSNode class_node, const
                                     const CBMLangSpec *spec, int fields_from) {
     if (!spec->variable_node_types || !spec->variable_node_types[0]) {
         return;
+    }
+
+    if (ctx->language == CBM_LANG_SCALA) {
+        extract_scala_class_parameters(ctx, class_node, class_qn);
     }
 
     TSNode body = find_class_member_body(class_node, ctx->language);

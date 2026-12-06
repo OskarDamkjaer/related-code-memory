@@ -31,7 +31,8 @@ is open to a person at the same time, through a shell or Neo4j Browser.
   With class files merged in, calls are what the compiler emitted, and JDK and
   library types become nodes.
 - **Kotlin and Scala need bytecode.** From source the graph has roughly half
-  of the Kotlin calls and matches Scala calls by name only.
+  of the Kotlin calls and 38% of the Scala calls (matched by name; reads and
+  writes of Scala vals are better, 50% and 76% found on neo4j).
 
 ## Where it is weak
 
