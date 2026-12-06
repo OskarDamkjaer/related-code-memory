@@ -129,7 +129,7 @@ failures, 41 of them not attributed. They do not occur in this run.
 A full run takes about 45 minutes. One suite: `CBM_TEST_ONLY=<suite>` or
 `CBM_TEST_ONLY=<suite>:<test>` with the test runner
 (`make -f Makefile.cbm build/c/test-runner`, about 20 minutes on four cores).
-The suites that cover the patches pass: `extraction` 592, `java_type_scope`
+The suites that cover the patches pass: `extraction` 595, `java_type_scope`
 87, `doc_mentions_jvm` 44, `kotlin_typed_calls` 1.
 
 Removing upstream's packaging and scripts breaks a few upstream tests that
