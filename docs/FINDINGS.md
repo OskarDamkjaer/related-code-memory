@@ -1607,9 +1607,9 @@ and counts lines under ERROR nodes, on neo4j's 3,335 Scala files, one run:
 | lines under ERROR nodes | 17,249 | 0 |
 
 The guard workaround from the section above (`cbm_scala_mask_guard_arrows`)
-is removed; its test passes without it. Index of neo4j with class files
-before and after, one run each (the after run still had the workaround
-compiled in):
+is removed; its test passes without it (extraction suite: 595 passed).
+Index of neo4j with class files before and after, one run each (the after
+run still had the workaround compiled in):
 
 | | old grammar + workaround | 0.26.15 |
 | --- | --- | --- |
@@ -1623,6 +1623,13 @@ compiled in):
 | Scala reads | 56% / 76% | 55.5% / 75.6% |
 | Scala writes | 76% / 89% | 75.8% / 89.1% |
 | Java calls | 95.8% / 99.5% | 95.84% / 99.45% |
+
+A second index without the workaround gave the same nodes and edges in
+the indexer database and the same Scala numbers. Its Java numbers moved
+(calls without a caller node 126 to 668, calls confirmed 99.45% to 99.41%):
+that is the duplicate-FQN bug (IDEAS, "Two classes with the same FQN"),
+which flips between full indexes; re-exporting each database reproduces
+its own number.
 
 So the new grammar removes the parse gaps and changes the accuracy numbers
 by nothing: the files that failed to parse were 1.5% of the Scala lines.

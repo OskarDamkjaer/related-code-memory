@@ -19,7 +19,9 @@ Scala projects (a few small ones, one larger one for harder tasks).
 neo4j has two `org.neo4j.importer.ImportCommandTest` classes (import-it and
 import-tool). The merge maps the bytecode class to one of them, and which
 one changed between two full indexes: Java calls without a callee node
-141 in one run, 663 in the next, all in that class. First step: key
+141 in one run, 663 in the next, all in that class (seen again on
+2026-12-07: 126 and 668; the choice follows the indexer database, a
+re-export of the same database gives the same number). First step: key
 `node_of` by (FQN, module or source path from the class file's
 `SourceFile` and output directory) instead of FQN alone.
 
