@@ -4,7 +4,8 @@ The indexer under `src/`, `internal/` and `vendored/` is
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) at
 upstream commit `809b60f7` (2026-12-04), MIT. This is a hard fork: we do not
 merge from upstream. Everything that differs from that commit in the C code is
-listed here, about 460 lines in 16 files, plus the Scala grammar, which is
+listed here, about 460 lines in 16 files for entries 1 to 4, a new file of
+about 500 lines for entry 5, plus the Scala grammar, which is
 upstream tree-sitter-scala copied unchanged (entry 4). To see it:
 
 ```bash
@@ -111,6 +112,32 @@ that only class files had 19,356 → 7,744.
 
 Upstream: all three are **worth offering**. The grammar bump is a re-vendor
 with no extractor change.
+
+## 5. `extents`: statement, block and method around a line
+
+A new subcommand, `codebase-memory-mcp extents`, used by the `usages` MCP
+tool to show the source of a call site (REFERENCE, "`usages`: call sites
+with their source"). It reads requests on stdin (`path`, `line`, optionally
+the callee name, a search window and a constructor flag, tab separated),
+parses each file with tree-sitter and prints the first and last line of the
+enclosing statement, block and method, plus whether a call of that name was
+found on the line. It reads no project and needs no daemon.
+
+Where: `src/cli/extents.c`, `src/cli/extents.h`; one branch in `src/main.c`
+`handle_subcommand`; `extents` in the stateless list in
+`src/daemon/bootstrap.c`; `Makefile.cbm` `CLI_SRCS`.
+
+The node types that count as statement, block, method and call are tables
+in `extents.c` for Java, Kotlin and Scala. Upstream's `CBMLangSpec` has
+function and call node types per language, but counts lambdas as functions
+and has no statement level, so they are not used here.
+
+Tests: none in C. `test_extents` and `test_usages_context` in
+`codegraph/test_units.py` run the built binary.
+
+Upstream: **not for upstream as it is.** Upstream answers the same need
+with `get_code_snippet` (a symbol's source from stored line ranges, with a
+size budget).
 
 ## The indexer's test suite
 

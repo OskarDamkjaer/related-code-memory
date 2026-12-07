@@ -34,42 +34,55 @@ prebuilt binary per platform would remove the largest step.
 First step: one person runs the guide on their own machine and repository,
 and sends back the closing summary with its problems list.
 
-## 2. `usages` with source context, parsed on demand
+## 2. The agent does not reach for the graph by itself
 
-Cost: one to two sessions.
+Cost: under one session for a first test.
 
-In the onboarding run the agent called `usages` once (15 callers with file
-and line numbers, all correct) and then grepped for the same call sites.
-The transcript shows why: to edit the calls it needed their text, which
-`usages` does not return, and one grep gives both the list and the text. So
-on a change with a greppable name the graph call is added on top of the
-grep, not instead of it. One run.
+What we know: on apache/commons-cli, two signature-change tasks, one Sonnet
+run each (FINDINGS, "`usages` with source context"). With the codegraph MCP
+server connected and only the line "Prefer using codegraph over grep, awk,
+etc for code exploration." in the system prompt, the agent made no graph
+call and grepped. With one more sentence that names `usages`, it called it
+once and edited from the answer without grep. In that Claude Code version
+MCP tools are deferred behind `ToolSearch`, so a line that does not name a
+tool may never get the tool loaded. `codegraph install` writes a block that
+names the tools; it was not part of these runs.
 
-Design agreed on 2026-12-07:
+First step: the same two tasks with the `codegraph install` block instead
+of the one line, then with a one-line variant that names the tools
+("... use the codegraph tools `find` and `usages` ..."), and read whether
+`usages` is called. If the install block is enough, change the personal
+line in ONBOARDING.md to name the tools.
 
-- `usages` gets a `context` parameter: `statement` (default), `none`
-  (today's list), `line`, a number of surrounding lines, `block`, `method`.
-  Statement and not line as the default: a line can hold several
-  statements, and a statement can span several lines.
-- Extents are not stored in the graph. When `usages` answers, the files
-  with call sites are parsed with tree-sitter and each site's enclosing
-  statement, block and method are looked up by line. Nothing to re-index,
-  and it covers call edges that come from class files only (1,889 of about
-  4,950 on commons-cli), which stored extents from the source parser would
-  miss. It also gives the right method for an overload, where the shared
-  node's `startLine`/`endLine` belong to one overload only.
-- This needs a small entry point in the indexer binary (file and lines in,
-  extents out); tree-sitter and the grammars are in it already.
-- Open: sites in files edited since indexing, where the stored line may
-  point at the wrong place (mark them, or match the callee name near the
-  line); a size budget for `method` and `block` on large fan-outs.
+## 3. `usages` context: what is left
 
-First step: the indexer entry point for Java and `context` in `usages`,
-then rerun the commons-cli task from the onboarding run and one task with
-a name declared in several types, and read in the transcripts whether the
-grep after `usages` goes away.
+Cost: one session.
 
-## 3. Semantic entry points (graph RAG)
+What we know: `usages` shows the source of each call site (REFERENCE,
+"`usages`: call sites with their source"). Open after the first step:
+
+- Kotlin and Scala are covered by the `extents` command and a unit test on
+  hand-written files, not tried on a project. Scala calls without
+  parentheses and infix calls are matched by name; how often the stored
+  line and the parsed call disagree on real code is not known.
+- Sections without a call-site line get no source: overriders, readers and
+  writers of a field, method references. The graph stores the line of the
+  declaration for those, not of the use. Field access would need the line
+  on `READS`/`WRITES`.
+- `path` and `impact` list call sites too and show no source.
+- The size limit has not met a method with hundreds of callers. On neo4j,
+  `usages` on a widely called method with `context: method` would show
+  whether cutting at about 24,000 characters and listing the rest bare is
+  usable, or whether the answer should page.
+- In both trial runs the agent asked for `context: "line"`. If that keeps
+  happening, `line` could be the default, or the description could say
+  when `statement` differs.
+
+First step: index a small Kotlin project and scala/scala-xml, call `usages`
+on five methods each and read the snippets against the files. Then the
+neo4j fan-out check.
+
+## 4. Semantic entry points (graph RAG)
 
 Cost: one or two sessions.
 

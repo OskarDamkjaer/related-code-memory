@@ -448,6 +448,211 @@ def test_hook_shell_write():
         assert not h.SHELL_WRITE.search(cmd), cmd
 
 
+def test_map_line():
+    # 10 lines when indexed; since: 2 lines inserted after 3, lines 6-7 replaced by one, 9 deleted
+    h = [(3, 0, 4, 2), (6, 2, 8, 1), (9, 1, 9, 0)]
+    got = [cg_stale.map_line(h, n) for n in range(1, 11)]
+    assert [g[:2] for g in got] == [(1, True), (2, True), (3, True), (6, True), (7, True),
+                                    (8, False), (8, False), (9, True), (9, False),
+                                    (10, True)], got
+    assert got[5][2] == 1 and got[8][2] == 0, got     # lines of the replacement
+
+
+def test_parse_context():
+    import cg_mcp
+    pc = cg_mcp.parse_context
+    assert [pc(None), pc(''), pc('Method'), pc('none'), pc(3), pc('2'), pc(0), pc(999)] == \
+        ['statement', 'statement', 'method', 'none', 3, 2, 'line', 50]
+    try:
+        pc('paragraph')
+        assert False
+    except ValueError:
+        pass
+
+
+EXTENTS_JAVA = """package p;
+
+class A {
+    private final String s = Util.isEmpty("x") ? "a" : "b";
+
+    A() {
+        this(1);
+    }
+
+    A(int x) {
+        if (Util.isEmpty("a") && Util.isEmpty("b")) {
+            System.out.println("both");
+        } else if (x > 2) {
+            run(() -> {
+                boolean e = Util
+                        .isEmpty(
+                            "c");
+            });
+        }
+        do {
+            x++;
+        } while (Util.isEmpty("d"));
+        for (int i = 0; Util.isEmpty("e"); i++)
+            Util.isEmpty("f");
+    }
+}
+"""
+EXTENTS_KOTLIN = """package p
+
+class K(val r: Repo) : Base(Util.isEmpty("z")) {
+    fun run(x: Int): Boolean {
+        if (Util.isEmpty("b")) {
+            println("x")
+        }
+        return x.let {
+            r.save(
+                Util.isEmpty("f"))
+        }
+    }
+
+    fun short() = Util.isEmpty("h")
+}
+"""
+EXTENTS_SCALA = """package p
+
+class S(r: Repo) {
+  def run(x: Int): Boolean = {
+    if (Util.isEmpty("b")) {
+      println("x")
+    }
+    x match {
+      case _ =>
+        r.save(
+          Util.isEmpty("e"))
+    }
+    r.items.isEmpty
+  }
+}
+"""
+
+
+def test_extents():
+    """The indexer's `extents` command (skipped when the indexer is not built)."""
+    import cg_mcp
+    indexer = cg_mcp.find_indexer()
+    if not indexer:
+        print('skip test_extents: indexer not built')
+        return
+    with tempfile.TemporaryDirectory() as d:
+        def ask(name, text, reqs):
+            path = os.path.join(d, name)
+            with open(path, 'w') as f:
+                f.write(text)
+            got = cg_mcp.source_extents(indexer, [(path,) + r for r in reqs])
+            assert got is not None, name
+            return [(e['status'], e['line'], e['statement'], e['block'], e['method'], e['calls'])
+                    for e in got]
+        j = ask('A.java', EXTENTS_JAVA, [
+            (4, 'isEmpty', 0, False),      # field initializer: no block, no method
+            (7, 'A', 0, True),             # this(...)
+            (11, 'isEmpty', 0, False),     # if header only, two calls in it
+            (16, 'isEmpty', 0, False),     # statement over three lines, inside a lambda block
+            (22, 'isEmpty', 0, False),     # do ... while (call)
+            (23, 'isEmpty', 0, False),     # for header
+            (24, 'isEmpty', 0, False),     # for body without braces
+            (20, 'isEmpty', 5, False),     # the line is off: nearest call within 5 lines
+            (20, 'isEmpty', 0, False),     # no window: what is on the line
+            (99, 'isEmpty', 0, False)])
+        assert j == [('call', 4, (4, 4), None, None, 1),
+                     ('call', 7, (7, 7), (6, 8), (6, 8), 1),
+                     ('call', 11, (11, 11), (10, 25), (10, 25), 2),
+                     ('call', 16, (15, 17), (14, 18), (10, 25), 1),
+                     ('call', 22, (22, 22), (10, 25), (10, 25), 1),
+                     ('call', 23, (23, 23), (10, 25), (10, 25), 1),
+                     ('call', 24, (24, 24), (10, 25), (10, 25), 1),
+                     ('moved', 22, (22, 22), (10, 25), (10, 25), 1),
+                     ('line', 20, (20, 20), (10, 25), (10, 25), 0),
+                     ('none', 99, None, None, None, 0)], j
+        k = ask('K.kt', EXTENTS_KOTLIN, [(3, 'isEmpty', 0, False), (5, 'isEmpty', 0, False),
+                                         (10, 'isEmpty', 0, False), (14, 'isEmpty', 0, False)])
+        assert k == [('call', 3, (3, 3), None, None, 1),
+                     ('call', 5, (5, 5), (4, 12), (4, 12), 1),
+                     ('call', 10, (9, 10), (8, 11), (4, 12), 1),
+                     ('call', 14, (14, 14), None, (14, 14), 1)], k
+        s = ask('S.scala', EXTENTS_SCALA, [(5, 'isEmpty', 0, False), (11, 'isEmpty', 0, False),
+                                           (13, 'isEmpty', 0, False)])
+        assert s == [('call', 5, (5, 5), (4, 14), (4, 14), 1),
+                     ('call', 11, (10, 11), (9, 11), (4, 14), 1),
+                     ('call', 13, (13, 13), (4, 14), (4, 14), 1)], s
+        assert ask('x.py', 'f()\n', [(1, 'f', 0, False)])[0][0] == 'none'
+
+
+def test_usages_context():
+    """`usages` with source context, also after the file was edited (needs relate, git and
+    the indexer; skipped without them)."""
+    relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
+    import cg_mcp
+    if not os.path.exists(relate) or not cg_mcp.find_indexer():
+        print('skip test_usages_context: relate or the indexer not found')
+        return
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, 'A.java'), 'w') as f:
+            f.write(EXTENTS_JAVA)
+        g = ['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@example.org']
+        subprocess.run(g + ['init', '-q'], check=True)
+        subprocess.run(g + ['add', 'A.java'], check=True)
+        subprocess.run(g + ['commit', '-q', '-m', 'one'], check=True)
+        p = cli.paths(d)
+        os.makedirs(p['base'])
+        subprocess.run([relate, '-d', p['graph'],
+                        "CREATE (u:Method {name:'isEmpty', fqn:'p.Util.isEmpty', path:'Util.java', startLine:1}),"
+                        "(a:Method {name:'A', fqn:'p.A.A', path:'A.java', startLine:10}),"
+                        "(a)-[:INVOKES {line:11, lines:[11,16,22], origin:'both', confidence:1.0}]->(u)"],
+                       check=True, capture_output=True, env=cli.ENV)
+        import json
+        with open(p['meta'], 'w') as f:
+            json.dump(cg_stale.snapshot(d), f)
+        tools = cg_mcp.Tools(d, p, cg_mcp.Relate(relate, p))
+        out = tools.usages({'symbol': 'p.Util.isEmpty'})            # statement is the default
+        for want in ('p.A.A  [compiled]  A.java',
+                     '    11 |         if (Util.isEmpty("a") && Util.isEmpty("b")) {',
+                     '2 calls of isEmpty in the statement at line 11',
+                     '    15 |                 boolean e = Util',
+                     '>   16 |                         .isEmpty(',
+                     '    17 |                             "c");',
+                     '    22 |         } while (Util.isEmpty("d"));'):
+            assert want in out, (want, out)
+        assert 'System.out' not in out, out                          # the if body is not shown
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'none'})
+        assert 'p.A.A | A.java:11,16,22 |' in out and 'Util.isEmpty(' not in out, out
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'line'})
+        assert '    16 |                         .isEmpty(' in out and 'boolean e' not in out, out
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 1})
+        assert '    10 |     A(int x) {' in out and '>   11 |' in out and '    12 |' in out, out
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'block'})
+        assert '    14 |             run(() -> {' in out and '    18 |             });' in out, out
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'method'})
+        assert '    10 |     A(int x) {' in out and '    25 |     }' in out and \
+            '     6 |     A() {' not in out, out
+        assert 'not one of' in tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'page'})
+        # edited since indexing: two lines added above, the call on line 16 rewritten on
+        # the lines around it, the call on line 22 removed
+        text = EXTENTS_JAVA.replace('class A {', 'class A {\n    // one\n    // two') \
+                           .replace('.isEmpty(\n', '.isEmpty( // why\n') \
+                           .replace('while (Util.isEmpty("d"))', 'while (x < 3)')
+        with open(os.path.join(d, 'A.java'), 'w') as f:
+            f.write(text)
+        tools._st = (0, None)
+        out = tools.usages({'symbol': 'p.Util.isEmpty'})
+        assert '    13 |         if (Util.isEmpty("a") && Util.isEmpty("b")) {' in out, out
+        assert 'line 11 when indexed is line 13 now' in out, out
+        assert 'line 16 when indexed was edited since; the call is on line 18 now' in out, out
+        assert '>   18 |                         .isEmpty( // why' in out, out
+        assert 'line 22 of the indexed version: edited since' in out, out
+        # a small budget: the source is left out and the answer says so
+        old, cg_mcp.CONTEXT_CHARS = cg_mcp.CONTEXT_CHARS, 10
+        try:
+            out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'method'})
+        finally:
+            cg_mcp.CONTEXT_CHARS = old
+        assert '[source not shown]' in out and 'listed without source' in out, out
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):
