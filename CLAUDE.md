@@ -2,7 +2,7 @@
 
 A research prototype: a code graph of JVM repositories in Relate, for coding
 agents and people. Read [docs/OVERVIEW.md](docs/OVERVIEW.md) for where it
-stands, [docs/TODO.md](docs/TODO.md) for open work and
+stands, [docs/REFERENCE.md](docs/REFERENCE.md) for how it behaves, [docs/TODO.md](docs/TODO.md) for open work and
 [docs/PARKED.md](docs/PARKED.md) for ideas set aside.
 
 ## What to look for
@@ -37,5 +37,13 @@ to decide whether an idea is worth more. Say when a result is from one run.
 
 ## Writing docs
 
-Plain and direct, numbers over adjectives, no em-dashes. Say what was
-measured and how often.
+Plain and direct, no em-dashes.
+
+Measured numbers go in docs/FINDINGS.md only, with the date, the repository
+and how often it was run. README, OVERVIEW, REFERENCE and ONBOARDING
+describe behaviour in words and link to FINDINGS, so they do not go out of
+date with the next run. TODO and PARKED may quote a number as part of
+"what we know"; say where it is from.
+
+It is an idea-stage prototype with one user. Do not write docs that make it
+sound like a product.

@@ -1,5 +1,9 @@
 # codegraph onboarding
 
+> codegraph is an idea-stage prototype with one user so far. This guide is
+> for a first trial by a colleague. It is expected to have rough spots:
+> what goes wrong is as useful to hear as what works.
+
 This file is written for a coding agent. A person starts it with:
 
 > Read ONBOARDING.md in the codegraph checkout and take me through it.
@@ -70,19 +74,20 @@ tree at index time.
   only, and the answer says so (`[source only]`).
 - The graph goes stale when files change. Answers that touch a changed
   file end with `[stale graph]` and name the files. A refresh is a full
-  rebuild: minutes on a large repository (about 3 on neo4j, plus the
-  project's own build). It runs in the background, and by itself when the
+  rebuild: the project's own build, then minutes of indexing on a large
+  repository. It runs in the background, and by itself when the
   checkout moves to another commit.
 - Java with Maven or Gradle is the tested case. Kotlin and Scala work
   only as far as their build succeeds. With Gradle there are no library
   types and no `build/generated` sources.
 - No reflection and no dependency injection: a call made through either is
   not in the graph.
-- The graph process holds the whole graph in memory, about 2 GB for a
-  repository the size of neo4j.
-- It is a prototype. The numbers are from neo4j and commons-lang.
-  On routine changes, three runs per arm showed no clear gain and no loss.
-- Installing needs a C toolchain and about 10 minutes, because the indexer
+- The graph process holds the whole graph in memory: gigabytes for a very
+  large repository.
+- It is an idea-stage prototype, tried by one person on a few open-source
+  repositories. On routine changes, a small trial showed no clear gain and
+  no loss. The measurements are in docs/FINDINGS.md.
+- Installing needs a C toolchain and several minutes, because the indexer
   is built from source. There is no prebuilt binary.
 
 Ask: any questions before we pick a repository?
@@ -112,7 +117,7 @@ ls pom.xml build.gradle build.gradle.kts gradlew build.sbt 2>/dev/null
 Report the file counts per language and the build tool. Say plainly if it
 is a poor fit: mostly Kotlin or Scala (works only with a passing build,
 less tested), no JVM code (does not work), or over about 15,000 source
-files (works, but indexing and memory are at the top of what was tried).
+files (larger than anything it was tried on).
 
 Ask for the build command that compiles main and test code without running
 tests. Offer the usual one: `mvn -q -DskipTests test-compile` for Maven,
@@ -147,7 +152,7 @@ curl -sSfL https://relatedb.ai/install.sh | bash
 **The indexer.** It is built in the codegraph checkout, the directory this
 file is in. The checkout must stay where it is afterwards. If you are
 reading this file from somewhere else than a checkout, ask where to clone
-it first. Then, in the checkout root (about 5 to 10 minutes; run it in the
+it first. Then, in the checkout root (several minutes; run it in the
 background and say so):
 
 ```bash
@@ -184,13 +189,14 @@ In their repository, with the build command from step 2:
 codegraph index --build "<build command>"
 ```
 
-This builds, then indexes. Run it in the background and tell them the
-expected time: their build, plus roughly 1 minute per 5,000 source files.
-`--build` is remembered, so every later refresh builds first.
+This builds, then indexes. Run it in the background and tell them what to
+expect: their build, then seconds of indexing for a small repository and
+minutes for a very large one. Report the time it took. `--build` is remembered, so every later refresh builds first.
 
 If the build fails, show the end of the output and ask. Do not fall back to
-`--no-bytecode` without asking: that graph has about 96% of Java calls and
-half of Kotlin's and Scala's, and it is not what this trial is about.
+`--no-bytecode` without asking: that graph is close to complete for Java
+but has about half of the calls for Kotlin and Scala, and it is not what
+this trial is about.
 
 When it finishes, read the last lines of its output and report:
 
@@ -318,9 +324,9 @@ git worktree remove <path> && git branch -D codegraph-trial/graph codegraph-tria
 ## Step 7/8: The personal note
 
 Tell them this plainly: without an instruction, the agent will not use
-codegraph. It keeps to grep and file reads. In the trial with the line
-below, the agent used the graph on one of two tasks in every run; without
-it reaching the agent, in 2 of 6 runs.
+codegraph. It keeps to grep and file reads. In a small trial, the line
+below made the agent use the graph on some tasks; when the line did not
+reach the agent, it mostly did not.
 
 The line:
 
