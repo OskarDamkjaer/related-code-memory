@@ -727,7 +727,8 @@ Explore through it first:
   it, what changes together with it): `cypher`. Call `schema` once first.
 - Whether one method can reach another, and through which calls: `path`.
 - Before changing a signature or moving or deleting a type or method: `usages`
-  on it, so that no caller is missed.
+  on it, so that no caller is missed. Its answer shows the source of each call
+  site (`context`: statement, line, block, method), enough to edit from.
 - After editing: `impact` lists what the diff reaches and which tests cover it.
 
 Use grep and file reads to search for strings (messages, config keys, comments)

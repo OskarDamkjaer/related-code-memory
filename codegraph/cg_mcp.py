@@ -1181,6 +1181,7 @@ class Tools:
                 if j and a > merged[j - 1][1] + 1 and mode not in ('line', 'statement'):
                     block.append('       ...')
                 keep = range(a, b + 1)
+                marked = any(n not in d['marks'] for n in keep)   # else every line is a call
                 if b - a + 1 > CONTEXT_SNIPPET_LINES:  # long method: the lines around each call
                     near = set()
                     for m in d['marks']:
@@ -1192,7 +1193,7 @@ class Tools:
                 for n in keep:
                     if prev is not None and n != prev + 1:
                         block.append(f'       ... lines {prev + 1}-{n - 1} not shown')
-                    mark = '>' if n in d['marks'] and b > a else ' '
+                    mark = '>' if n in d['marks'] and marked else ' '
                     block.append(f'{mark}{n:5} | {text[n - 1]}')
                     prev = n
                 if keep and prev != b:

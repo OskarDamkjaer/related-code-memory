@@ -1140,6 +1140,79 @@ the same cost and correctness, on tasks grep already solves. It does not
 show that the graph helps on these tasks; it shows that it does not get in
 the way. Three runs per arm.
 
+### `usages` with source context (2026-12-07)
+
+Why: in the onboarding run on apache/commons-cli the agent called `usages`
+once (15 callers, all correct) and then grepped for the same call sites,
+because to edit them it needed their text. `usages` now shows the source of
+each call site (REFERENCE, "`usages`: call sites with their source";
+INDEXER_PATCHES entry 5).
+
+Setup: commons-cli at `ef1162e`, main sources compiled with `javac` (Maven
+was not available to the session that built the index, so test code has
+source edges only), `codegraph index`, a headless Sonnet agent with the
+codegraph MCP server and the system prompt line "Prefer using codegraph
+over grep, awk, etc for code exploration." Without `codegraph install`, so
+no instruction block. Two tasks, each "add a parameter and pass `false` in
+every caller, check with `mvn -q -DskipTests test-compile`": `help.Util.isEmpty`
+(15 callers; six types in the graph have an `isEmpty`, JDK types included) and
+`help.OptionFormatter.Builder.build` (13 callers with 33 call sites;
+`build(` is on 50 lines of the sources). One run per cell. Transcripts in
+`codegraph/eval/results/usages-context/`.
+
+| task | prompt | graph calls | grep | files read to find or see callers | turns | cost | right |
+|---|---|---|---|---|---|---|---|
+| `isEmpty` | as above | 0 | 1 | 0 | 4 | $0.10 | yes |
+| `isEmpty` | plus "Find the callers with the codegraph `usages` tool." | 1 | 0 | 0 | 5 | $0.09 | yes |
+| `build` | as above | 0 | 3 | 0 | 7 | $0.12 | yes |
+| `build` | plus the same sentence | 1 | 0 | 0 | 5 | $0.10 | yes |
+
+"Right": `mvn -q -DskipTests test-compile` passed in the agent's run, and
+the changed call lines are the same set in the grep run and the `usages`
+run of each task. Wall time is not compared: the runs without the sentence
+also downloaded Maven plugins.
+
+- After `usages` there was no grep and no read of a caller's file in either
+  run. The agent edited from the answer, with `sed` on the line numbers it
+  gave (33 call sites in the `build` task). That was the point of the
+  change, and on these two runs it holds.
+- Both times the agent asked for `context: "line"`, not the default
+  statement. For these call sites the two give the same text.
+- Without the extra sentence the agent never called the graph, on either
+  task: it grepped and edited, and was right. In this Claude Code version
+  the MCP tools are deferred (the agent has to load them through
+  `ToolSearch` before it can call one), and the "prefer codegraph" line
+  alone did not make it do that. The onboarding run that started this item
+  did call `usages`; the difference was not looked into.
+- On the `build` task grep was not a problem: the agent's third pattern
+  matched the receivers' names and it changed the same 33 sites. A name
+  declared in several types was not enough to make grep fail on a project
+  of this size.
+
+Tried by hand on the same index, not with an agent:
+
+- Each `context` value on `Util.isEmpty`. The answer is about 2,600
+  characters with `none`, 3,600 with `statement` or `line`, 7,000 with `2`,
+  9,700 with `block` and 10,400 with `method`.
+- A file edited after indexing: three lines added above a call (shown at
+  its new line, with a note), a call rewritten over three lines (found in
+  the replacement lines), a call removed (reported as not found, no source
+  shown). The first version searched 25 lines around an edited line and
+  showed a neighbouring call of the same method as "moved"; the search is
+  now limited to the lines that replaced the edited one.
+- The size limit (about 24,000 characters of source per answer) only in a
+  unit test with a small limit. No method here has enough callers to reach
+  it.
+- Kotlin and Scala: the `extents` command on small hand-written files
+  (unit test `test_extents`), not on a project.
+
+Compared with upstream: `get_code_snippet` returns a symbol's source from
+the stored line range, with a size budget and paging. It has no statement
+level and does not attach source to callers. The size limit here follows
+the same idea (whole lines, cut with a note); the language tables for
+functions and calls were not reused because they count lambdas as
+functions.
+
 ### Post-edit hook: off by default, 10x faster (2026-12-07)
 
 Why the steer arm was slower on QS1 in the trial above: after the agent's

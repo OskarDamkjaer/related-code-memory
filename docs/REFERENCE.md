@@ -105,6 +105,47 @@ of Relate's own `git-to-graph` importer.
 
 `codegraph query "..."` runs any read-only statement.
 
+## `usages`: call sites with their source
+
+`usages` shows the source of each call site, so the callers can be edited
+from its answer. The `context` parameter says how much:
+
+| `context` | what is shown per call site |
+| --- | --- |
+| `statement` (default) | the statement the call is in. For `if (call()) { ... }` and other statements with a body, the header only |
+| `line` | the line of the call |
+| a number N | N lines before and after |
+| `block` | the enclosing `{ }` block |
+| `method` | the enclosing method or constructor. A call in a field initializer has none: the block or statement is shown |
+| `none` | no source: a table of caller and `file:line` |
+
+It applies to the sections that have a call-site line: callers, callers
+through an overridden supertype method, callers of overriding methods, and
+"Instantiated in" for a type. Overriders, readers and writers of a field
+and method references are still listed with the line of the declaration.
+
+Extents are not in the graph. When `usages` answers, the files with call
+sites are parsed with tree-sitter by the indexer binary
+(`codebase-memory-mcp extents`) and each site's statement, block and method
+are looked up by line and callee name. So nothing has to be re-indexed, it
+works for call edges that come from class files only, and for a method with
+overloads the method shown is the one the call is really in. Java, Kotlin
+and Scala. Without the indexer binary the stored line is shown as it is.
+
+- Several call sites of one caller are shown under one heading; overlapping
+  extents are merged. In a snippet of several lines the call lines are
+  marked with `>`.
+- When one statement holds several calls of the method, a note says how
+  many.
+- A file edited since indexing: the stored line is moved through the diff
+  against the indexed commit, and a note gives the old and the new line.
+  When the line itself was changed, the call is looked for in the lines
+  that replaced it; when it is not there, the answer says so and shows no
+  source for that site.
+- Size: a `block` or `method` snippet longer than 80 lines is cut to the
+  lines around the calls. One answer shows about 24,000 characters of
+  source; callers after that are listed with `file:line` and a note.
+
 ## Architecture rules
 
 A rule is a Cypher file that returns the violations. Put rules in

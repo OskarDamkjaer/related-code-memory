@@ -97,7 +97,7 @@ itself in git.
 | `schema` | labels, relationships, example queries (call once) |
 | `cypher` | any read-only Cypher statement |
 | `find` | locate a type/method/field by name, `Type.member`, fqn or free text |
-| `usages` | callers / implementors / dependents / readers+writers of a symbol |
+| `usages` | callers / implementors / dependents / readers+writers of a symbol; call sites with their source (`context`) |
 | `hierarchy` | all supertypes and subtypes of a type |
 | `path` | the shortest call chain from one method or type to another, following overrides |
 | `impact` | what the current diff reaches: changed members, callers, tests to run, modules |
