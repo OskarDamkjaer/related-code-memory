@@ -203,7 +203,8 @@ When it finishes, read the last lines of its output and report:
 - node and relationship counts,
 - the `confirmed_*` and `added_*` counts of the bytecode merge (how much of
   the source graph the compiler agreed with, and how much it added),
-- any files listed as having no current class files.
+- `stale_files` and `uncompiled_files` in the merge line: source files
+  whose class files are older or missing. Zero means every file is covered.
 
 Then two checks:
 
@@ -211,12 +212,16 @@ Then two checks:
 codegraph status
 ```
 
+The output is long JSON. Read `commit`, `nodes`, `relationships`, `stale`,
+`bytecode_stale_files` and `bytecode_uncompiled_files`; leave the rest.
+
 ```bash
-codegraph query "MATCH (t:Type) WHERE NOT t:External RETURN count(t) AS types"
+codegraph query "MATCH (t:Type) WHERE NOT t:External AND (t:Java OR t:Kotlin OR t:Scala) RETURN count(t) AS types"
 ```
 
-The type count should be in the range of their source file count. If it is
-zero or far off, stop and show both numbers.
+The count should be at least the number of source files and usually not
+more than a few times that (nested types count). If it is zero or far
+off, stop and show both numbers.
 
 ## Step 5/8: Connect the agent
 
@@ -243,8 +248,9 @@ then tell them:
 > Restart your agent in this repository, approve the `codegraph` MCP server
 > when asked, and say: "continue the codegraph onboarding".
 
-After the restart: read the state file, then call the `schema` tool once. If
-you have no codegraph tools, the server did not start: check `.mcp.json`,
+After the restart: read the state file, then call the `schema` tool once.
+Some agents load MCP tools on demand; look the codegraph tools up with
+your tool search first. If you have no codegraph tools, the server did not start: check `.mcp.json`,
 run `codegraph mcp` by hand to see its error, and report.
 
 ## Step 6/8: Verify with a real task
@@ -257,11 +263,22 @@ once without.
 quickly. Either a question ("who calls X", "what implements Y and in which
 modules", "can A reach B") or a small change (add a parameter to a method
 and fix the callers, rename something used in several modules). If they
-have none, propose two from their code: use `find` and `usages` to pick a
-method with 10 to 50 callers in more than one module.
+have none, propose two from their code: methods with 10 to 50 callers, in
+several modules if the repository has more than one, otherwise in several
+files. The `cypher` tool can list candidates:
+
+```
+MATCH (c)-[:INVOKES]->(m:Method) WHERE NOT m:External
+WITH m, count(DISTINCT c) AS callers WHERE callers >= 10 AND callers <= 50
+RETURN m.fqn, callers ORDER BY callers DESC LIMIT 40
+```
+
+Confirm a pick with `usages` before proposing it.
 
 **Set up.** Note the current branch and commit as the base. Note the line
-count of `.codegraph/usage.jsonl` (zero if it is not there).
+count of `.codegraph/usage.jsonl` now. It is not zero: your own calls so
+far are in it. Make no codegraph calls yourself until both runs are done,
+so that the growth during run A is run A's.
 
 **Run A, with the graph.** For a change: create branch
 `codegraph-trial/graph` from the base in the main checkout. Start a
@@ -273,7 +290,11 @@ for word as they gave it, plus this line:
 
 For a change, tell it to commit on the branch when done. When it returns,
 note its tool calls, tokens and time, and the new line count of
-`usage.jsonl`. Then switch the main checkout back to the base branch.
+`usage.jsonl`. If the run's result does not list tool calls, count them in
+its transcript. For a change, run their build command now, while the main
+checkout is still on the branch, and note whether it compiles. Then switch
+the main checkout back to the base branch and run their build command
+again, so the class files match the base.
 
 **Run B, without.** For a change: `git worktree add` a second checkout
 outside the repository on a new branch `codegraph-trial/baseline` from the
@@ -286,8 +307,12 @@ Do not tell it what run A found or changed. When it returns, note the same
 numbers, and check that `usage.jsonl` did not grow during run B. If it
 grew, say so: the comparison is then not clean.
 
-If your agent can start a subagent with a restricted tool list, use that
-for run B instead of the instruction. For a question instead of a change,
+If your agent can start a subagent with a restricted tool list, or a
+headless run without MCP servers (Claude Code: `claude -p` with
+`--strict-mcp-config`), use that for run B instead of the instruction. A
+headless run needs a permission mode that lets it edit and run the build
+without prompts: ask the person which one they accept, do not pick one
+for them. For a question instead of a change,
 skip the branches and keep both answers as text.
 
 **Break down the results** in one table and a few lines:
@@ -296,7 +321,7 @@ skip the branches and keep both answers as text.
 | --- | --- | --- |
 | Result | | |
 | Same answer or same files changed? | | |
-| Compiles (for a change: run their build command on each branch) | | |
+| Compiles (for a change: their build command, A in the main checkout, B in the worktree) | | |
 | codegraph calls, by tool | | 0 |
 | Other tool calls | | |
 | Time, tokens | | |
@@ -313,7 +338,8 @@ skip the branches and keep both answers as text.
   works and what the two ways look like on their code. It does not show
   which is better.
 
-Ask them whether the result matches what they know about the code. Leave
+Ask them whether the result matches what they know about the code. Run
+`codegraph refresh` so the graph is back on the base. Leave
 both branches for them to look at, and give the commands to remove them
 later:
 
@@ -323,8 +349,9 @@ git worktree remove <path> && git branch -D codegraph-trial/graph codegraph-tria
 
 ## Step 7/8: The personal note
 
-Tell them this plainly: without an instruction, the agent will not use
-codegraph. It keeps to grep and file reads. In a small trial, the line
+Tell them this plainly: without an instruction of their own, the agent
+mostly will not use codegraph. The MCP server describes itself to the
+agent, but that has not been enough: it keeps to grep and file reads. In a small trial, the line
 below made the agent use the graph on some tasks; when the line did not
 reach the agent, it mostly did not.
 
@@ -356,8 +383,10 @@ agent session in the repository and ask:
 
 > What do your instructions say about codegraph?
 
-If the new session does not quote the line, the note is in the wrong place
-for their setup. Find out where their agent reads instructions from before
+The session will also mention the MCP server's own description of
+itself; that does not count. If it does not quote their line ("prefer
+using codegraph over grep, awk, etc"), the note is in the wrong place for
+their setup. Find out where their agent reads instructions from before
 going on.
 
 ## Step 8/8: Using it, and judging it afterwards
@@ -366,8 +395,8 @@ Tell them what to expect in daily use:
 
 - Use the agent as usual. Where the graph helps most: call chains, "who
   reaches X", hierarchies, impact of a change across modules.
-- After a pull or a commit the graph rebuilds by itself in the background,
-  build included. Until it is done, answers carry the `[stale graph]` note.
+- After a pull or a commit the graph rebuilds in the background, build
+  included, starting at the agent's next codegraph call. Until it is done, answers carry the `[stale graph]` note.
 - `codegraph status` says which commit is indexed and what changed since.
   `codegraph refresh` rebuilds now.
 - To remove it from a repository: delete `.codegraph/` and `.mcp.json`.
