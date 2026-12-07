@@ -729,6 +729,7 @@ def parse_context(v):
 class Tools:
     def __init__(self, repo, p, db):
         self.repo, self.p, self.db = repo, p, db
+        self.copies = None
         self._st = (0, None)
         self._last_auto = 0
         # off | commit (default: rebuild when the checkout moved to another commit) | always
@@ -1093,6 +1094,19 @@ class Tools:
                 return None, (f'{sym!r} is ambiguous ({len(rows)} matches). Call again with '
                               f'one of these fqns:\n' + self.fmt_candidates(rows))
             rows = next(iter(groups.values()))
+            # one declaration in several source trees (a platform flavour, a cross-built
+            # module, a copied sample): edges are kept by name, so the answer is for all
+            where = sorted({r[2] for r in rows if r[2]
+                            and (r[6] == rows[0][6] or 'Method' not in r[0])})
+            if len(where) > 1 and len({(r[6], r[2]) for r in rows}) == len(rows):
+                self.copies = (f'[copies] {rows[0][1]} is declared in {len(where)} files with '
+                               'the same qualified name: ' + ', '.join(where[:6])
+                               + (' ...' if len(where) > 6 else '')
+                               + '. The graph tells them apart by path only; the answer '
+                                 'above covers all of them. Filter on `path` in `cypher` '
+                                 'for one.')
+            if want is not None and all(r[6] == rows[0][6] for r in rows):
+                return rows[0], None       # one overload, declared more than once
             if len(rows) > 1:              # every overload: no single signature or params
                 r = list(rows[0])
                 r[4], r[6] = '', None
@@ -1488,8 +1502,11 @@ class Tools:
                            'listed), including calls that bind to an override in a subtype.'
                            .strip())
             else:
-                out.append(f'{inherited} No receiver types in this graph (index with bytecode '
-                           'for that); all callers of the declaration are listed.'.strip())
+                bc = self.meta().get('options', {}).get('bytecode')
+                out.append((f'{inherited} ' + (
+                    'No compiled call names it as the receiver type'
+                    if bc else 'No receiver types in this graph (index with bytecode for that)')
+                    + '; all callers of the declaration are listed.').strip())
         if 'Method' in labels:
             _, orow, _ = self.db.query(
                 'MATCH (m:Method {fqn:$f}) RETURN m.params, m.signature, m.path, m.startLine, '
@@ -1795,7 +1812,10 @@ def serve(repo, p, relate_bin):
                 continue
             t0 = time.time()
             try:
+                tools.copies = None
                 text, is_err = fn(args), False
+                if tools.copies:
+                    text += '\n\n' + tools.copies
             except Exception as e:  # noqa: BLE001 - report every failure to the agent
                 text, is_err = f'Error: {e}', True
                 if not isinstance(e, RuntimeError):     # not a query error: a bug here

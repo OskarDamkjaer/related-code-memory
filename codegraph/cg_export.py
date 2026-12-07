@@ -1890,6 +1890,126 @@ class Exporter:
         self.stats['service_providers'] = len(seen)
         self.stats['service_provider_lines'] = len(found)
 
+    def copies_in_the_same_tree(self):
+        """A declaration that exists in several source trees under one qualified name
+        (guava and android/guava, a cross-built module's jvm and js directories, a
+        sample copied per language): the parser resolves a name to any of the copies.
+        An edge goes to the copy nearest to where it starts: the one that shares the
+        longest leading path with the source."""
+        N, st = self.nodes, self.stats
+        groups = defaultdict(list)
+        for nid, k in self.kind.items():
+            f = self.fqn.get(nid)
+            if f and N[nid][3]:
+                groups[(k, f)].append(nid)
+        copy = {}
+        for ids in groups.values():
+            if len({N[i][3] for i in ids}) > 1:
+                for i in ids:
+                    copy[i] = ids
+        if not copy:
+            return
+        st['declarations_with_copies'] = len(copy)
+        memo = {}
+
+        def near(s_, t_):
+            sp = N[s_][3] if s_ in N else None
+            if not sp:
+                return t_
+            k = (os.path.dirname(sp), t_)
+            if k not in memo:
+                a = sp.split('/')
+
+                def shared(i):
+                    b = N[i][3].split('/')
+                    n = 0
+                    while n < min(len(a), len(b)) and a[n] == b[n]:
+                        n += 1
+                    return n
+                best = max(copy[t_], key=lambda i: (shared(i), i == t_))
+                memo[k] = best if shared(best) > shared(t_) else t_
+            return memo[k]
+
+        for typ, rows in self.rel_rows.items():
+            if typ in ('DECLARES', 'CONTAINS', 'OVERRIDES', 'SIMILAR_TO',
+                       'SEMANTICALLY_RELATED', 'CO_CHANGED'):
+                continue
+            out, seen, moved = [], set(), 0
+            for s_, t_, p_ in rows:
+                if t_ in copy:
+                    b = near(s_, t_)
+                    if b != t_:
+                        moved += 1
+                        if (s_, b) in seen:
+                            continue
+                        t_ = b
+                    seen.add((s_, t_))
+                out.append((s_, t_, p_))
+            if moved:
+                self.rel_rows[typ] = out
+                st[f'copies_rebound_{typ}'] = moved
+
+    def kotlin_property_twins(self):
+        """Kotlin: the indexer gives a member property twice, as a Field of its class
+        and as a file-level Variable (`pkg.name`), and points the reads and writes it
+        resolved at the Variable. The class files name the Field. One node: edges
+        move to the Field and the Variable goes. A file-level Variable inside a
+        function body is a local and goes too; one inside a class body with no
+        Field of its name becomes a member of that class."""
+        N, st = self.nodes, self.stats
+        by_file = defaultdict(lambda: ([], []))            # path -> (types, methods)
+        for nid, k in self.kind.items():
+            path = N[nid][3] or ''
+            if path.endswith(('.kt', '.kts')) and k in ('type', 'method'):
+                by_file[path][k == 'method'].append(nid)
+        fields = defaultdict(dict)                          # type -> name -> field
+        for nid, k in self.kind.items():
+            if k == 'field' and nid in self.parent:
+                fields[self.parent[nid]].setdefault(N[nid][1], nid)
+        alias = {}
+
+        def inner(ids, line):
+            got = [i for i in ids if N[i][4] and N[i][5] and N[i][4] < line <= N[i][5]]
+            return max(got, key=lambda i: N[i][4]) if got else None
+
+        for nid, k in list(self.kind.items()):
+            label, name, qn, path, sl, el, _ = N[nid]
+            if k != 'field' or label != 'Variable' or nid in self.parent \
+                    or not (path or '').endswith(('.kt', '.kts')) or not sl:
+                continue
+            types, methods = by_file[path]
+            t = inner(types, sl)
+            if t is None:
+                continue                                    # a top-level property
+            twin = fields[t].get(name)
+            m = inner(methods, sl)
+            if twin is not None and twin != nid:
+                alias[nid] = twin
+                st['kotlin_property_twins'] += 1
+            elif m is not None and N[m][4] > N[t][4]:
+                alias[nid] = None
+                st['kotlin_locals_dropped'] += 1
+            elif t in self.fqn:
+                self.parent[nid] = t
+                self.fqn[nid] = self.fqn[t] + '.' + name
+                fields[t][name] = nid
+                st['kotlin_properties_reparented'] += 1
+        if not alias:
+            return
+        for typ, rows in self.rel_rows.items():
+            out, seen = [], set()
+            for s_, t_, p_ in rows:
+                if s_ in alias or t_ in alias:
+                    s_, t_ = alias.get(s_, s_), alias.get(t_, t_)
+                    if s_ is None or t_ is None or s_ == t_ or (s_, t_) in seen:
+                        continue
+                    seen.add((s_, t_))
+                out.append((s_, t_, p_))
+            self.rel_rows[typ] = out
+        for nid in alias:
+            self.kind.pop(nid, None)
+            self.fqn.pop(nid, None)
+
     def import_edges(self):
         n = 0
         for fi in self.files.values():
@@ -2763,6 +2883,7 @@ class Exporter:
         self.compute_fqns()
         t = time.time()
         self.map_edges()
+        self.kotlin_property_twins()
         self.import_edges()
         self.scala_apply_calls()
         self.scala_declared_receiver_calls()
@@ -2770,6 +2891,7 @@ class Exporter:
         self.scala_drop_superseded_guesses()
         self.service_providers()
         self.read_declarations()
+        self.copies_in_the_same_tree()
         if self.bytecode_paths:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)

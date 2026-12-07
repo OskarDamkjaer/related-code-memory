@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
@@ -52,6 +52,9 @@ PRIM_BOX = {'Void': 'void', 'Integer': 'int', 'Long': 'long', 'Boolean': 'boolea
             'Byte': 'byte', 'Character': 'char', 'Short': 'short', 'Float': 'float',
             'Double': 'double'}
 
+
+NOT_JVM_DIRS = {'js', 'native', 'js-native', 'scala-js', 'scala-native', 'jsMain', 'nativeMain',
+                'wasmJsMain', 'appleMain', 'iosMain', 'linuxMain', 'macosMain', 'mingwMain'}
 
 # members the Scala compiler writes for a case class: nothing in the source to point at
 SCALA_GENERATED = re.compile(r'unapply(Seq)?$|_\d+$|copy(\$default\$\d+)?$|'
@@ -867,19 +870,56 @@ def merge(ex, classes):
     dups = {k: v for k, v in dups.items() if len(v) > 1}
     repo_abs = os.path.abspath(ex.repo) + os.sep
 
-    def by_module(cands, cdir):
-        """Two types with one name (the same test class in two modules): take the one
-        whose source path shares the most leading directories with the class file's
-        output directory, then the smallest path, so the choice does not follow node ids."""
+    def by_module(cands, cdir, c=None):
+        """Two types with one name (the same test class in two modules, a platform
+        flavour of a library): take the one whose source path shares the most leading
+        directories with the class file's output directory; for a class from a jar
+        outside the repository, the one in the source tree that fits the jar best
+        (`tree_fit`); then the shorter and smaller path, so the choice does not follow
+        node ids."""
         rel = cdir[len(repo_abs):] if cdir and cdir.startswith(repo_abs) else ''
         rp = rel.split(os.sep)
         def score(nid):
-            sp = (N[nid][3] or '').split('/')
+            path = N[nid][3] or ''
+            sp = path.split('/')
             k = 0
             while k < min(len(rp), len(sp)) and rp[k] == sp[k]:
                 k += 1
-            return (-k, N[nid][3] or '', nid if isinstance(nid, int) else 0)
+            fit = 0 if rel else tree_fit.get((cdir, src_root(nid)), 0)
+            # class files are JVM code: not the js or native flavour of a cross-built module
+            other = any(x in NOT_JVM_DIRS for x in sp)
+            return (-k, -fit, other, len(sp), path, nid if isinstance(nid, int) else 0)
         return min(cands, key=score)
+
+    def src_root(nid):
+        """`guava/src` for guava/src/com/google/common/base/Joiner.java."""
+        path = N[nid][3] or ''
+        fi = ex.files.get(path)
+        d = os.path.dirname(path)
+        pk = (getattr(fi, 'package', '') or '').replace('.', '/')
+        return d[:-len(pk)].rstrip('/') if pk and d.endswith(pk) else d
+
+    # A jar is built from one source tree. Where a class of a jar has several source
+    # types of its name (guava and android/guava), each tree gets a score over all such
+    # classes: member names the class file and the source type share, minus those only
+    # the source has. Line numbers do not tell near-identical copies apart.
+    members_of = defaultdict(set)
+    for nid in ordered:
+        if kind[nid] in ('method', 'field') and parent.get(nid) is not None:
+            members_of[parent[nid]].add(N[nid][1])
+    tree_fit = Counter()
+    for n, c in classes.items():
+        cdir = c.get('dir')
+        if not dups or (cdir and cdir.startswith(repo_abs)) or '$' in n:
+            continue
+        cands = dups.get((False, canon(n)))
+        if not cands:
+            continue
+        have = set(c['methods']) | {f if isinstance(f, str) else (f[0] if f else '')
+                                    for f in c.get('fields') or ()}
+        for nid in cands:
+            own = members_of.get(nid, set()) - {N[nid][1]}
+            tree_fit[(cdir, src_root(nid))] += len(own & have) - len(own - have)
     methods_of, fields_of = defaultdict(dict), defaultdict(dict)
     top_methods, top_fields = {}, {}     # package-level functions and properties, by fqn
     for nid in ordered:
@@ -923,7 +963,7 @@ def merge(ex, classes):
             t = b.get(c)
             o = not o
         if t is not None and (o, c) in dups:
-            t = by_module(dups[(o, c)], classes.get(n, {}).get('dir'))
+            t = by_module(dups[(o, c)], classes.get(n, {}).get('dir'), classes.get(n))
         if t is None and c.endswith(('.Companion', '.DefaultImpls')):
             t = cls_by.get(c.rsplit('.', 1)[0])
         return t
@@ -1560,6 +1600,7 @@ def merge(ex, classes):
                     constants.add(f)
     dropped = set()
     wrong_supers = set()
+    dropped_access = set()
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         for (s, t), p in idx[typ].items():
             if p.get('origin') is None:
@@ -1583,6 +1624,13 @@ def merge(ex, classes):
                     elif typ == 'READS' and t in constants:
                         p['origin'] = 'inlined'
                         st['bytecode_inlined_READS'] += 1
+                    elif typ in ('READS', 'WRITES') and not p.get('line') \
+                            and (N[s][3] or '').endswith(('.kt', '.kts')):
+                        # Kotlin: the parser matches a property by its simple name and
+                        # gives no line; the compiler has field and accessor uses alike
+                        dropped_access.add((typ, s, t))
+                        st[f'bytecode_dropped_{typ}'] += 1
+                        continue
                     elif typ in ('EXTENDS', 'IMPLEMENTS') and t in compiled_nodes \
                             and kind.get(s) == 'type':
                         # the class file lists every supertype: one it does not have is a
@@ -1658,6 +1706,12 @@ def merge(ex, classes):
                     fqn.get(s_, s_), fqn.get(t_, t_))) + '\n')
     for typ in ('EXTENDS', 'IMPLEMENTS'):
         gone = {(a_, b_) for t_, a_, b_ in wrong_supers if t_ == typ}
+        if gone:
+            ex.rel_rows[typ] = [r for r in ex.rel_rows[typ] if (r[0], r[1]) not in gone]
+            for k in gone:
+                idx[typ].pop(k, None)
+    for typ in ('READS', 'WRITES'):
+        gone = {(a_, b_) for t_, a_, b_ in dropped_access if t_ == typ}
         if gone:
             ex.rel_rows[typ] = [r for r in ex.rel_rows[typ] if (r[0], r[1]) not in gone]
             for k in gone:
