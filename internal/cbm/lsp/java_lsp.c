@@ -4371,6 +4371,52 @@ static bool java_bind_project_sam(JavaLSPContext *ctx, TSNode lambda, const char
     return true;
 }
 
+/* A type variable of a called generic method, bound from the other arguments:
+ * `forEach(Iterable<T> it, Consumer<T> c)` called as `forEach(nodes, n -> ...)`
+ * binds T to the element type of `nodes`. The registry keeps a type variable as
+ * an unknown type, so this goes by position: each other parameter declared as
+ * an unknown type (T, T[]) or X<unknown> (Iterable<T>) gives a candidate, the
+ * argument's type or its element type; all candidates must agree. */
+static bool java_unknownish(const CBMType *t) {
+    return !t || cbm_type_is_unknown(t) || t->kind == CBM_TYPE_TYPE_PARAM;
+}
+
+static const CBMType *java_infer_method_tvar(JavaLSPContext *ctx, TSNode args_node,
+                                             const CBMType *const *param_types,
+                                             int param_type_count, uint32_t skip) {
+    const CBMType *found = NULL;
+    uint32_t n = ts_node_named_child_count(args_node);
+    if ((int)n != param_type_count)
+        return NULL; /* varargs or another overload: positions do not line up */
+    for (uint32_t j = 0; j < n; j++) {
+        if (j == skip)
+            continue;
+        const CBMType *pt = param_types[j];
+        int how = 0; /* 1: the argument is T (or T[]), 2: its element is T */
+        if (pt && java_unknownish(pt)) {
+            how = 1;
+        } else if (pt && pt->kind == CBM_TYPE_TEMPLATE && pt->data.template_type.arg_count == 1 &&
+                   java_unknownish(pt->data.template_type.template_args[0])) {
+            how = 2;
+        }
+        if (!how)
+            continue;
+        TSNode arg = ts_node_named_child(args_node, j);
+        if (strcmp(ts_node_type(arg), "lambda_expression") == 0 ||
+            strcmp(ts_node_type(arg), "method_reference") == 0)
+            continue;
+        const CBMType *at = java_eval_expr_type(ctx, arg);
+        if (at && (how == 2 || at->kind == CBM_TYPE_SLICE))
+            at = java_elem_of(at);
+        if (!java_known(at) || at->kind != CBM_TYPE_NAMED)
+            continue;
+        if (found && strcmp(found->data.named.qualified_name, at->data.named.qualified_name) != 0)
+            return NULL;
+        found = at;
+    }
+    return found;
+}
+
 /* Given a method-invocation node and its resolved CBMRegisteredFunc, walk
  * each lambda argument: bind its formal_parameters to the SAM's parameter
  * types (with generic substitution from the receiver's template args), then
@@ -4503,6 +4549,16 @@ static uint32_t bind_lambda_args(JavaLSPContext *ctx, TSNode call_node,
         }
         if (!fi_qn)
             continue;
+        /* type variables of the called method, from the other arguments */
+        const CBMType *inferred[1];
+        if (fi_targs && fi_targ_count == 1 && param_types && java_unknownish(fi_targs[0])) {
+            const CBMType *t =
+                java_infer_method_tvar(ctx, args_node, param_types, param_type_count, i);
+            if (t) {
+                inferred[0] = t;
+                fi_targs = inferred;
+            }
+        }
         const JavaSAMSpec *sam = find_sam(fi_qn);
         if (!sam) {
             if (java_bind_project_sam(ctx, arg, fi_qn, fi_targs, fi_targ_count))

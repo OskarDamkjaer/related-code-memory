@@ -1,0 +1,488 @@
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/tx/statement/StatementImpl.java b/community/bolt/src/main/java/org/neo4j/bolt/tx/statement/StatementImpl.java
+index c8371ab5c89..11162d4aab9 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/tx/statement/StatementImpl.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/tx/statement/StatementImpl.java
+@@ -215,7 +215,7 @@ public class StatementImpl implements Statement {
+                 responseHandler.onBeginStreaming(this.fieldNames);
+ 
+                 try {
+-                    query.cancel();
++                    query.cancel("cancelled");
+                     query.await();
+                 } catch (Exception ex) {
+                     throw new StatementStreamingException("Failed to discard results", ex);
+@@ -313,7 +313,7 @@ public class StatementImpl implements Statement {
+         // request termination of this statement prior to attempting to free its resources in order
+         // to gracefully terminate in-flight result consumption (if an)
+         try {
+-            this.execution.queryExecution().cancel();
++            this.execution.queryExecution().cancel("cancelled");
+             this.execution.queryExecution().awaitCleanup();
+         } catch (Exception ignore) {
+             // we'll ignore any errors raised while awaiting graceful termination as we wish to free
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/tx/statement/StatementImplTest.java b/community/bolt/src/test/java/org/neo4j/bolt/tx/statement/StatementImplTest.java
+index 6580a149287..94d05d4817d 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/tx/statement/StatementImplTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/tx/statement/StatementImplTest.java
+@@ -108,7 +108,7 @@ class StatementImplTest {
+         var inOrder = Mockito.inOrder(this.execution, this.queryExecution);
+ 
+         inOrder.verify(this.execution).queryExecution();
+-        inOrder.verify(this.queryExecution).cancel();
++        inOrder.verify(this.queryExecution).cancel("cancelled");
+         inOrder.verify(this.queryExecution).awaitCleanup();
+         inOrder.verify(this.execution).close();
+         inOrder.verifyNoMoreInteractions();
+diff --git a/community/community-it/cypher-it/src/test/java/org/neo4j/cypher/internal/javacompat/ServerExecutionEngineTest.java b/community/community-it/cypher-it/src/test/java/org/neo4j/cypher/internal/javacompat/ServerExecutionEngineTest.java
+index d60304bed71..2b9cc3a9291 100644
+--- a/community/community-it/cypher-it/src/test/java/org/neo4j/cypher/internal/javacompat/ServerExecutionEngineTest.java
++++ b/community/community-it/cypher-it/src/test/java/org/neo4j/cypher/internal/javacompat/ServerExecutionEngineTest.java
+@@ -70,7 +70,7 @@ class ServerExecutionEngineTest {
+             QueryExecution execution =
+                     executionEngine.executeQuery(query, MapValue.EMPTY, context, false, DO_NOTHING_SUBSCRIBER);
+             execution.request(1);
+-            execution.cancel(); // This should close all cursors
++            execution.cancel("cancelled"); // This should close all cursors
+             tx.commit();
+         }
+     }
+diff --git a/community/cypher/cypher-test-util/src/main/scala/org/neo4j/cypher/internal/RewindableExecutionResult.scala b/community/cypher/cypher-test-util/src/main/scala/org/neo4j/cypher/internal/RewindableExecutionResult.scala
+index a3756019b37..4e2509ace6f 100644
+--- a/community/cypher/cypher-test-util/src/main/scala/org/neo4j/cypher/internal/RewindableExecutionResult.scala
++++ b/community/cypher/cypher-test-util/src/main/scala/org/neo4j/cypher/internal/RewindableExecutionResult.scala
+@@ -143,7 +143,7 @@ object RewindableExecutionResult {
+         gqlStatusObjectsCallable
+       )
+     } finally {
+-      result.cancel()
++      result.cancel("cancelled")
+       result.awaitCleanup()
+     }
+   }
+@@ -181,7 +181,7 @@ object RewindableExecutionResult {
+       notifications,
+       gqlStatusObjectsCallable,
+       closeable = () => {
+-        subscription.cancel()
++        subscription.cancel("cancelled")
+         subscription.awaitCleanup()
+       }
+     )
+diff --git a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/javacompat/ResultSubscriberTest.scala b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/javacompat/ResultSubscriberTest.scala
+index 806d502430e..a107a52d54a 100644
+--- a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/javacompat/ResultSubscriberTest.scala
++++ b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/javacompat/ResultSubscriberTest.scala
+@@ -46,7 +46,7 @@ class ResultSubscriberTest extends CommunityCypherTestSuite {
+     subscriber.onError(exception1)
+ 
+     val execution = mock[QueryExecution]
+-    when(execution.cancel()).thenThrow(exception2)
++    when(execution.cancel("cancelled")).thenThrow(exception2)
+ 
+     val thrown = the[Exception] thrownBy subscriber.init(execution)
+     thrown should be theSameInstanceAs exception1
+diff --git a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlanTest.scala b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlanTest.scala
+index 2b49cd3dd35..f824ca5fd45 100644
+--- a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlanTest.scala
++++ b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlanTest.scala
+@@ -164,7 +164,7 @@ class ChainedExecutionPlanTest extends CommunityCypherTestSuite {
+     override def close(): Unit = {}
+     override def queryProfile(): QueryProfile = QueryProfile.NONE
+     override def request(numberOfRecords: Long): Unit = {}
+-    override def cancel(): Unit = {}
++    override def cancel(reason: String): Unit = {}
+     override def await(): Boolean = false
+     override def heapHighWaterMark(): Long = HeapHighWaterMarkTracker.ALLOCATIONS_NOT_TRACKED
+     override def notifications(): util.Set[InternalNotification] = Set.empty[InternalNotification].asJava
+diff --git a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/ClosingExecutionResultTest.scala b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/ClosingExecutionResultTest.scala
+index 4d9218b8f62..592e580f2b2 100644
+--- a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/ClosingExecutionResultTest.scala
++++ b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/ClosingExecutionResultTest.scala
+@@ -99,7 +99,7 @@ class ClosingExecutionResultTest extends CommunityCypherTestSuite {
+   }
+ 
+   test("should close on exploding cancel") {
+-    assertCloseOnExplodingMethod(x => { x.cancel(); x.await() }, "cancel", expectExceptionToBeRethrown = false)
++    assertCloseOnExplodingMethod(x => { x.cancel("cancelled"); x.await() }, "cancel", expectExceptionToBeRethrown = false)
+   }
+ 
+   private def assertCloseOnExplodingMethod(
+@@ -177,7 +177,7 @@ class ClosingExecutionResultTest extends CommunityCypherTestSuite {
+ 
+     override def request(numberOfRecords: Long): Unit = {}
+ 
+-    override def cancel(): Unit = {}
++    override def cancel(reason: String): Unit = {}
+ 
+     override def await(): Boolean = true
+   }
+@@ -212,7 +212,7 @@ class ClosingExecutionResultTest extends CommunityCypherTestSuite {
+ 
+     override def request(numberOfRows: Long): Unit = throw TestClosingException("request")
+ 
+-    override def cancel(): Unit = throw TestClosingException("cancel")
++    override def cancel(reason: String): Unit = throw TestClosingException("cancel")
+ 
+     override def await(): Boolean = throw TestClosingException("await")
+   }
+diff --git a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResultTest.scala b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResultTest.scala
+index 7175407d2fb..d4af4eca18e 100644
+--- a/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResultTest.scala
++++ b/community/cypher/cypher-tests/src/test/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResultTest.scala
+@@ -213,7 +213,7 @@ class StandardInternalExecutionResultTest extends CommunityCypherTestSuite {
+       }
+     }
+ 
+-    override def cancel(): Unit = {
++    override def cancel(reason: String): Unit = {
+       cancelled = true
+     }
+ 
+diff --git a/community/cypher/cypher/src/main/java/org/neo4j/cypher/internal/javacompat/ResultSubscriber.java b/community/cypher/cypher/src/main/java/org/neo4j/cypher/internal/javacompat/ResultSubscriber.java
+index c7ebe509169..6147176de67 100644
+--- a/community/cypher/cypher/src/main/java/org/neo4j/cypher/internal/javacompat/ResultSubscriber.java
++++ b/community/cypher/cypher/src/main/java/org/neo4j/cypher/internal/javacompat/ResultSubscriber.java
+@@ -116,7 +116,7 @@ public class ResultSubscriber extends PrefetchingResourceIterator<Map<String, Ob
+         if (visitor != null) {
+             try {
+                 if (!visitor.visit(new ResultRowImpl(createPublicRecord()))) {
+-                    execution.cancel(); // Do not close here
++                    execution.cancel("cancelled"); // Do not close here
+                     visitor = null;
+                 }
+             } catch (Exception exception) {
+@@ -190,7 +190,7 @@ public class ResultSubscriber extends PrefetchingResourceIterator<Map<String, Ob
+ 
+     @Override
+     public void close() {
+-        execution.cancel();
++        execution.cancel("cancelled");
+         try {
+             // We wait since cancelling could be asynchronous on some runtimes, and the caller
+             // could experience failures if proceeding to commit the transaction before it is finished.
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlan.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlan.scala
+index e852b068a89..530f351ff24 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlan.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/ChainedExecutionPlan.scala
+@@ -219,7 +219,7 @@ case class IgnoredRuntimeResult(runtimeNotifications: Set[InternalNotification])
+   override def close(): Unit = {}
+   override def queryProfile(): QueryProfile = QueryProfile.NONE
+   override def request(numberOfRecords: Long): Unit = {}
+-  override def cancel(): Unit = {}
++  override def cancel(reason: String): Unit = {}
+   override def await(): Boolean = false
+   override def notifications(): util.Set[InternalNotification] = runtimeNotifications.asJava
+   override def getErrorOrNull: Throwable = null
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/SystemCommandRuntimeResult.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/SystemCommandRuntimeResult.scala
+index 40a27de0da9..c3f5a494ccb 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/SystemCommandRuntimeResult.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/SystemCommandRuntimeResult.scala
+@@ -74,7 +74,7 @@ case class SystemCommandRuntimeResult(
+     }
+   }
+ 
+-  override def cancel(): Unit = execution.inner.cancel()
++  override def cancel(reason: String): Unit = execution.inner.cancel(reason)
+ 
+   override def await(): Boolean = {
+     val hasMore = execution.inner.await()
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/UpdatingSystemCommandRuntimeResult.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/UpdatingSystemCommandRuntimeResult.scala
+index 6a7cb94e827..a4d333ecc07 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/UpdatingSystemCommandRuntimeResult.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/procs/UpdatingSystemCommandRuntimeResult.scala
+@@ -51,7 +51,7 @@ case class UpdatingSystemCommandRuntimeResult(
+ 
+   override def request(numberOfRecords: Long): Unit = {}
+ 
+-  override def cancel(): Unit = {}
++  override def cancel(reason: String): Unit = {}
+ 
+   override def await(): Boolean = false
+ 
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ClosingExecutionResult.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ClosingExecutionResult.scala
+index 75055b0003a..2d1349cd3b9 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ClosingExecutionResult.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ClosingExecutionResult.scala
+@@ -160,9 +160,9 @@ class ClosingExecutionResult private (
+         closeAndCallOnError(e)
+     }
+ 
+-  override def cancel(): Unit =
++  override def cancel(reason: String): Unit =
+     try {
+-      inner.cancel()
++      inner.cancel(reason)
+       if (errorDeliveredToSubscriber == null && inner.getError.isEmpty) {
+         monitor.endSuccess(query)
+       } else if (errorDeliveredToSubscriber != null && errorDeliveredToSubscriber.isInstanceOf[HasStatus]) {
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ExplainExecutionResult.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ExplainExecutionResult.scala
+index 60da2823a68..c04e7629519 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ExplainExecutionResult.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/ExplainExecutionResult.scala
+@@ -41,7 +41,7 @@ class ExplainExecutionResult(
+     subscriber.onResultCompleted(QueryStatistics())
+   }
+ 
+-  override def cancel(): Unit = {
++  override def cancel(reason: String): Unit = {
+     // do nothing
+   }
+ 
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/FailedExecutionResult.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/FailedExecutionResult.scala
+index a591968f583..e93d8dfd61a 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/FailedExecutionResult.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/FailedExecutionResult.scala
+@@ -42,7 +42,7 @@ class FailedExecutionResult(
+     // do nothing
+   }
+ 
+-  override def cancel(): Unit = {
++  override def cancel(reason: String): Unit = {
+     // do nothing
+   }
+ 
+diff --git a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResult.scala b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResult.scala
+index c162546263a..47f980ae027 100644
+--- a/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResult.scala
++++ b/community/cypher/cypher/src/main/scala/org/neo4j/cypher/internal/result/StandardInternalExecutionResult.scala
+@@ -95,11 +95,11 @@ class StandardInternalExecutionResult(
+           closer.close(reason)
+         }
+         result.registerOnFinishedCallback(onFinishedCallback)
+-        runtimeResult.cancel()
++        runtimeResult.cancel("cancelled")
+ 
+       case _ =>
+         runAllWithExceptionChaining(
+-          () => runtimeResult.cancel(),
++          () => runtimeResult.cancel("cancelled"),
+           () => closer.close(reason),
+           () => outerCloseable.close()
+         )
+@@ -109,7 +109,7 @@ class StandardInternalExecutionResult(
+   override def request(numberOfRows: Long): Unit =
+     runtimeResult.request(numberOfRows)
+ 
+-  override def cancel(): Unit = {
++  override def cancel(reason: String): Unit = {
+     close()
+   }
+ 
+diff --git a/community/cypher/interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/PipeExecutionResult.scala b/community/cypher/interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/PipeExecutionResult.scala
+index 4e503ec1090..fccbe006fb4 100644
+--- a/community/cypher/interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/PipeExecutionResult.scala
++++ b/community/cypher/interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/PipeExecutionResult.scala
+@@ -88,7 +88,7 @@ class PipeExecutionResult(
+     }
+   }
+ 
+-  override def cancel(): Unit = {
++  override def cancel(reason: String): Unit = {
+     cancelled = true
+   }
+ 
+diff --git a/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/ClosingRuntimeTestResult.scala b/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/ClosingRuntimeTestResult.scala
+index e1a44bfbc56..9e481115bce 100644
+--- a/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/ClosingRuntimeTestResult.scala
++++ b/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/ClosingRuntimeTestResult.scala
+@@ -82,7 +82,7 @@ class ClosingRuntimeTestResult(
+             closeResources()
+           }
+           result.registerOnFinishedCallback(onFinishedCallback)
+-          inner.cancel()
++          inner.cancel("cancelled")
+           try {
+             inner.awaitCleanup()
+           } catch {
+@@ -98,7 +98,7 @@ class ClosingRuntimeTestResult(
+           }
+ 
+         case _ =>
+-          inner.cancel()
++          inner.cancel("cancelled")
+           closeResources()
+       }
+       if (closeTx) {
+@@ -128,7 +128,7 @@ class ClosingRuntimeTestResult(
+     }
+   }
+ 
+-  override def cancel(): Unit = inner.cancel()
++  override def cancel(reason: String): Unit = inner.cancel(reason)
+ 
+   override def await(): Boolean = {
+     if (this.error != null) {
+diff --git a/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/tests/ReactiveResultTestBase.scala b/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/tests/ReactiveResultTestBase.scala
+index d552eda44be..bad57e44491 100644
+--- a/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/tests/ReactiveResultTestBase.scala
++++ b/community/cypher/runtime-spec-suite/src/test/scala/org/neo4j/cypher/internal/runtime/spec/tests/ReactiveResultTestBase.scala
+@@ -191,7 +191,7 @@ abstract class ReactiveResultTestBase[CONTEXT <: RuntimeContext](
+       subscriber.lastSeen should equal(Array(longValue(1)))
+     }
+     subscriber.isCompleted shouldBe false
+-    result.cancel()
++    result.cancel("cancelled")
+     result.request(1)
+ 
+     // Then
+@@ -222,7 +222,7 @@ abstract class ReactiveResultTestBase[CONTEXT <: RuntimeContext](
+       subscriber.lastSeen should equal(Array(VirtualValues.node(nodes.head.getId)))
+     }
+     subscriber.isCompleted shouldBe false
+-    result.cancel()
++    result.cancel("cancelled")
+     result.request(1)
+ 
+     // Then
+@@ -252,11 +252,11 @@ abstract class ReactiveResultTestBase[CONTEXT <: RuntimeContext](
+       subscriber.lastSeen should equal(Array(VirtualValues.node(nodes.head.getId)))
+     }
+     subscriber.isCompleted shouldBe false
+-    result.cancel()
++    result.cancel("cancelled")
+     val now = System.currentTimeMillis()
+     while (System.currentTimeMillis() - now < 1200) {
+       // Bombard with cancel requests, so that we likely have multiple CleanupTasks in the parallel runtime
+-      result.cancel()
++      result.cancel("cancelled")
+     }
+ 
+     // Then
+diff --git a/community/cypher/runtime-util-test-util/src/main/scala/org/neo4j/kernel/impl/query/TestQueryExecution.scala b/community/cypher/runtime-util-test-util/src/main/scala/org/neo4j/kernel/impl/query/TestQueryExecution.scala
+index ec4ab49a980..b221e7e3267 100644
+--- a/community/cypher/runtime-util-test-util/src/main/scala/org/neo4j/kernel/impl/query/TestQueryExecution.scala
++++ b/community/cypher/runtime-util-test-util/src/main/scala/org/neo4j/kernel/impl/query/TestQueryExecution.scala
+@@ -64,7 +64,7 @@ class TestQueryExecution(
+ 
+   def await(): Boolean = index < events.size
+ 
+-  def cancel(): Unit = ()
++  def cancel(reason: String): Unit = ()
+ 
+   def executionType(): QueryExecutionType =
+     QueryExecutionType.query(QueryExecutionType.QueryType.READ_ONLY)
+diff --git a/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EagerQuerySubscription.java b/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EagerQuerySubscription.java
+index 8b4f9d23c82..6b5fc4b9b00 100644
+--- a/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EagerQuerySubscription.java
++++ b/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EagerQuerySubscription.java
+@@ -68,7 +68,7 @@ public abstract class EagerQuerySubscription implements QuerySubscription {
+     }
+ 
+     @Override
+-    public void cancel() {
++    public void cancel(String reason) {
+         cancelled = true;
+     }
+ 
+diff --git a/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EmptyQuerySubscription.java b/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EmptyQuerySubscription.java
+index d22480d3479..6d5ddb86357 100644
+--- a/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EmptyQuerySubscription.java
++++ b/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/result/EmptyQuerySubscription.java
+@@ -39,7 +39,7 @@ public abstract class EmptyQuerySubscription implements QuerySubscription {
+     }
+ 
+     @Override
+-    public void cancel() {
++    public void cancel(String reason) {
+         // do nothing
+     }
+ 
+diff --git a/community/fabric/fabric/src/main/java/org/neo4j/fabric/bolt/BoltQueryExecutionImpl.java b/community/fabric/fabric/src/main/java/org/neo4j/fabric/bolt/BoltQueryExecutionImpl.java
+index 3fca2cc766c..9e26f272e0e 100644
+--- a/community/fabric/fabric/src/main/java/org/neo4j/fabric/bolt/BoltQueryExecutionImpl.java
++++ b/community/fabric/fabric/src/main/java/org/neo4j/fabric/bolt/BoltQueryExecutionImpl.java
+@@ -72,7 +72,7 @@ public class BoltQueryExecutionImpl implements BoltQueryExecution {
+ 
+     @Override
+     public void terminate() {
+-        queryExecution.cancel();
++        queryExecution.cancel("cancelled");
+     }
+ 
+     private static class QueryExecutionImpl implements QueryExecution {
+@@ -157,7 +157,7 @@ public class BoltQueryExecutionImpl implements BoltQueryExecution {
+         }
+ 
+         @Override
+-        public void cancel() {
++        public void cancel(String reason) {
+             getSummary();
+         }
+ 
+diff --git a/community/fabric/fabric/src/main/java/org/neo4j/fabric/executor/FabricKernelTransaction.java b/community/fabric/fabric/src/main/java/org/neo4j/fabric/executor/FabricKernelTransaction.java
+index 7d2154b3fdc..fb1792b1c36 100644
+--- a/community/fabric/fabric/src/main/java/org/neo4j/fabric/executor/FabricKernelTransaction.java
++++ b/community/fabric/fabric/src/main/java/org/neo4j/fabric/executor/FabricKernelTransaction.java
+@@ -234,7 +234,7 @@ public class FabricKernelTransaction {
+         @Override
+         public Summary consume() {
+             if (querySubscriber.statistics == null) {
+-                queryExecution.cancel();
++                queryExecution.cancel("cancelled");
+             }
+ 
+             return new LocalExecutionSummary(queryExecution, querySubscriber.statistics);
+diff --git a/community/fabric/query-router/src/main/java/org/neo4j/router/impl/bolt/QueryRouterBoltSpi.java b/community/fabric/query-router/src/main/java/org/neo4j/router/impl/bolt/QueryRouterBoltSpi.java
+index 445948fdbc4..a6c7aeed5ed 100644
+--- a/community/fabric/query-router/src/main/java/org/neo4j/router/impl/bolt/QueryRouterBoltSpi.java
++++ b/community/fabric/query-router/src/main/java/org/neo4j/router/impl/bolt/QueryRouterBoltSpi.java
+@@ -199,12 +199,12 @@ public class QueryRouterBoltSpi {
+ 
+         @Override
+         public void close() {
+-            queryExecution.cancel();
++            queryExecution.cancel("cancelled");
+         }
+ 
+         @Override
+         public void terminate() {
+-            queryExecution.cancel();
++            queryExecution.cancel("cancelled");
+         }
+     }
+ }
+diff --git a/community/fabric/query-router/src/main/java/org/neo4j/router/impl/subscriber/DelegatingQueryExecution.java b/community/fabric/query-router/src/main/java/org/neo4j/router/impl/subscriber/DelegatingQueryExecution.java
+index fd034f10cbf..8cf5284f533 100644
+--- a/community/fabric/query-router/src/main/java/org/neo4j/router/impl/subscriber/DelegatingQueryExecution.java
++++ b/community/fabric/query-router/src/main/java/org/neo4j/router/impl/subscriber/DelegatingQueryExecution.java
+@@ -73,8 +73,8 @@ public class DelegatingQueryExecution implements QueryExecution {
+     }
+ 
+     @Override
+-    public void cancel() {
+-        queryExecution.cancel();
++    public void cancel(String reason) {
++        queryExecution.cancel(reason);
+     }
+ 
+     @Override
+diff --git a/community/fabric/query-router/src/main/java/org/neo4j/router/impl/transaction/database/LocalDatabaseTransaction.java b/community/fabric/query-router/src/main/java/org/neo4j/router/impl/transaction/database/LocalDatabaseTransaction.java
+index 07ac17102dc..481b032e4bf 100644
+--- a/community/fabric/query-router/src/main/java/org/neo4j/router/impl/transaction/database/LocalDatabaseTransaction.java
++++ b/community/fabric/query-router/src/main/java/org/neo4j/router/impl/transaction/database/LocalDatabaseTransaction.java
+@@ -195,8 +195,8 @@ public class LocalDatabaseTransaction implements DatabaseTransaction {
+         }
+ 
+         @Override
+-        public void cancel() {
+-            super.cancel();
++        public void cancel(String reason) {
++            super.cancel(reason);
+             openExecutionContexts.remove(transactionalContext);
+             transactionalContext.close();
+         }
+diff --git a/community/kernel/src/main/java/org/neo4j/kernel/impl/query/QuerySubscription.java b/community/kernel/src/main/java/org/neo4j/kernel/impl/query/QuerySubscription.java
+index 9decaef90ed..a33f54a093f 100644
+--- a/community/kernel/src/main/java/org/neo4j/kernel/impl/query/QuerySubscription.java
++++ b/community/kernel/src/main/java/org/neo4j/kernel/impl/query/QuerySubscription.java
+@@ -34,8 +34,9 @@ public interface QuerySubscription {
+ 
+     /**
+      * Request the query to not send any more data.
++     * @param reason the reason for cancelling
+      */
+-    void cancel();
++    void cancel(String reason);
+ 
+     /**
+      * Synchronously await until all the demanded records have been streamed to the {@link QuerySubscriber}

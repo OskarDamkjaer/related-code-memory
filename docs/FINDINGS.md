@@ -2110,6 +2110,7 @@ neo4j at HEAD, one run each, calls found / confirmed against the compiler:
 | before | 95.84% | 99.44% |
 | `HttpResponse.body()` returns its type argument | 95.84% | 99.44% |
 | inherited overloads in one class resolve | 96.09% | 99.48% |
+| a generic method's type variable from the other arguments | 96.11% | 99.49% |
 
 - Inherited overloads: `lsp_inherited_dispatch` gave no answer when the
   nearest supertype declared two methods of the name with the same argument
@@ -2129,8 +2130,42 @@ neo4j at HEAD, one run each, calls found / confirmed against the compiler:
   `KernelVersion.isLessThan`, a buffer's `writeInt` onto
   `PackstreamBuf.writeInt`. With class files they are dropped; without,
   they stay.
+- Generic method inference: a lambda passed as `Consumer<T>` next to an
+  `Iterable<T>`, `T[]` or `T` argument now gets that argument's (element)
+  type, so `Iterables.forEach(nodes, n -> n.getId())` resolves. The
+  registry keeps type variables as unknown types, so this goes by position
+  and needs all candidate arguments to agree. 21 more type-resolved edges
+  on neo4j, +0.02 points. Of 7,208 remaining Java call misses, 951 are on a
+  line with a lambda; a sample of 14 shows no common shape (lambdas passed
+  to AssertJ and library methods, project SAMs through
+  `executeTransactionally`, generic getters like `this.getDecoder()`).
 - `CODEGRAPH_DUMP_DROPPED=file` writes the dropped guesses (strategy,
   confidence, file, line, caller, callee) for reading.
+
+## Bench: add a parameter (2026-12-07)
+
+`codegraph/eval/bench.py` and `bench_tasks.json`: a signature change at
+neo4j HEAD whose callers mostly never name the type, run once per setup in a
+built checkout that is reset between runs, scored by `mvn -o test-compile`
+of the touched modules (errors about the method, and how many of the files
+the compiler says must change were changed). Setups: `baseline` (built-in
+tools) and `hook` (codegraph MCP plus the post-edit hook). Sonnet, one run
+each.
+
+| task | grep hits / real calls | setup | time | cost | files right | compiles |
+|---|---|---|---|---|---|---|
+| QS1 `QuerySubscription.cancel()` | 57 / 16 | baseline | 43 s | $0.26 | 26/26 | yes |
+| | | hook | 86 s | $0.24 | 26/26 | yes |
+| TO1 `TransactionOwner.memoryTracker()` | 287 / 47 | baseline | 26 s | $0.10 | 33/33 | yes |
+| | | hook | 23 s | $0.07 | 33/33 | no, 1 method reference missed |
+
+Grep was enough on both: the agents grep the method name, filter by the
+surrounding types, and edit with `sed`. The hook fired (on Bash edits too)
+and listed the overrides; it did not change the outcome. One graph query
+in four runs. A failing module hides errors in the modules after it, so the
+compile score undercounts; the "files right" column covers that. Building
+with `failOnError=false` leaves incomplete class files behind: rebuild the
+modules before indexing again. Harder task shapes are parked.
 
 ## Relate
 

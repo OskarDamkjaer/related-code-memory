@@ -1,0 +1,27 @@
+{
+ "task": "QS1",
+ "setup": "hook",
+ "model": "sonnet",
+ "rc": 0,
+ "wall_s": 86,
+ "cost_usd": 0.23975329999999997,
+ "turns": 13,
+ "tools": {
+  "Grep": 3,
+  "Read": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 1,
+  "Bash": 6
+ },
+ "hook_lines": 3,
+ "files_changed": 28,
+ "task_files_changed": 26,
+ "task_files": 26,
+ "compile": {
+  "rc": 0,
+  "errors": 0,
+  "relevant": 0,
+  "where": [],
+  "seconds": 116
+ }
+}

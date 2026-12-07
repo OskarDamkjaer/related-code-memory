@@ -89,3 +89,41 @@ Service loading is done (`PROVIDED_BY`, see FINDINGS). Spring and Guice
 bindings are not read.
 
 Back when: a test repository uses them.
+
+## A bench task where grep is not enough
+
+`codegraph/eval/bench.py` runs a signature change per setup in a built
+neo4j checkout and scores it by compiling (FINDINGS, "Bench: add a
+parameter"). Two tasks, one Sonnet run each: grep solved both in under 90 s,
+with or without the graph. Real commits of the shape run out (a scan of
+12,000 neo4j commits found a handful), and noise of 6 to 1 in grep hits was
+not enough.
+
+First step: a task with far more noise or no name to grep for: a method
+called through method references and lambdas only, an overload where the
+argument type decides, or a rename in a hierarchy with a common method name
+(`close`, `next`). Ten minutes per candidate to check that grep alone gets it
+wrong. With one in hand, the hook wording and a Stop hook that runs
+`impact` on the diff can be measured. Comes back when such a task is found,
+or when agents are seen missing callers on real work.
+
+## Java: inherited type variables and `var` field reads
+
+Two gaps in Java from source, each about 0.1 point of calls or reads on
+neo4j, each one to two sessions in the indexer's C:
+
+- An inherited method's type variable is not replaced by the subclass's
+  type argument: with `Sub extends Base<L>` and `T getLog()` in `Base`,
+  `sub.getLog().warn()` misses `warn` (the call to `getLog` resolves).
+  The extractor drops supertype type arguments (`collect_bases_from_field`
+  in `extract_defs.c`, shared by all languages), and the short names in
+  them need the declaring file's imports, which the cross-file pass does
+  not have. On neo4j, 83 `Log.warn/debug/error/info` calls are missed,
+  part of them this shape.
+- `var x = expr` locals for field reads: the export regex sees no type.
+  The resolver knows it; let it emit the field reference.
+
+First step: for the first, carry the superclass's type argument text next
+to `embedded_types` and resolve it in `java_lsp.c` against the subclass's
+file scope at registration. Comes back if an agent task is seen to need
+those edges.

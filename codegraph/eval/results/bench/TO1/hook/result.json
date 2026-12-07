@@ -1,0 +1,23 @@
+{
+ "task": "TO1",
+ "setup": "hook",
+ "model": "sonnet",
+ "rc": 0,
+ "wall_s": 23,
+ "cost_usd": 0.0731167,
+ "turns": 5,
+ "tools": {
+  "Bash": 4
+ },
+ "hook_lines": 1,
+ "files_changed": 33,
+ "task_files_changed": 33,
+ "task_files": 33,
+ "compile": {
+  "rc": 0,
+  "errors": 3,
+  "relevant": 0,
+  "where": [],
+  "seconds": 13
+ }
+}
