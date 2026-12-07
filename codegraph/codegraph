@@ -156,6 +156,8 @@ def refresh_argv(repo, meta):
         argv.append('--no-git')
     if o.get('max_commits'):
         argv += ['--max-commits', str(o['max_commits'])]
+    if o.get('compact'):
+        argv.append('--compact')
     if o.get('bytecode'):
         argv += ['--bytecode'] + list(o['bytecode'])
     elif o.get('bytecode') is not None:          # stored [] = indexed without bytecode
@@ -222,6 +224,9 @@ def cmd_index(argv):
                              '(target/classes, build/classes)')
     bgroup.add_argument('--no-bytecode', action='store_true',
                         help='index from source only, even if class files are there')
+    ap.add_argument('--compact', action='store_true',
+                    help='delete the indexer database after the export (about 15x the '
+                         'graph on disk); the next refresh then indexes from scratch')
     ap.add_argument('--reuse-index', action='store_true',
                     help='skip the indexer run and re-export the existing index')
     a = ap.parse_args(argv)
@@ -354,7 +359,7 @@ def cmd_index(argv):
             'commit': snap['commit'], 'dirty': snap['dirty'],
             'options': {'no_git': a.no_git, 'max_commits': a.max_commits,
                         'min_cochange': a.min_cochange, 'mode': a.mode,
-                        'bytecode': a.bytecode},
+                        'bytecode': a.bytecode, 'compact': a.compact},
             'bytecode_inputs': len(bc), 'nodes': report.get('nodes'),
             'relationships': report.get('relationships'),
             'nodes_by_label': report.get('nodes_by_label'),
@@ -367,6 +372,9 @@ def cmd_index(argv):
     with open(p['meta'], 'w') as f:
         json.dump(meta, f, indent=1)
     os.makedirs(p['rules'], exist_ok=True)
+    if a.compact:
+        shutil.rmtree(p['cbm'], ignore_errors=True)
+        shutil.rmtree(rt, ignore_errors=True)
     done.append(True)
     log(f'done in {time.time()-t0:.0f}s: {meta["nodes"]} nodes, {meta["relationships"]} '
         f'relationships in {p["graph"]}')

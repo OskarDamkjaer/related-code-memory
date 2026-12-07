@@ -366,9 +366,11 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
     t = time.time()
     classes = {}
     with ThreadPoolExecutor(threads) as ex:
-        for res in ex.map(one, paths):
+        for path, res in zip(paths, ex.map(one, paths)):
             for n, c in res.items():
-                classes.setdefault(n, c)
+                if n not in classes:
+                    c['dir'] = os.path.abspath(path)   # which module: picks among same-FQN types
+                    classes[n] = c
     log(f'{len(classes)} classes from {len(paths)} jars/directories in {time.time()-t:.0f}s')
     if cache_dir and os.path.isdir(cache_dir):
         # entries of jars and class directories that have since changed (or of an older
@@ -504,9 +506,28 @@ def merge(ex, classes):
 
     ordered = sorted(kind, key=lambda nid: (jvm_rank(nid), nid if isinstance(nid, int) else 0))
     cls_by, obj_by = {}, {}              # canonical name -> type node (class / Scala object)
+    dups = defaultdict(list)             # (is object, canonical name) -> all type nodes
     for nid in ordered:
         if kind[nid] == 'type':
-            (obj_by if fqn[nid].endswith('$') else cls_by).setdefault(canon(fqn[nid]), nid)
+            o = fqn[nid].endswith('$')
+            (obj_by if o else cls_by).setdefault(canon(fqn[nid]), nid)
+            dups[(o, canon(fqn[nid]))].append(nid)
+    dups = {k: v for k, v in dups.items() if len(v) > 1}
+    repo_abs = os.path.abspath(ex.repo) + os.sep
+
+    def by_module(cands, cdir):
+        """Two types with one name (the same test class in two modules): take the one
+        whose source path shares the most leading directories with the class file's
+        output directory, then the smallest path, so the choice does not follow node ids."""
+        rel = cdir[len(repo_abs):] if cdir and cdir.startswith(repo_abs) else ''
+        rp = rel.split(os.sep)
+        def score(nid):
+            sp = (N[nid][3] or '').split('/')
+            k = 0
+            while k < min(len(rp), len(sp)) and rp[k] == sp[k]:
+                k += 1
+            return (-k, N[nid][3] or '', nid if isinstance(nid, int) else 0)
+        return min(cands, key=score)
     methods_of, fields_of = defaultdict(dict), defaultdict(dict)
     top_methods, top_fields = {}, {}     # package-level functions and properties, by fqn
     for nid in ordered:
@@ -543,10 +564,14 @@ def merge(ex, classes):
         companion or of an interface's DefaultImpls belong to the outer type when the
         indexer has no node for them."""
         c = canon(n)
-        a, b = (obj_by, cls_by) if n.endswith('$') else (cls_by, obj_by)
+        o = n.endswith('$')
+        a, b = (obj_by, cls_by) if o else (cls_by, obj_by)
         t = a.get(c)
         if t is None:
             t = b.get(c)
+            o = not o
+        if t is not None and (o, c) in dups:
+            t = by_module(dups[(o, c)], classes.get(n, {}).get('dir'))
         if t is None and c.endswith(('.Companion', '.DefaultImpls')):
             t = cls_by.get(c.rsplit('.', 1)[0])
         return t

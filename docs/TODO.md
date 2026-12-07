@@ -13,39 +13,7 @@ Test repositories: neo4j/neo4j (Java and Scala, the baseline) and
 scala/scala-xml (small Scala). Costs are guesses in working sessions of a
 few hours.
 
-## 1. Bug: two classes with the same FQN
-
-Cost: under half a session.
-
-neo4j has two `org.neo4j.importer.ImportCommandTest` classes (import-it and
-import-tool). The merge maps the bytecode class to one of them, and which
-one changes between two full indexes: Java calls without a caller node 141
-in one run and 663 in the next, 126 and 668 on 2026-12-07, all in that
-class. The choice follows the indexer database; a re-export of the same
-database gives the same number. It makes every run-to-run comparison noisy.
-
-First step: key `node_of` by (FQN, module or source path from the class
-file's `SourceFile` and output directory) instead of FQN alone, then index
-neo4j twice and check the number is the same.
-
-## 2. Disk footprint of the indexer cache
-
-Cost: under half a session.
-
-On neo4j `.codegraph/indexer` is 1.1 GB against 76 MB for the graph and
-0.6 GB for the bytecode cache. It is only needed to re-index incrementally
-(19 s instead of 46 s after a one-file change). Largest tables: nodes
-187 MB, edges 152 MB, lsp_surface 150 MB, node_vectors 94 MB, then about
-300 MB of edge indexes. `--mode moderate` gives the same size and contents
-(checked once). Eval worktrees filled a 250 GB disk with these (30 GB in
-24 checkouts).
-
-First step: an `index --compact` option that deletes the indexer database
-after the export (the next refresh is a full index), and check whether
-node_vectors, token_vectors and nodes_fts can be skipped by the indexer
-for codegraph, which uses none of them.
-
-## 3. A second Java project
+## 1. A second Java project
 
 Cost: half a session to one, depending on whether its build can download
 dependencies here.
@@ -59,7 +27,7 @@ First step: clone and build one mid-sized Maven project that is not a
 database, index it with class files and read `source_accuracy` for Java.
 Do this before more tuning of the Java resolver.
 
-## 4. Getting the graph used: a bench of tasks where grep is not enough
+## 2. Getting the graph used: a bench of tasks where grep is not enough
 
 Cost: about one session for the first task; further tasks are cheap.
 
@@ -87,7 +55,7 @@ Then, with the bench in place:
   old signature on purpose").
 - A Stop hook that runs `impact` on the diff.
 
-## 5. Java from source: the cheap part of the last 6%
+## 3. Java from source: the cheap part of the last 6%
 
 Cost: about one session for the three small ones; the counting step for
 lambdas is an hour.
@@ -114,7 +82,7 @@ Expect tenths of a point per item.
   The resolver knows it; let it emit the field reference, or write a
   `var -> type` side table. About one session: an indexer change in C.
 
-## 6. Library types without bytecode
+## 4. Library types without bytecode
 
 Cost: one to two sessions.
 

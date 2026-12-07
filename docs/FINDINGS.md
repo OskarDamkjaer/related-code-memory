@@ -2010,6 +2010,33 @@ measured in round three was on a machine running the indexer test suite.
 The first call of a session waits for the store to open (6 s on neo4j), or
 not at all when the shared server is already up.
 
+## Two classes with one FQN (2026-12-07)
+
+neo4j has two `org.neo4j.importer.ImportCommandTest` classes. The merge took
+the type node with the lowest node id for a class name, and node ids change
+between full indexes, so the class file landed on either type: Java calls
+without a caller node were 141 in one run and 663 in the next.
+
+Now, when two types share a name, the merge takes the one whose source path
+shares the most leading directories with the class file's output directory,
+then the smallest path. Checked on a two-module fixture (same `p.T` in `a/`
+and `b/`): with only `a/target/classes` the compiled edges go to `a`'s type,
+with only `b/target/classes` to `b`'s. Not rerun on neo4j (no neo4j build in
+that session). Still open: only the first class file of a name is read, so
+the second module's type keeps source edges only.
+
+## Indexer cache on disk (2026-12-07)
+
+`codegraph index --compact` deletes `.codegraph/indexer` after the export
+(1.1 GB on neo4j against 76 MB for the graph). `refresh` keeps the option,
+and each refresh is then a full index (46 s instead of 19 s on neo4j).
+Checked on a small fixture: index, refresh, no indexer directory left.
+Nothing else in codegraph reads that directory.
+
+Not done: skipping node_vectors, token_vectors and nodes_fts in the indexer.
+`src/pipeline/pipeline_delta.c` reads the vector tables, so dropping them
+would need a change to delta indexing, not a flag.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens
