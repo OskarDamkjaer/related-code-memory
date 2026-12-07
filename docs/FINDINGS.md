@@ -2182,6 +2182,18 @@ file end with a `[source only]` note. Checked on a two-module fixture:
 refusal without class files, `--build`, an unbuilt module reported, an
 edit picked up as a compiled edge by `refresh`.
 
+## Library jars: fixed, and opt-in (2026-12-07)
+
+- Jars given with `--bytecode` none of whose classes is a source type are
+  now read as libraries (types and supertypes only). On commons-lang with
+  its 23 dependency jars: compiler-added calls 19,237, the same as without
+  the jars (11,264 before the fix), plus 13 library supertype edges; 21
+  jars counted as libraries, the 2 that bundle copies of the project's
+  classes stay (the project's class directories come first).
+- Reading the Maven classpath is opt-in: `index --libs`. It says that it runs
+  `mvn dependency:build-classpath` and writes `target/codegraph.cp` in each
+  module; `refresh` keeps the option.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens

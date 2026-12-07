@@ -651,6 +651,23 @@ def merge(ex, classes):
     def is_stale(n):
         return n.split('$', 1)[0] in stale_outer
 
+    # A jar none of whose classes is a source type is a library: keep its types
+    # and supertypes (as lib_types does) and leave its code out. Read as project
+    # code, calls into it would count as compiler-generated and be dropped.
+    lib_dirs = {c.get('dir') for c in classes.values()
+                if (c.get('dir') or '').endswith('.jar')}
+    lib_dirs -= {c.get('dir') for n, c in classes.items() if tnode(n) is not None}
+    if lib_dirs:
+        libs = getattr(ex, 'bytecode_libs', None)
+        if libs is None:
+            libs = ex.bytecode_libs = {}
+        for n in [n for n, c in classes.items() if c.get('dir') in lib_dirs]:
+            libs.setdefault(n, [classes[n]['kind'], list(classes[n]['supers'])])
+            del classes[n]
+        st['bytecode_library_jars'] = len(lib_dirs)
+        log(f'{len(lib_dirs)} jar(s) without project classes read as libraries '
+            '(types only)')
+
     node_of, facade = {}, {}
     for n, c in classes.items():
         if RE_ANON.search(n) or '$$anon' in n:

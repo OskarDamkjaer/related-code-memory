@@ -35,7 +35,7 @@ graph is open to a person at the same time, through a shell or Neo4j Browser.
   `--no-bytecode` gives a source-only graph on purpose.
 
 Faster indexing, cheaper rebuilds and delta refresh come later (PARKED.md).
-After the open bugs in TODO.md, the next step is onboarding and installation.
+The next step is onboarding and installation (TODO.md).
 
 ## What we learned
 
@@ -52,8 +52,8 @@ After the open bugs in TODO.md, the next step is onboarding and installation.
   is 96.1% of calls found and 99.5% right on neo4j, 98.6% and 97.0% on
   commons-lang. Kotlin and Scala from source have about half the calls
   (Scala 54% found, 78% right), which is why a build is required.
-- **Library types come from the build too.** With a Maven build, the
-  dependency jars' types and supertypes are in the graph.
+- **Library types come from the build too.** With `--libs` on a Maven
+  build, the dependency jars' types and supertypes are in the graph.
 
 ## Where it is weak
 

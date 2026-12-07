@@ -182,6 +182,7 @@ git part has the same shape Relate's own `git-to-graph` importer writes
 codegraph index --build "mvn -q -DskipTests test-compile"   # build, then index; refresh does both
 mvn -q -DskipTests test-compile && codegraph index          # or build yourself
 codegraph index --bytecode ~/jars   # or point it at jars / class directories
+codegraph index --libs              # Maven: also the dependency jars' types (runs mvn)
 codegraph index --no-bytecode       # source only, even if class files are there
 ```
 
