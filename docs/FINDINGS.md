@@ -2800,20 +2800,26 @@ Answers that sent the agent to grep:
 
 ### How the questions went
 
-Of the 25, the graph alone answered 11. In 9 the agent also read or
-grepped to confirm or to fill a gap that is fixed above. In 5 the graph
+In 13 of the 25 the agent used the graph tools only; in 12 it also read
+files or grepped. A run took 6 to 45 seconds. An answer from the graph
+alone was not always right before the fixes above (the wrong supertype,
+the unnamed constructor overloads). Of the 12 with a fallback, 7 were to
+confirm a line or to fill a gap that is fixed above, and in 5 the graph
 could not answer:
 
-- callers in test code that has no class files, with overloads (Pekko,
-  twice): name matches only;
+- callers of one overload from code without class files: a Scala module
+  of neo4j that is not built, and Pekko's Java tests, which are not in the
+  released jars. Name matches only;
 - a Dagger module (Play sample): not supported, and the sample was not
   built;
 - a Play route to its controller: the agent did not ask, and went to
   `conf/routes`;
 - a reflective `getConstructor().newInstance()` at the end of a chain
-  (Gatling): the agent grepped for it;
-- a Spring Data repository has no implementation in the repository, which
-  the agent said from its own knowledge.
+  (Gatling): the agent grepped for it.
+
+On petclinic the graph said, rightly, that a Spring Data repository has no
+implementation in the repository; what stands behind it at run time the
+agent said from its own knowledge.
 
 Open points from this pass are in TODO, "After the hardening pass".
 
