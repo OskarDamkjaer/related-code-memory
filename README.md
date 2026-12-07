@@ -33,6 +33,9 @@ Four names, one tool: this repository is `related-code-memory`, the tool is
 
 ## Install (about ten minutes, most of it the indexer build)
 
+To have a coding agent take you through install, indexing and a first
+trial, point it at [ONBOARDING.md](ONBOARDING.md).
+
 The time does not include indexing your repository and building it for
 bytecode (see [Use](#use)); on a codebase the size of neo4j those take longer
 than the install.
