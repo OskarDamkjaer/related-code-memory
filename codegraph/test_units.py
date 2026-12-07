@@ -260,10 +260,16 @@ def test_stale_class_files():
         run('git', 'init', '-q')
         run('git', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a',
             '--allow-empty')
+        with open(os.path.join(d, 'pom.xml'), 'w') as f:       # XML is parsed by the indexer too
+            f.write('<?xml version="1.0"?>\n<project>\n  <groupId>g</groupId>\n'
+                    '  <artifactId>a</artifactId>\n</project>\n')
         run('javac', '-d', 'target/classes', 'src/p/A.java')
         q = "MATCH (:Method {name:'f'})-[:INVOKES]->(c) RETURN c.name"
         run(me, 'index', d)
         assert 'force' in run(me, 'query', d, q).stdout
+        # only JVM source declares types: no node for a pom.xml element
+        types = run(me, 'query', d, 'MATCH (t:Type) WHERE NOT t:External RETURN t.fqn').stdout
+        assert 'p.A' in types and 'groupId' not in types and 'project' not in types, types
         os.utime(a, (os.path.getmtime(a) + 100,) * 2)          # edited after the build
         run(me, 'refresh', d)
         assert 'force' not in run(me, 'query', d, q).stdout

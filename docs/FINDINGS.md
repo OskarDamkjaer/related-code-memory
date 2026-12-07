@@ -2159,6 +2159,32 @@ Gradle call took 1 s with a warm daemon. Not run on a real Gradle project.
 Open: a `build/generated` in a non-JVM repository is now walked too; older
 Gradle versions with other configuration names are untested.
 
+### Only JVM files declare types (2026-12-07)
+
+The indexer also parses XML, YAML and scripts, and returns an XML element
+as a `Class`. The export wrote those as `:Type:Class` nodes without a
+language label: on apache/commons-cli 260 of 368 non-external types were
+elements of `pom.xml` and the site's XML (`pom.groupId`, `properties`,
+`body`). The export now takes types, methods and fields from JVM source
+files only. commons-cli after the fix: 108 types, all Java, equal to
+`classes_matched_to_types`; 4,482 nodes instead of 4,801; the
+source-against-compiler line is unchanged (calls 98% found, 99%
+confirmed). `test_stale_class_files` has a `pom.xml` and fails without the
+fix. Not re-indexed on neo4j, so its node counts elsewhere in this file
+are from before and include such nodes.
+
+### `usages`: number of calls per caller (2026-12-07)
+
+The `calls` column counted edges, and there is one `INVOKES` edge per
+caller and callee, so it said 1 next to `site` values like `329,337,341`.
+It now shows the number of call sites. The note under a cut-off section
+said "1 more rows not shown" whatever the real number, because the query
+asks for one row past the limit; it now says "more rows not shown". The
+other thing seen in the onboarding run, caller counts merged across
+overloads (a constructor with 36 callers), is the one-node-per-overload
+limit: the answer says "2 overloads share this node" and has an `overload`
+column per caller. Checked on commons-cli.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

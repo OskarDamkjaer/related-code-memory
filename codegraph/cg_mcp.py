@@ -1082,7 +1082,9 @@ class Tools:
             if rows:
                 out.append(f'\n{title} ({len(rows) if len(rows) <= limit else str(limit) + "+"})'
                            f'{cols_note}:')
-                out.append(table(cols, rows, limit, total_note=False))
+                out.append(table(cols, rows[:limit], limit, total_note=False))
+                if len(rows) > limit:      # the query asks for limit + 1 rows, not for all
+                    out.append(f'... more rows not shown (raise limit, now {limit})')
             return len(rows)
 
         if 'Method' in labels:
@@ -1094,7 +1096,8 @@ class Tools:
                 RETURN c.fqn AS caller, c.path + ':' + CASE WHEN size(ls) > 1
                          THEN reduce(t = '', x IN ls | t + CASE WHEN t = '' THEN '' ELSE ',' END
                                                          + toString(x))
-                         ELSE toString(line) END AS site, calls,
+                         ELSE toString(line) END AS site,
+                       CASE WHEN size(ls) > calls THEN size(ls) ELSE calls END AS calls,
                        CASE WHEN 'both' IN origins OR 'bytecode' IN origins THEN 'compiled'
                             WHEN 'source' IN origins THEN 'unconfirmed'
                             WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how

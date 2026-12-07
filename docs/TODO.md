@@ -34,33 +34,7 @@ prebuilt binary per platform would remove the largest step.
 First step: one person runs the guide on their own machine and repository,
 and sends back the closing summary with its problems list.
 
-## 2. Bug: XML elements indexed as types
-
-Cost: under half a session.
-
-Seen in the onboarding run on commons-cli: 260 of 368 non-external `:Type`
-nodes are XML elements (`pom.groupId`, `properties`, `body`, `title`) with
-labels `Type:Class`, no language label and no file. They inflate type
-counts and can show up in `find`.
-
-First step: in the export, skip indexer nodes from non-JVM files when
-writing `:Type`, then re-index commons-cli and check that
-`MATCH (t:Type) WHERE NOT t:External AND NOT (t:Java OR t:Kotlin OR t:Scala)`
-returns nothing.
-
-## 3. Check: `usages` call counts
-
-Cost: under half a session.
-
-Seen in the same run, not verified: `usages` showed `calls` 1 where `site`
-listed three lines, and caller counts that look merged across overloads
-(36 callers for a private three-argument constructor). The second may be
-the known one-node-per-overload limit; the first looks like a display bug.
-
-First step: reproduce both on commons-cli with `usages` on
-`HelpFormatter` constructors and compare with `javap -c`.
-
-## 4. `usages` with source context, parsed on demand
+## 2. `usages` with source context, parsed on demand
 
 Cost: one to two sessions.
 
@@ -95,7 +69,7 @@ then rerun the commons-cli task from the onboarding run and one task with
 a name declared in several types, and read in the transcripts whether the
 grep after `usages` goes away.
 
-## 5. Semantic entry points (graph RAG)
+## 3. Semantic entry points (graph RAG)
 
 Cost: one session for a first test.
 
