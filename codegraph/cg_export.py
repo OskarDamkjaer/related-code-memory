@@ -2572,7 +2572,18 @@ class Exporter:
             return got or list(split[old])
 
         def sig_types(nid):
-            return info[nid][4] if nid in info else self.param_types(nid)
+            if nid in info:
+                return info[nid][4]
+            pt = self.param_types(nid)
+            if pt is None and nid in N and not (N[nid][3] or '').endswith('.java') \
+                    and len(N[nid][6].get('variants') or ()) <= 1:
+                # Kotlin, Scala: `(name: Type, other: Type)` as the indexer has it
+                sg = N[nid][6].get('signature') or ''
+                end = _java_balanced(sg, 0) if sg.startswith('(') else -1
+                if end > 0 and '(' not in sg[end:]:
+                    pt = tuple(norm_type(y.split(':', 1)[1].split('=')[0])
+                               for y in _java_split_top(sg[1:end - 1]) if ':' in y)
+            return pt
 
         def fits(a, b):
             return len(a) == len(b) and all(

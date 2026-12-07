@@ -729,7 +729,7 @@ def parse_context(v):
 class Tools:
     def __init__(self, repo, p, db):
         self.repo, self.p, self.db = repo, p, db
-        self.copies = None
+        self.copies = self.also = None
         self._st = (0, None)
         self._last_auto = 0
         # off | commit (default: rebuild when the checkout moved to another commit) | always
@@ -979,7 +979,7 @@ class Tools:
                'coalesce(n.signature, "") AS signature, coalesce(n.isTest, false) AS isTest, '
                'n.params AS params ')
         # the repository's own code before JDK and library members of the same name
-        order = 'ORDER BY isTest, path IS NULL, size(fqn), line LIMIT $limit'
+        order = 'ORDER BY isTest, path IS NULL, size(fqn), size(coalesce(path, "")), path, line LIMIT $limit'
         steps = ['n.fqn = $s']
         if '.' not in sym:
             steps.append('n.name = $s')
@@ -1086,6 +1086,21 @@ class Tools:
                 groups.setdefault((r[1], 'Method' in r[0]), []).append(r)
             exact = [k for k in groups if k[0] == name]
             nontest = [k for k, g in groups.items() if not g[0][5]]
+            if len(groups) == 2 and len({k[0] for k in groups}) == 1:
+                # a field and a method of one name (`size` and `size()`): the method is
+                # asked for with parentheses, the field without
+                meth = '(' in sym
+                key = next(k for k in groups if k[1] == meth)
+                o = next(iter(groups[next(k for k in groups if k[1] != meth)]))
+                self.also = (f'[also] {key[0]} is also a '
+                             + ('field' if meth else f'method: ask for `{key[0]}()`')
+                             + f' ({self.at(o[2], o[3])}).')
+                groups = {key: groups[key]}
+            if len(groups) == 2 and not any(k[1] for k in groups):
+                # Scala: a trait or class and its companion object, Foo and Foo$
+                a, b = sorted(groups, key=lambda k: len(k[0]))
+                if b[0] == a[0] + '$':
+                    groups = {a: groups[a]}
             if len(groups) > 1 and len(exact) == 1:
                 groups = {exact[0]: groups[exact[0]]}
             elif len(groups) > 1 and len(nontest) == 1:
@@ -1454,7 +1469,8 @@ class Tools:
         budget = [CONTEXT_CHARS]
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
         recv, inherited = (a.get('receiver') or '').strip(), ''
-        if err and '.' in sym and not sym.rstrip(')').endswith('('):
+        if err and err.startswith('No symbol') and '.' in sym \
+                and not sym.rstrip(')').endswith('('):
             # Type.member where the member is declared in a supertype of Type
             owner, member = sym.split('(')[0].replace('#', '.').rsplit('.', 1)
             trow, _ = self.pick(owner, ('Type',))
@@ -1689,6 +1705,12 @@ class Tools:
                 MATCH (c)-[r:CREATES]->(t:Type {{fqn:$f}}) WHERE true {tf}
                 RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(r.line) AS site
                 ORDER BY by LIMIT $limit''')
+            section('Used as a value (an object passed, matched on or compared) in', f'''
+                MATCH (c)-[r:USES]->(t:Type {{fqn:$f}}) WHERE r.line IS NOT NULL {tf}
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + CASE WHEN size(coalesce(r.lines, [])) > 1
+                         THEN reduce(t = '', x IN r.lines | t + CASE WHEN t = '' THEN '' ELSE ',' END + toString(x))
+                         ELSE toString(r.line) END AS site
+                ORDER BY by LIMIT $limit''')
             section('Injected into (asked for from a container)', f'''
                 MATCH (c)-[r:INJECTS]->(t:Type {{fqn:$f}}) WHERE true {tf}
                 RETURN coalesce(c.sig, c.fqn) AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at,
@@ -1722,11 +1744,15 @@ class Tools:
                 MATCH (c:Type)-[:DEPENDS_ON]->(t:Type {fqn:$f}) WHERE c.artifact <> t.artifact
                 RETURN c.artifact AS module, count(c) AS types ORDER BY types DESC LIMIT $limit''')
         else:
-            section('Read by', f'''MATCH (c)-[:READS]->(x:Field {{fqn:$f}}) WHERE true {tf}
-                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(c.startLine) AS at
+            section('Read by', f'''MATCH (c)-[r:READS]->(x:Field {{fqn:$f}}) WHERE true {tf}
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + CASE WHEN size(coalesce(r.lines, [])) > 1
+                         THEN reduce(t = '', x IN r.lines | t + CASE WHEN t = '' THEN '' ELSE ',' END + toString(x))
+                         ELSE toString(coalesce(r.line, c.startLine)) END AS at
                 ORDER BY by LIMIT $limit''')
-            section('Written by', f'''MATCH (c)-[:WRITES]->(x:Field {{fqn:$f}}) WHERE true {tf}
-                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(c.startLine) AS at
+            section('Written by', f'''MATCH (c)-[r:WRITES]->(x:Field {{fqn:$f}}) WHERE true {tf}
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + CASE WHEN size(coalesce(r.lines, [])) > 1
+                         THEN reduce(t = '', x IN r.lines | t + CASE WHEN t = '' THEN '' ELSE ',' END + toString(x))
+                         ELSE toString(coalesce(r.line, c.startLine)) END AS at
                 ORDER BY by LIMIT $limit''')
             section('Reached by name (reflection, or a call passing the class and this name)', f'''
                 MATCH (c)-[r:REFLECTS]->(x:Field {{fqn:$f}}) WHERE true {tf} {wide}
@@ -1812,10 +1838,11 @@ def serve(repo, p, relate_bin):
                 continue
             t0 = time.time()
             try:
-                tools.copies = None
+                tools.copies = tools.also = None
                 text, is_err = fn(args), False
-                if tools.copies:
-                    text += '\n\n' + tools.copies
+                for extra in (tools.also, tools.copies):
+                    if extra:
+                        text += '\n\n' + extra
             except Exception as e:  # noqa: BLE001 - report every failure to the agent
                 text, is_err = f'Error: {e}', True
                 if not isinstance(e, RuntimeError):     # not a query error: a bug here

@@ -1018,6 +1018,11 @@ def merge(ex, classes):
         t = tnode(n)
         if t is not None:
             node_of[n] = t
+            if c['kind'] == 'interface' and N[t][0] == 'Class' and not n.endswith('$') \
+                    and '$' not in n.rsplit('.', 1)[-1][-1:]:
+                # the parser has no interface for Kotlin (`interface`, `fun interface`)
+                N[t] = ('Interface',) + tuple(N[t][1:])
+                st['bytecode_relabelled_interface'] += 1
         elif c['src'].endswith('.kt') and '$' not in n.rsplit('.', 1)[-1]:
             facade[n] = n.rsplit('.', 1)[0] if '.' in n else ''   # FooKt: top-level code
         elif n.endswith(('.package', '.package$')):
@@ -1267,6 +1272,7 @@ def merge(ex, classes):
     type_access = set()                  # (READS | WRITES, type, field) outside a source method
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         idx[typ] = {(s, t): p for s, t, p in ex.rel_rows[typ]}
+    idx['USES'] = {(s, t): p for s, t, p in ex.rel_rows['USES']}
     compiled_nodes = {t for n, t in node_of.items() if not is_stale(n)}
     # source files with types but no class file at all (a module that was not built)
     have = {N[t][3] for t in node_of.values()}
@@ -1342,13 +1348,15 @@ def merge(ex, classes):
             p = {'origin': 'bytecode'}
             if typ in ('INVOKES', 'CREATES'):
                 p.update(line=line or None, confidence=1.0, strategy='bytecode')
+            elif typ in ('USES', 'READS', 'WRITES') and line:
+                p['line'] = line
             idx[typ][(s, t)] = p
             ex.rel_rows[typ].append((s, t, p))
             st[f'bytecode_added_{typ}'] += 1
         elif p.get('origin') is None:
             p['origin'] = 'both'
             st[f'bytecode_confirmed_{typ}'] += 1
-        if line and typ in ('INVOKES', 'CREATES'):
+        if line and typ in ('INVOKES', 'CREATES', 'USES', 'READS', 'WRITES'):
             p.setdefault('_lines', set()).add(line)
         if line and s in multi:
             # every line the compiler has for this edge, for Exporter.split_overloads:
@@ -1560,8 +1568,20 @@ def merge(ex, classes):
                         st[f'bytecode_{lang}_calls_without_source_node'] += 1
                         continue
                     st[f'bytecode_{lang}_calls_mapped'] += 1
+                called = None
                 for op, ref, line in m['fields']:
                     rc, rn, _ = split_ref(ref, n)
+                    if rn in ('MODULE$', 'INSTANCE') and op == 'get' and rc != n:
+                        # a Scala or Kotlin object used as a value (a case object in a
+                        # match, an argument); as the receiver of a call it has that edge
+                        if called is None:
+                            called = {(split_ref(r_, n)[0], l_) for r_, l_ in m['calls']}
+                        ot = node_of.get(rc) or unbuilt(rc)
+                        if ot is not None and (rc, line) not in called \
+                                and kind.get(src) == 'method' and ot != ex.enclosing_type(src):
+                            put('USES', src, ot, line)
+                            st['bytecode_object_values'] += 1
+                        continue
                     d = declaring_field(rc, rn) if rc in classes else None
                     dt = node_of.get(d) if d else unbuilt(rc)
                     f = fields_of[dt].get(rn) if dt is not None else None
@@ -1654,6 +1674,13 @@ def merge(ex, classes):
                 p['lines'] = ls[:200]
                 if p.get('origin') == 'bytecode' or not p.get('line'):
                     p['line'] = ls[0]
+
+    for p in idx['USES'].values():
+        ls = p.pop('_lines', None)
+        if ls:
+            ls = sorted(ls)
+            p['lines'] = ls[:200]
+            p['line'] = ls[0]
 
     lang_of_node = lambda nid: SRC_LANG.get(os.path.splitext(N[nid][3] or '')[1].lower())
     ex.source_accuracy = source_accuracy(idx, dropped, lang_of_node)
