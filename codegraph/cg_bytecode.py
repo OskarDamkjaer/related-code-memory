@@ -1230,7 +1230,50 @@ def merge(ex, classes):
     st['bytecode_uncompiled_files'] = len(ex.bytecode_uncompiled_files)
     ext_types, ext_methods = {}, {}
 
+    def unbuilt(n):
+        """The source type of a class that has no class file here: a module that was not
+        built, or whose classes are somewhere else. Without this, compiled code calling
+        into it would point at an external twin of a type the graph has."""
+        if n in classes or RE_ANON.search(n) or '$$anon' in n:
+            return None
+        r = unbuilt_memo.get(n, 0)
+        if r == 0:
+            r = unbuilt_memo[n] = tnode(n)
+        return r
+    unbuilt_memo = {}
+    src_supers = {}
+
+    def source_member(tt, name):
+        """(node, 'INVOKES' | 'READS' | 'WRITES') for `name` in source type `tt` or the
+        source types it extends; (None, None) when the source has no such member."""
+        if not src_supers:
+            src_supers[None] = ()
+            for typ in ('EXTENDS', 'IMPLEMENTS'):
+                for a, b in idx[typ]:
+                    src_supers.setdefault(a, []).append(b)
+        seen, todo = set(), [tt]
+        while todo:
+            x = todo.pop(0)
+            if x in seen:
+                continue
+            seen.add(x)
+            for cand in source_names(name):
+                m = methods_of[x].get(cand) if x in methods_of else None
+                if m is not None:
+                    return m, 'INVOKES'
+            for nm in source_names(name):
+                props, op = accessor_of(nm)
+                for cand in props:
+                    f = fields_of[x].get(cand) if x in fields_of else None
+                    if f is not None:
+                        return f, op
+            todo += src_supers.get(x, ())
+        return None, None
+
     def ext_type(n):
+        t = unbuilt(n)
+        if t is not None:
+            return t
         key = 'xt:' + n
         if key not in ext_types:
             ext_types[key] = n
@@ -1367,6 +1410,31 @@ def merge(ex, classes):
                     if rc not in classes:                         # library / JDK
                         if rc.startswith(NOISE):
                             continue
+                        tt = unbuilt(rc)
+                        if tt is not None:        # a repository type without class files
+                            st['bytecode_calls_into_unbuilt_types'] += 1
+                            if rn == '<init>':
+                                if not (name == '<init>' and rc in c['supers']):
+                                    put('CREATES', src, tt, line)
+                                    ctor = methods_of[tt].get(simple(rc).rstrip('$')) \
+                                        if tt in methods_of else None
+                                    if ctor is not None:
+                                        put('INVOKES', src, ctor, line,
+                                            readable(rd, simple(rc)))
+                                continue
+                            callee, op = source_member(tt, rn)
+                            if op == 'INVOKES':
+                                put('INVOKES', src, callee, line, readable(rd, rn), rc)
+                            elif op is not None:
+                                if kind.get(src) == 'method':
+                                    put(op, src, callee, line)
+                                else:
+                                    type_access.add((op, src, callee))
+                            else:
+                                st['bytecode_calls_into_unbuilt_types_no_member'] += 1
+                                if os.environ.get('CODEGRAPH_DEBUG_UNBUILT'):
+                                    st['dbg_unbuilt:' + ('scala' if (N[tt][3] or '').endswith('.scala') else 'java') + ':' + rn] += 1
+                            continue
                         if rn == '<init>':
                             if rc != 'java.lang.Object':
                                 put('CREATES', src, ext_type(rc), line)
@@ -1445,11 +1513,11 @@ def merge(ex, classes):
                 for op, ref, line in m['fields']:
                     rc, rn, _ = split_ref(ref, n)
                     d = declaring_field(rc, rn) if rc in classes else None
-                    dt = node_of.get(d) if d else None
+                    dt = node_of.get(d) if d else unbuilt(rc)
                     f = fields_of[dt].get(rn) if dt is not None else None
                     if f is None and d in facade:
                         f = top_fields.get((facade[d] + '.' if facade[d] else '') + rn)
-                    if f is None and dt is not None:              # Kotlin: companion state
+                    if f is None and dt is not None and d:        # Kotlin: companion state
                         ct = cls_by.get(canon(d) + '.Companion')  # lives in the outer class
                         f = fields_of[ct].get(rn) if ct is not None else None
                     if f is not None and (kind.get(src) == 'method'
@@ -1481,6 +1549,7 @@ def merge(ex, classes):
                 if f is not None:
                     constants.add(f)
     dropped = set()
+    wrong_supers = set()
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         for (s, t), p in idx[typ].items():
             if p.get('origin') is None:
@@ -1504,6 +1573,13 @@ def merge(ex, classes):
                     elif typ == 'READS' and t in constants:
                         p['origin'] = 'inlined'
                         st['bytecode_inlined_READS'] += 1
+                    elif typ in ('EXTENDS', 'IMPLEMENTS') and t in compiled_nodes \
+                            and kind.get(s) == 'type':
+                        # the class file lists every supertype: one it does not have is a
+                        # wrong guess of the parser (`extends Outer.Inner` read as Outer)
+                        wrong_supers.add((typ, s, t))
+                        st[f'bytecode_dropped_{typ}'] += 1
+                        continue
                     else:
                         p['origin'] = 'source'
                         st[f'bytecode_unconfirmed_{typ}'] += 1
@@ -1570,6 +1646,12 @@ def merge(ex, classes):
                     p_.get('strategy'), p_.get('confidence'),
                     N[s_][3] if isinstance(s_, int) else s_, p_.get('line'),
                     fqn.get(s_, s_), fqn.get(t_, t_))) + '\n')
+    for typ in ('EXTENDS', 'IMPLEMENTS'):
+        gone = {(a_, b_) for t_, a_, b_ in wrong_supers if t_ == typ}
+        if gone:
+            ex.rel_rows[typ] = [r for r in ex.rel_rows[typ] if (r[0], r[1]) not in gone]
+            for k in gone:
+                idx[typ].pop(k, None)
     if dropped:
         ex.rel_rows['INVOKES'] = [r for r in ex.rel_rows['INVOKES'] if (r[0], r[1]) not in dropped]
         for k in dropped:

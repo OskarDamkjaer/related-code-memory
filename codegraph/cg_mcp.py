@@ -15,6 +15,16 @@ import time
 import cg_stale
 
 
+def arg(a, *names):
+    """The first of `names` that the call gives, then the names agents use by habit
+    (`query`, `fqn`, `method`, ...): a wrong argument name should not read as an empty one."""
+    for k in names + ('symbol', 'name', 'query', 'fqn', 'type', 'method', 'class', 'target'):
+        v = a.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return ''
+
+
 def symbol_params(sym):
     """'(Path, String)' for `Type.name(java.nio.file.Path p, String s)`: the parameter
     types as (:Method).params has them. None when the symbol names no parameters."""
@@ -274,8 +284,11 @@ TOOLS = [
                     'everything that reaches them within `depth` calls (through overridden '
                     'supertype methods too), the tests among those, and the modules touched. '
                     'Use it before finishing a change to see what to re-check and which '
-                    'tests to run.',
+                    'tests to run. With `symbol`: the same for a change you have not made yet.',
      'inputSchema': {'type': 'object', 'properties': {
+         'symbol': {'type': 'string',
+                    'description': 'A method (Type.name or Type.name(int, String)), field or '
+                                   'type to treat as changed, instead of reading the diff.'},
          'files': {'type': 'array', 'items': {'type': 'string'},
                    'description': 'Repo-relative paths. Default: every changed file.'},
          'depth': {'type': 'integer', 'description': 'Call depth upstream (default 3, max 6).'},
@@ -787,14 +800,31 @@ class Tools:
         commit = self.meta().get('commit')
         if not commit:
             return 'The graph has no indexed commit (not a git repository): cannot diff.'
-        hunks = cg_stale.changed_lines(self.repo, commit)
+        sym = arg(a)
+        picked = None
+        if sym:
+            # "what would a change to X reach", before the edit: the same answer as for a
+            # diff that touches X
+            row, err = self.pick(sym, ('Method', 'Field', 'Type'))
+            if err:
+                return err
+            _, picked, _ = self.db.query(
+                'MATCH (n {fqn:$f}) WHERE (n:Method OR n:Field OR n:Type) '
+                'AND ($p IS NULL OR n.params = $p) AND n.startLine IS NOT NULL '
+                'RETURN labels(n), coalesce(n.sig, n.fqn), n.path, n.startLine, '
+                'coalesce(n.endLine, n.startLine)', {'f': row[1], 'p': row[6]})
+            if not picked:
+                return f'{row[1]} has no source in this repository.'
+        hunks = {} if picked else cg_stale.changed_lines(self.repo, commit)
         st = self.stale_state()
         want = [f.lstrip('./') for f in a.get('files') or []]
-        new = [f for f in st['files'] if f not in hunks and (not want or f in want)]
+        new = [] if picked else [f for f in st['files']
+                                 if f not in hunks and (not want or f in want)]
         if want:
             hunks = {f: h for f, h in hunks.items() if f in want}
-        if not hunks and not new:
-            return f'Nothing differs from the indexed commit {commit[:10]}.'
+        if not hunks and not new and not picked:
+            return (f'Nothing differs from the indexed commit {commit[:10]}. For what a change '
+                    'to one method, field or type would reach, give `symbol`.')
         _, rows, _ = self.db.query(
             'MATCH (n) WHERE n.path IN $p AND (n:Method OR n:Field OR n:Type) '
             'AND n.startLine IS NOT NULL '
@@ -816,8 +846,11 @@ class Tools:
                         types[outer[0][1]] = outer[0]
                     else:
                         loose.append(f'{path}:{lo}')
+        for r in picked or ():
+            (types if 'Type' in r[0] else members)[r[1]] = r
         out = [f'Change against the indexed commit {commit[:10]}: {len(hunks)} file(s) in the '
-               f'graph, {sum(len(h) for h in hunks.values())} hunk(s).']
+               f'graph, {sum(len(h) for h in hunks.values())} hunk(s).'] if not picked else [
+               f'If {sym} changed (nothing is read from the working tree):']
         if new:
             out.append(f'Not in the graph (new or not indexed), so nothing known about them: '
                        f'{", ".join(new[:15])}{" ..." if len(new) > 15 else ""}')
@@ -931,6 +964,8 @@ class Tools:
             steps.append('n.name = $s')
         else:
             steps.append('n.name = $last AND n.fqn ENDS WITH $dots')
+            # Scala: Foo.bar written for a member of object Foo, Foo$.bar in the graph
+            steps.append("n.name = $last AND replace(n.fqn, '$', '') ENDS WITH $dots")
             # Kotlin: Foo.bar written for a companion member, Foo.Companion.bar in the graph
             steps.append('n.name = $last AND n.fqn ENDS WITH $comp')
         P = {'s': sym, 'last': sym.rsplit('.', 1)[-1], 'dots': '.' + sym, 'limit': limit,
@@ -1062,7 +1097,7 @@ class Tools:
         return table(cols, rows, int(a.get('max_rows') or 200))
 
     def find(self, a):
-        name = (a.get('name') or a.get('query') or a.get('symbol') or '').strip()
+        name = arg(a, 'name')
         if not name:
             return 'Give `name`: a simple name, Type.member, fully qualified name or free text.'
         kind = a.get('kind') or 'any'
@@ -1123,10 +1158,13 @@ class Tools:
     def path(self, a):
         depth = max(1, min(int(a.get('max_depth') or 20), 40))
         tests = bool(a.get('include_tests'))
-        src, src_desc, err = self._endpoints(a.get('from') or '')
+        if not (a.get('from') or a.get('source') or a.get('start')) or \
+                not (a.get('to') or a.get('target') or a.get('end')):
+            return 'Give `from` and `to`: methods (Type.method or fqn) or types.'
+        src, src_desc, err = self._endpoints(a.get('from') or a.get('source') or a.get('start'))
         if err:
             return 'from: ' + err
-        dst, dst_desc, err = self._endpoints(a.get('to') or '')
+        dst, dst_desc, err = self._endpoints(a.get('to') or a.get('target') or a.get('end'))
         if err:
             return 'to: ' + err
         tf = '' if tests else ('AND NOT coalesce(b.isTest, false) '
@@ -1341,7 +1379,9 @@ class Tools:
         return '\n'.join(out)
 
     def usages(self, a):
-        sym = a.get('symbol') or a.get('name') or ''
+        sym = arg(a, 'symbol')
+        if not sym:
+            return 'Give `symbol`: a fqn, Type.member, or a simple name.'
         limit = int(a.get('limit') or 60)
         tests = a.get('include_tests', True)
         try:
@@ -1533,12 +1573,12 @@ class Tools:
                 RETURN DISTINCT s.sig AS method, s.path + ':' + toString(s.startLine) AS at LIMIT $limit''')
             section('Referenced (method reference / not a direct call) by', f'''
                 MATCH (c)-[:REFERENCES]->{M} WHERE true {tf}
-                RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at LIMIT $limit''')
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(c.startLine) AS at LIMIT $limit''')
             section('Tested by', f'''MATCH (t:Method)-[:TESTS]->{M}
                 RETURN DISTINCT t.fqn AS test, t.path + ':' + toString(t.startLine) AS at LIMIT $limit''')
             w = section('Reached by name (reflection, or a call passing the class and this name)', f'''
                 MATCH (c)-[r:REFLECTS]->{M} WHERE true {tf} {wide}
-                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site,
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(r.line) AS site,
                        coalesce(r.through, r.kind) AS how,
                        coalesce(r.certainty, 'named') AS certainty
                 ORDER BY certainty = 'suspected', certainty = 'likely', by LIMIT $limit''', CERT)
@@ -1548,7 +1588,7 @@ class Tools:
                 RETURN t.fqn AS type, r.via AS via ORDER BY type LIMIT $limit''')
             w += section('Wired into (injection points that would get this method\'s result)', f'''
                 MATCH (c)-[r:WIRED_TO]->{M} WHERE true {tf}
-                RETURN c.fqn AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at, r.via AS via,
+                RETURN coalesce(c.sig, c.fqn) AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at, r.via AS via,
                        r.candidates AS candidates ORDER BY into LIMIT $limit''')
             asks = section('Asks a container for', f'''
                 MATCH {M}-[r:INJECTS]->(t:Type)
@@ -1581,15 +1621,15 @@ class Tools:
                     '  [refs = number of references; ask `cypher` for the exact members]')
             section('Instantiated in', f'''
                 MATCH (c)-[r:CREATES]->(t:Type {{fqn:$f}}) WHERE true {tf}
-                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(r.line) AS site
                 ORDER BY by LIMIT $limit''')
             section('Injected into (asked for from a container)', f'''
                 MATCH (c)-[r:INJECTS]->(t:Type {{fqn:$f}}) WHERE true {tf}
-                RETURN c.fqn AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at,
+                RETURN coalesce(c.sig, c.fqn) AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at,
                        r.via AS via, r.providers AS declared_providers ORDER BY into LIMIT $limit''')
             section('Wired in where a supertype is asked for', f'''
                 MATCH (c)-[r:WIRED_TO]->(t:Type {{fqn:$f}}) WHERE true {tf}
-                RETURN c.fqn AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at, r.via AS via,
+                RETURN coalesce(c.sig, c.fqn) AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at, r.via AS via,
                        r.candidates AS candidates, r.when AS when,
                        coalesce(r.certainty, CASE WHEN r.candidates = 1 THEN 'wired'
                                                   ELSE 'candidate' END) AS certainty
@@ -1608,7 +1648,7 @@ class Tools:
                 ORDER BY type LIMIT $limit''')
             section('Named in reflection', f'''
                 MATCH (c)-[r:REFLECTS]->(t:Type {{fqn:$f}}) WHERE true {tf}
-                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site,
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(r.line) AS site,
                        coalesce(r.through, r.kind) AS how,
                        coalesce(r.certainty, 'named') AS certainty
                 ORDER BY certainty = 'suspected', certainty = 'likely', by LIMIT $limit''', CERT)
@@ -1617,14 +1657,14 @@ class Tools:
                 RETURN c.artifact AS module, count(c) AS types ORDER BY types DESC LIMIT $limit''')
         else:
             section('Read by', f'''MATCH (c)-[:READS]->(x:Field {{fqn:$f}}) WHERE true {tf}
-                RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(c.startLine) AS at
                 ORDER BY by LIMIT $limit''')
             section('Written by', f'''MATCH (c)-[:WRITES]->(x:Field {{fqn:$f}}) WHERE true {tf}
-                RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(c.startLine) AS at
                 ORDER BY by LIMIT $limit''')
             section('Reached by name (reflection, or a call passing the class and this name)', f'''
                 MATCH (c)-[r:REFLECTS]->(x:Field {{fqn:$f}}) WHERE true {tf} {wide}
-                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site,
+                RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(r.line) AS site,
                        coalesce(r.through, r.kind) AS how,
                        coalesce(r.certainty, 'named') AS certainty
                 ORDER BY certainty = 'suspected', certainty = 'likely', by LIMIT $limit''', CERT)
@@ -1639,7 +1679,7 @@ class Tools:
 
     def hierarchy(self, a):
         limit = int(a.get('limit') or 100)
-        row, err = self.pick(a.get('type') or a.get('symbol') or a.get('name') or '', ('Type',))
+        row, err = self.pick(arg(a, 'type'), ('Type',))
         if err:
             return err
         labels, fqn, path, line, _, _ = row[:6]

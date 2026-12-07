@@ -761,8 +761,10 @@ def resolve_reflection(classes, F, ancestors=None):
         if not picked or len(picked) > GUESS_CAP:
             continue
         for c in picked:
-            out.append(dict(r, tcls=c, certainty='likely' if close else 'suspected',
-                            fanout=len(picked)))
+            # likely: its class is one the calling method touches, or no other member
+            # of the project has that name
+            out.append(dict(r, tcls=c, fanout=len(picked),
+                            certainty='likely' if close or len(picked) == 1 else 'suspected'))
     F.reflects[:] = out
     for r in F.reflects:
         t = r['tcls']

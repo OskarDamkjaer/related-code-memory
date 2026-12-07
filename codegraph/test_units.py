@@ -279,6 +279,52 @@ def test_stale_class_files():
         assert cg_stale.source_only_note(meta, []) == ''
 
 
+def test_module_without_class_files():
+    """Compiled code calling into a module that was not built points at the source type,
+    not at an external twin of it. A supertype the class file does not have is dropped.
+    (Needs the indexer, relate and a JDK; skipped without them.)"""
+    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph')
+    try:
+        cli.find_cbm(), cli.find_relate()
+    except SystemExit:
+        print('skip test_module_without_class_files: no indexer or relate')
+        return
+    if not shutil.which('javac'):
+        print('skip test_module_without_class_files: no javac')
+        return
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as elsewhere:
+        files = {
+            'lib/src/main/java/q/Lib.java':
+                'package q;\npublic class Lib extends Base { public int size; '
+                'public Lib(int n) {} public void work() {} }\n',
+            'lib/src/main/java/q/Base.java':
+                'package q;\npublic class Base { public void inherited() {} }\n',
+            'app/src/main/java/p/App.java':
+                'package p;\nimport q.Lib;\npublic class App { void run() { Lib l = new Lib(1); '
+                'l.work(); l.inherited(); l.size = 2; } }\n'}
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), 'w') as f:
+                f.write(text)
+        run = lambda *c: subprocess.run(c, cwd=d, capture_output=True, text=True)
+        run('git', 'init', '-q')
+        run('git', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a',
+            '--allow-empty')
+        env = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
+        subprocess.run(['javac', '-d', elsewhere, 'lib/src/main/java/q/Lib.java',
+                        'lib/src/main/java/q/Base.java'], cwd=d, check=True, env=env)
+        subprocess.run(['javac', '-cp', elsewhere, '-d', 'app/target/classes',
+                        'app/src/main/java/p/App.java'], cwd=d, check=True, env=env)
+        r = run(me, 'index', d)
+        q = lambda c: run(me, 'query', d, c).stdout
+        got = q("MATCH (:Method {name:'run'})-[r]->(x) WHERE NOT x:External "
+                "RETURN type(r) + ' ' + x.fqn")
+        for want in ('INVOKES q.Lib.work', 'INVOKES q.Base.inherited', 'INVOKES q.Lib.Lib',
+                     'CREATES q.Lib', 'WRITES q.Lib.size'):
+            assert want in got, (want, got, r.stderr[-800:])
+        assert 'q.' not in q("MATCH (x:External) WHERE x.fqn STARTS WITH 'q.' RETURN x.fqn")
+
+
 def test_source_accuracy():
     both, bc_, src = {'origin': 'both'}, {'origin': 'bytecode'}, {'origin': 'source'}
     idx = {t: {} for t in ('INVOKES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS')}
@@ -912,7 +958,7 @@ def test_wiring():
                   r.get('fanout')) for r in F.reflects if r['cls'] == 'w.Guess$User'}
         assert guess == {('getDeclaredMethod', 'Target', 'ping', 'likely', 1),     # Target is used here
                          ('getDeclaredMethod', 'w.Far', 'pong', 'likely', 1),      # Far.class is here
-                         ('getDeclaredMethod', 'w.Lone', 'zap', 'suspected', 1),   # by name alone
+                         ('getDeclaredMethod', 'w.Lone', 'zap', 'likely', 1),      # the only zap there is
                          ('some member', 'Target', None, 'suspected', None),
                          ('members', 'Target', None, None, None),
                          ('handed to reflective code', 'w.Far', None, 'suspected', None)}, guess
