@@ -1667,6 +1667,56 @@ project that builds already gets the complete graph from its class files.
 It was useful as a second opinion: it showed the anonymous-class
 attribution bug above. The script stays for that use.
 
+### Scala calls from source: declared receivers and bare calls (2026-12-07)
+
+Scala calls from source were 38.1% found on neo4j, and the notes above say
+the rest needs the receiver's type. A breakdown of the misses showed that
+the type is often written down. Of the 22,817 method-to-method calls from
+Scala callers that only the class files had, classified by how the call is
+written in the caller's text (one run, regex classification):
+
+| share | shape |
+| --- | --- |
+| 31% | `x.name` where the file declares `x: Owner` |
+| 16% | no receiver, or infix |
+| 14% | `x.name`, no declared type for `x` in the file |
+| 12% | `x.name`, `x` declared with another type (a subtype, or a different `x`) |
+| 8% | the name is not in the caller's text (implicits, generated code) |
+| 8% | the receiver is a call or another expression |
+| 8% | `apply` / `unapply` |
+| 3% | `Owner.name` on an object or type |
+
+Two export rules for the first two rows (`cg_export.py`):
+
+- `scala_declared_receiver_calls`: for `x.name` in a Scala method, look for
+  `x: Type` or `x = new Type(` in the method's text, then in the text of
+  the enclosing type (constructor parameters, typed vals). Resolve the type
+  name through the file's imports and package; if the type or a supertype
+  has a method `name` in source, add the call. 11,057 edges, 90.7%
+  confirmed by the compiler.
+- `scala_unqualified_calls`: for `name(` or `name[` without a receiver,
+  when the method has no call of that name yet and no local def or val of
+  that name: a method of the enclosing types, their supertypes or
+  companions, or of an object imported by name or by wildcard. 981 edges,
+  93.1% confirmed.
+
+Scala calls on neo4j, one run each (re-export of the same indexer database):
+
+| | found | confirmed |
+| --- | --- | --- |
+| before | 38.1% | 72.2% |
+| declared receivers | 49.3% | 76.0% |
+| and bare calls | 50.2% | 76.3% |
+
+Java numbers did not move. What the source graph still misses (14,663
+method-to-method calls after the first rule): 25% without a receiver or
+infix (mostly parameterless members such as `position`, which read like a
+value), 20% a receiver with no declared type, 13% names not in the text,
+12% a receiver that is a call, 12% `apply`/`unapply`. These need the type
+of an expression, which is inference; no further text rule with a share
+worth the code was found. The existing name guesses stay the weak part of
+the confirmed figure: `suffix_match` 16,312 edges at 58% confirmed.
+
 ### TASTy: a first look, not pursued (2026-12-07)
 
 Scala 3 writes a `.tasty` file next to each top-level class: the typed

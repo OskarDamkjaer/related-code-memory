@@ -88,7 +88,7 @@ would be easier to build into the new code than into the Python.
 ## A JVM-based front end
 
 Tree-sitter plus a hand-written resolver is near its ceiling for Java
-(95.9% of calls found) and far below it for Scala (38%), and every gap
+(95.9% of calls found) and far below it for Scala (50%), and every gap
 left needs types: generic inference, implicits, parameterless members,
 overload choice. The compilers already compute all of this. A front end
 on the JVM could use javac's Tree API / `JavacTask` with attribution for

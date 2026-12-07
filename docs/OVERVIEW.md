@@ -31,8 +31,9 @@ is open to a person at the same time, through a shell or Neo4j Browser.
   With class files merged in, calls are what the compiler emitted, and JDK and
   library types become nodes.
 - **Kotlin and Scala need bytecode.** From source the graph has roughly half
-  of the Kotlin calls and 38% of the Scala calls (matched by name; reads and
-  writes of Scala vals are better, 56% and 76% found on neo4j).
+  of the Kotlin calls and 50% of the Scala calls (matched by name or by a
+  declared receiver type; reads and writes of Scala vals are better, 55%
+  and 76% found on neo4j).
 
 ## Where it is weak
 
@@ -40,7 +41,7 @@ is open to a person at the same time, through a shell or Neo4j Browser.
 - **Memory:** the graph process holds the whole graph, about 2 GB for neo4j
   with bytecode; agent sessions share one.
 - **Accuracy from source:** Java misses about 6% of calls; Kotlin has about
-  half, Scala calls are matched by name only. Overloads share one node.
+  half, Scala has half of the calls (no type inference). Overloads share one node.
 - **Usefulness** is shown only on questions. On code changes agents did not
   use the graph; harder, exploring changes are untested.
 
