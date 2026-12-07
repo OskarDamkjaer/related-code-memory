@@ -17,6 +17,7 @@ Everything opens the store read-only, so the agent's MCP server, your shell and
 Neo4j Browser can all use the same graph at the same time. `index` builds a new
 store next to the old one and swaps it in; running MCP servers pick it up.
 """
+import argparse
 import json
 import os
 import shutil
@@ -156,8 +157,10 @@ def refresh_argv(repo, meta):
         argv.append('--no-git')
     if o.get('max_commits'):
         argv += ['--max-commits', str(o['max_commits'])]
-    if o.get('compact'):
-        argv.append('--compact')
+    if o.get('compact') is False:
+        argv.append('--no-compact')
+    if o.get('build'):
+        argv += ['--build', o['build']]
     if o.get('no_libs'):
         argv.append('--no-libs')
     if o.get('bytecode'):
@@ -206,6 +209,57 @@ def runtime_dir(base):
         rt = os.path.join(parent, key)
     os.makedirs(rt, mode=0o700, exist_ok=True)
     return rt
+
+
+def die_no_classes(repo):
+    hint = build_hint(repo)
+    die('no class files found (target/classes, build/classes, sbt target/scala-*). '
+        'The graph takes calls and types from the compiler, so build first'
+        + (f':\n  {hint}\nor let codegraph build, now and on every refresh:\n'
+           f'  codegraph index --build "{hint}"' if hint else '.')
+        + '\nor, for a graph from source parsing only (about 96% of Java calls, half of '
+          'Scala and Kotlin): codegraph index --no-bytecode')
+
+
+def jvm_sources(repo):
+    """Number of tracked Java, Kotlin and Scala files."""
+    r = subprocess.run(['git', 'ls-files', '*.java', '*.kt', '*.scala'], cwd=repo,
+                       capture_output=True, text=True)
+    return len(r.stdout.split()) if r.returncode == 0 else 0
+
+
+def build_hint(repo):
+    """The usual command that writes class files, by build tool."""
+    has = lambda f: os.path.exists(os.path.join(repo, f))
+    if has('pom.xml'):
+        return 'mvn -q -DskipTests test-compile'
+    if has('gradlew'):
+        return './gradlew testClasses'
+    if has('build.gradle') or has('build.gradle.kts'):
+        return 'gradle testClasses'
+    if has('build.sbt'):
+        return 'sbt Test/compile'
+    return ''
+
+
+def coverage_lines(meta):
+    """What `index` and `status` say about files without current class files."""
+    out = []
+    so = meta.get('bytecode_stale_files') or []
+    un = meta.get('bytecode_uncompiled_files') or []
+    if so:
+        out.append(f'{len(so)} source file(s) changed after their last build; their calls come '
+                   'from source parsing only')
+    if un:
+        mods = sorted({f.split('/src/')[0] if '/src/' in f else os.path.dirname(f) for f in un})
+        out.append(f'{len(un)} source file(s) have no class files (not built: '
+                   + ', '.join(mods[:8]) + (', ...' if len(mods) > 8 else '')
+                   + '); their calls come from source parsing only')
+    if out:
+        hint = ('codegraph refresh' if (meta.get('options') or {}).get('build')
+                else 'build, then codegraph refresh (or index once with --build CMD)')
+        out.append('For compiled edges: ' + hint)
+    return out
 
 
 def maven_libs(repo, base):
@@ -281,9 +335,13 @@ def cmd_index(argv):
                         help='index from source only, even if class files are there')
     ap.add_argument('--no-libs', action='store_true',
                     help='do not ask Maven for the dependency classpath (library types)')
-    ap.add_argument('--compact', action='store_true',
-                    help='delete the indexer database after the export (about 15x the '
-                         'graph on disk); the next refresh then indexes from scratch')
+    ap.add_argument('--no-compact', dest='compact', action='store_false',
+                    help='keep the indexer database (about 15x the graph on disk on neo4j) '
+                         'so the next refresh re-indexes only changed files')
+    ap.add_argument('--compact', dest='compact', action='store_true', help=argparse.SUPPRESS)
+    ap.add_argument('--build', metavar='CMD', default=None,
+                    help='build command run before indexing, and by refresh, so class '
+                         'files are current (for example "mvn -o -q test-compile")')
     ap.add_argument('--reuse-index', action='store_true',
                     help='skip the indexer run and re-export the existing index')
     a = ap.parse_args(argv)
@@ -312,6 +370,18 @@ def cmd_index(argv):
             json.dump({'ok': bool(done), 'at': time.time(),
                        'error': None if done else short_error(err)}, f)
     atexit.register(record)
+    if a.build:
+        log(f'building: {a.build}')
+        tb = time.time()
+        r = subprocess.run(a.build, shell=True, cwd=repo, capture_output=True, text=True)
+        if r.returncode != 0:
+            die('the build failed, so the graph was not rebuilt (the old one stays):\n'
+                + (r.stdout + r.stderr)[-3000:])
+        log(f'built in {time.time() - tb:.0f}s')
+    if a.bytecode is None and not a.reuse_index:
+        import cg_bytecode
+        if not cg_bytecode.discover(repo) and jvm_sources(repo):
+            die_no_classes(repo)       # before the indexer spends minutes
     snap = cg_stale.snapshot(repo)       # before the indexer reads the files
     ignore = os.path.join(p['base'], '.gitignore')
     if not os.path.exists(ignore):
@@ -370,9 +440,8 @@ def cmd_index(argv):
             die(f'found {len(bc)} jars / class directories, but `javap` is not on PATH.\n'
                 'Install a JDK, or index without bytecode: codegraph index --no-bytecode')
         log(f'bytecode: {len(bc)} jars / class directories')
-    elif a.bytecode is None:
-        log('no class files found (target/classes, build/classes). Build the project first '
-            '(mvn package, gradle assemble) for a complete graph; Kotlin and Scala need it.')
+    elif a.bytecode is None and jvm_sources(repo):
+        die_no_classes(repo)
     # The export builds millions of small objects that live until it ends, and the
     # cyclic collector rescans them again and again: on neo4j it cost about a third
     # of the export. Little of it forms cycles, so collect once afterwards instead.
@@ -418,7 +487,7 @@ def cmd_index(argv):
             'commit': snap['commit'], 'dirty': snap['dirty'],
             'options': {'no_git': a.no_git, 'max_commits': a.max_commits,
                         'min_cochange': a.min_cochange, 'mode': a.mode,
-                        'bytecode': a.bytecode, 'compact': a.compact,
+                        'bytecode': a.bytecode, 'compact': a.compact, 'build': a.build,
                         'no_libs': a.no_libs},
             'bytecode_inputs': len(bc), 'nodes': report.get('nodes'),
             'relationships': report.get('relationships'),
@@ -427,6 +496,7 @@ def cmd_index(argv):
             'timings': dict(timings, total_s=round(time.time() - t0, 1)),
             'export_stats': dict(ex.stats), 'git': not a.no_git,
             'bytecode_stale_files': getattr(ex, 'bytecode_stale_files', []),
+            'bytecode_uncompiled_files': getattr(ex, 'bytecode_uncompiled_files', []),
             'source_accuracy': getattr(ex, 'source_accuracy', {}),
             'strategy_accuracy': getattr(ex, 'strategy_accuracy', {})}
     with open(p['meta'], 'w') as f:
@@ -436,6 +506,8 @@ def cmd_index(argv):
         shutil.rmtree(p['cbm'], ignore_errors=True)
         shutil.rmtree(rt, ignore_errors=True)
     done.append(True)
+    for line in coverage_lines(meta):
+        log(line)
     log(f'done in {time.time()-t0:.0f}s: {meta["nodes"]} nodes, {meta["relationships"]} '
         f'relationships in {p["graph"]}')
     print(json.dumps({k: meta[k] for k in ('repo', 'commit', 'nodes', 'relationships',
@@ -493,11 +565,8 @@ def cmd_status(argv):
     if last and not last['ok']:
         print(f"the last index run failed ({time.strftime('%Y-%m-%d %H:%M', time.localtime(last['at']))}): "
               f"{last['error']}. The graph is from the run before.", file=sys.stderr)
-    so = meta.get('bytecode_stale_files') or []
-    if so:
-        print(f'{len(so)} source file(s) were newer than their class files at index time; '
-              'their calls come from source only. Build, then: codegraph refresh',
-              file=sys.stderr)
+    for line in coverage_lines(meta):
+        print(line, file=sys.stderr)
 
 
 def cmd_stats(argv):

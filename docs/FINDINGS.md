@@ -2027,7 +2027,8 @@ the second module's type keeps source edges only.
 
 ## Indexer cache on disk (2026-12-07)
 
-`codegraph index --compact` deletes `.codegraph/indexer` after the export
+`codegraph index --compact` (the default since later on 2026-12-07,
+`--no-compact` to keep it) deletes `.codegraph/indexer` after the export
 (1.1 GB on neo4j against 76 MB for the graph). `refresh` keeps the option,
 and each refresh is then a full index (46 s instead of 19 s on neo4j).
 Checked on a small fixture: index, refresh, no indexer directory left.
@@ -2166,6 +2167,20 @@ in four runs. A failing module hides errors in the modules after it, so the
 compile score undercounts; the "files right" column covers that. Building
 with `failOnError=false` leaves incomplete class files behind: rebuild the
 modules before indexing again. Harder task shapes are parked.
+
+## A build is required (2026-12-07)
+
+For trials: `index` stops when the repository has Java, Kotlin or Scala
+sources and no class files, before the indexer runs, and names the build
+command for Maven, Gradle or sbt. `--no-bytecode` is the explicit way to a
+source-only graph. `--build CMD` runs a build before indexing and is kept
+for `refresh` (and for the MCP server's own rebuilds); a failed build keeps
+the old graph. Besides files whose class files are older than the source,
+the merge now counts files with no class files at all (a module not built);
+`index` and `status` report both, by module, and answers that use such a
+file end with a `[source only]` note. Checked on a two-module fixture:
+refusal without class files, `--build`, an unbuilt module reported, an
+edit picked up as a compiled edge by `refresh`.
 
 ## Relate
 

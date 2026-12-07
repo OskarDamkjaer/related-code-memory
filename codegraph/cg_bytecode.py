@@ -908,6 +908,12 @@ def merge(ex, classes):
     for typ in ('INVOKES', 'CREATES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS', 'OVERRIDES'):
         idx[typ] = {(s, t): p for s, t, p in ex.rel_rows[typ]}
     compiled_nodes = {t for n, t in node_of.items() if not is_stale(n)}
+    # source files with types but no class file at all (a module that was not built)
+    have = {N[t][3] for t in node_of.values()}
+    ex.bytecode_uncompiled_files = sorted({
+        N[nid][3] for nid in kind if kind[nid] == 'type' and N[nid][3]
+        and N[nid][3].endswith(('.java', '.kt', '.scala')) and N[nid][3] not in have})
+    st['bytecode_uncompiled_files'] = len(ex.bytecode_uncompiled_files)
     ext_types, ext_methods = {}, {}
 
     def ext_type(n):

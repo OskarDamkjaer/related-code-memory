@@ -75,9 +75,12 @@ def source_only_note(meta, mentioned):
     come from source only. '' unless the answer uses one of them."""
     if not mentioned:
         return ''
-    return ('[source only] ' + ', '.join(mentioned[:12]) + ' changed after the last build, '
-            'so calls there come from source parsing, not from the class files. Build, then '
-            'refresh, for compiled edges.')
+    build = ((meta or {}).get('options') or {}).get('build')
+    return ('[source only] ' + ', '.join(mentioned[:12]) + ' had no current class files at '
+            'index time (changed after the last build, or not built), so calls there come '
+            'from source parsing and may miss or misname some. '
+            + ('`refresh` builds and re-indexes.' if build else
+               'Build, then refresh, for compiled edges.'))
 
 
 def describe(st, mentioned=None, refresh_hint=''):

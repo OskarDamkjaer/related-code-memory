@@ -77,17 +77,20 @@ symlink points into it.
 
 ```bash
 cd /path/to/your/repo   # e.g. a clone of neo4j/neo4j
-mvn -q -DskipTests package   # recommended: with class files the graph is complete
-codegraph index        # ~2 min for neo4j/neo4j (13k files, 71k commits)
+codegraph index --build "mvn -q -DskipTests test-compile"
+                       # builds, then indexes; ~2 min for neo4j/neo4j once built
+                       # (13k files, 71k commits). refresh builds again.
 codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
                        # and a "Code graph" section in CLAUDE.md
 ```
 
-Build before you index if you can. `codegraph index` picks up `target/classes`
-and `build/classes` by itself, and with them every call in the graph is one the
-compiler emitted, and JDK and library types become nodes. Without class files
-Java is about 94% complete, Kotlin about half and Scala calls about 40%. See
-[Bytecode](#bytecode-recommended).
+The graph needs a build. `codegraph index` picks up `target/classes`,
+`build/classes` and sbt's `target/scala-*` by itself, and with them every call
+in the graph is one the compiler emitted, and JDK and library types become
+nodes. Without class files it stops and names the build command;
+`--build CMD` runs that command before every index and refresh. A graph from
+source parsing only (`--no-bytecode`) has about 96% of Java calls, half of
+Kotlin's and Scala's. See [Bytecode](#bytecode).
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 
@@ -173,11 +176,11 @@ shell and Neo4j Browser open their own.
 git part has the same shape Relate's own `git-to-graph` importer writes
 (`Person.email`, `Commit.sha`, `File.path`, `CO_CHANGED.count`).
 
-## Bytecode (recommended)
+## Bytecode
 
 ```bash
-mvn -q -DskipTests package          # or gradle assemble: anything that leaves class files
-codegraph index                     # finds target/classes and build/classes by itself
+codegraph index --build "mvn -q -DskipTests test-compile"   # build, then index; refresh does both
+mvn -q -DskipTests test-compile && codegraph index          # or build yourself
 codegraph index --bytecode ~/jars   # or point it at jars / class directories
 codegraph index --no-bytecode       # source only, even if class files are there
 ```
@@ -208,8 +211,10 @@ gets what source parsing cannot give and grep cannot find:
 
 When a source file is newer than its class files (edited or pulled since the
 last build), codegraph leaves that file's compiled edges out and uses its
-source edges; `status` lists those files and answers that use them say so.
-Build, then refresh, to get them back.
+source edges. The same holds for a file with no class files at all (a module
+that was not built). `index` and `status` count both, and answers that use
+such a file end with a `[source only]` note. With `--build`, `refresh` builds
+first, so they come back; without it, build, then refresh.
 
 ## Staleness
 
@@ -225,9 +230,12 @@ was dirty, so codegraph knows exactly which source files differ now.
 - The MCP server starts a rebuild by itself when the checkout moves to another
   commit (pull, checkout, commit). `CODEGRAPH_AUTO_REFRESH=always` also
   rebuilds after uncommitted edits, `off` never does.
-- A rebuild is a full rebuild and takes as long as the first index (about 2 minutes
-  on neo4j without bytecode; javap adds to that only when class files changed,
-  its output is cached per jar or class directory).
+- A rebuild is a full rebuild and takes as long as the first index (about 3 minutes
+  on neo4j, plus the build when `--build` is set; javap output is cached per jar
+  or class directory). The indexer's own database is deleted after each index
+  (1.1 GB on neo4j); `--no-compact` keeps it, so a refresh re-indexes only
+  changed files (indexer step 19 s instead of 46 s on neo4j). Delta refresh is
+  parked.
 
 A runaway query cannot take the machine down: the graph process is capped at
 half of physical memory (`CODEGRAPH_QUERY_MEM_GB` to change it) and restarted

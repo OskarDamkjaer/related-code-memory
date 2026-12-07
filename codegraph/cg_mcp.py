@@ -601,7 +601,9 @@ class Tools:
         except Exception:  # noqa: BLE001 - never fail an answer over the staleness check
             return ''
         src_only = cg_stale.source_only_note(
-            self.meta(), [f for f in (self.meta().get('bytecode_stale_files') or []) if f in text])
+            self.meta(), [f for f in ((self.meta().get('bytecode_stale_files') or [])
+                                      + (self.meta().get('bytecode_uncompiled_files') or []))
+                          if f in text])
         failed = ''
         try:
             with open(os.path.join(self.p['base'], 'last_index.json')) as f:
