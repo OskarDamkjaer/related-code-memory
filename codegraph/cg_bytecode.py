@@ -976,7 +976,8 @@ def merge(ex, classes):
     # Class files older than the source file they were compiled from describe code that
     # is no longer there. Leave every class of such a file out, so the file falls back
     # to its source edges, and record it for `status` and the answers' notes.
-    stale_files, stale_outer = set(), set()
+    stale_files, stale_outer, newer_than_jar = set(), set(), set()
+    repo_abs = os.path.abspath(ex.repo) + os.sep
     for n, c in classes.items():
         mt = c.get('mtime')
         t = None if mt is None or RE_ANON.search(n) or '$$anon' in n else tnode(n)
@@ -988,8 +989,17 @@ def merge(ex, classes):
         except OSError:
             continue
         if src_mt > mt + 1:
+            d = c.get('dir') or ''
+            if d.endswith('.jar') and not os.path.abspath(d).startswith(repo_abs):
+                # a released jar from elsewhere: a checkout after the download makes
+                # every source file newer. It is taken to match the source as given
+                newer_than_jar.add(path)
+                continue
             stale_files.add(path)
             stale_outer.add(n.split('$', 1)[0])
+    if newer_than_jar:
+        log(f'{len(newer_than_jar)} source file(s) are newer than a jar from outside the '
+            'repository; such a jar is taken to match the checked-out source')
     if stale_outer:
         log(f'{len(stale_files)} source file(s) are newer than their class files; their '
             'compiled edges are left out (build, then refresh)')
@@ -1535,6 +1545,10 @@ def merge(ex, classes):
                             for s in classes[rc]['supers']:
                                 if s in node_of:
                                     put('CREATES', src, node_of[s], line)
+                                    if src is not None and src != node_of[s]:
+                                        # an anonymous subclass is no node: `hierarchy`
+                                        # lists these places instead
+                                        idx['CREATES'][(src, node_of[s])]['strategy'] = 'anonymous'
                                     ctor = methods_of[node_of[s]].get(simple(s).rstrip('$'))
                                     if ctor is not None:
                                         put('INVOKES', src, ctor, line, readable(rd, simple(s)))

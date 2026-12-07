@@ -1803,6 +1803,14 @@ class Tools:
         out.append(f'\nSubtypes / implementations ({len(rows) if len(rows) <= limit else str(limit) + "+"}):')
         if rows:
             out.append(table(cols, rows, limit, total_note=False))
+        cols, rows, _ = self.db.query('''
+            MATCH (c)-[r:CREATES {strategy:'anonymous'}]->(t:Type {fqn:$f})
+            RETURN c.fqn AS `in`, c.path + ':' + toString(r.line) AS at
+            ORDER BY at LIMIT $limit''', {'f': fqn, 'limit': limit + 1})
+        if rows:
+            out.append(f'\nAnonymous subclasses, written where they are created (not nodes; '
+                       f'from class files) ({len(rows) if len(rows) <= limit else str(limit) + "+"}):')
+            out.append(table(cols, rows, limit, total_note=False))
         return '\n'.join(out)
 
 
