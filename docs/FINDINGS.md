@@ -2704,6 +2704,119 @@ methods, not descriptors.
 - Which overload: a constructor injection or a reflective lookup of an
   overloaded name is on all overloads.
 
+## Hardening on larger repositories (2026-12-07)
+
+One pass, to find what breaks before other people try it. Everything here
+is from one run.
+
+### Repositories
+
+| repository | language | class files | nodes | relationships | index |
+|---|---|---|---|---|---|
+| neo4j (2994b43b, partly built) | Java, Scala | 298 class directories; 2,023 source files have none | 241,624 | 1,961,952 | 201 s |
+| Apache Pekko 1.1.3 | Scala, Java | 9 released jars as `--bytecode`, no build | 99,861 | 591,058 | 61 s |
+| Gatling 3.13.5 | Scala, Java | 12 released jars, no build | 17,092 | 91,522 | 8 s |
+| jackson-databind 2.18.2 | Java | built with Maven | 30,974 | 254,759 | 18 s |
+| play-samples | Java, Scala | a few samples built | | | |
+| spring-petclinic, spring-petclinic-rest | Java | built | | | |
+
+Times are on four cores in a container, with nothing else running. Released
+jars from Maven Central next to the source of the same tag work as class
+files: on Pekko 6,255 of 8,375 classes matched a source type. Tests and
+modules without a jar stay source-only. Three repositories could not be
+built here (guava wants a JDK 27 toolchain, jackson master wants snapshot
+parents, Pekko's sbt build wants a blocked repository), which is how the
+jar route came up.
+
+### Method
+
+1. A smoke script that calls every tool about 400 times per repository with
+   symbols picked from the graph, odd arguments included, and flags
+   exceptions, "internal error", empty answers for symbols that exist and
+   answers above 100,000 characters.
+2. 25 small questions over all the repositories (callers of one overload,
+   subtypes and where they are created, writers of a field, a call chain,
+   what a signature change touches, what a container injects), each given
+   to a headless agent (Sonnet) with the instruction to use the graph tools
+   first and to say when it fell back to grep. The transcripts were read
+   for wrong answers from the graph, for calls that failed, and for places
+   where the agent went to grep.
+
+### What it found, all fixed
+
+Crashes and failed calls:
+
+- `find`: an IndexError on substring and full-text matches of methods;
+  parentheses in the query broke the full-text search; a parameter list
+  was applied after the row limit; library members came before the
+  repository's own.
+- Agents write `query`, `name` or `target` for `symbol`, and `source` and
+  `target` for `from` and `to`. All accepted now.
+- An error that is not a wrong argument is written with its traceback to
+  `.codegraph/errors.log`. The shared server's bare "internal error" names
+  `server.log` and the memory setting.
+
+Wrong or missing edges:
+
+- neo4j, modules without class files: compiled code calling into them got
+  an external twin of a type the graph has, so `usages` on the source type
+  missed those callers. 56,686 such calls now land on the source type.
+  11,310 of them are the `apply` of a case class and are `CREATES` edges;
+  13,635 are other members the Scala compiler writes (`unapply`, `_1`,
+  `copy`, default arguments) and are counted, not linked; 281 name a
+  member the source does not have.
+- A Scala supertype the source parser resolved to the wrong type of the
+  same name: 150 `EXTENDS` and 31 `IMPLEMENTS` edges between compiled types
+  on neo4j that the class files do not have are dropped.
+- A chained Java call is recorded at the line its statement starts on, so
+  its argument count was not read and it pointed at every overload. On
+  Pekko 13 two-argument calls were listed as callers of a three-argument
+  overload.
+- A compiled Scala call to a method with a context bound or an implicit
+  parameter list (`def f[T: ClassTag](a: A)`) has one more parameter in
+  the class file than in the source and was put on every overload: both
+  `DynamicAccess.createInstanceFor` overloads showed the same 30 callers,
+  now 3 and 28.
+- One overload calling another in a file without class files had no edge
+  at all (caller and callee share a name): 843 such edges on Pekko, 263 on
+  jackson-databind.
+- A call between overloads made from inside a Scala lambda was dropped by
+  the merge.
+
+Answers that sent the agent to grep:
+
+- `(Class, String)` did not match `(Class[T], String)`; `Outer.Inner.X`
+  with its package did not find `Outer$.Inner.X`.
+- `usages` context for `f(a) { block }` in Scala showed a line inside the
+  block, since that is where the compiler puts the call.
+- `path` to a type ended at any of its methods and passed the place where
+  the type is created, which was the question. It ends there now.
+- Constructor overloads were not told apart in the field sections of
+  `usages`.
+- `impact` takes a symbol, not only a diff.
+- A guess by name with one candidate was labelled `suspected`; it is
+  `likely`.
+- Nested Scala type arguments printed cut (`Command[A]]`).
+
+### How the questions went
+
+Of the 25, the graph alone answered 11. In 9 the agent also read or
+grepped to confirm or to fill a gap that is fixed above. In 5 the graph
+could not answer:
+
+- callers in test code that has no class files, with overloads (Pekko,
+  twice): name matches only;
+- a Dagger module (Play sample): not supported, and the sample was not
+  built;
+- a Play route to its controller: the agent did not ask, and went to
+  `conf/routes`;
+- a reflective `getConstructor().newInstance()` at the end of a chain
+  (Gatling): the agent grepped for it;
+- a Spring Data repository has no implementation in the repository, which
+  the agent said from its own knowledge.
+
+Open points from this pass are in TODO, "After the hardening pass".
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so

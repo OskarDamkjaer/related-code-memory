@@ -2588,6 +2588,7 @@ class Exporter:
         rows = self.rel_rows['INVOKES']
         of = {i: old for old, ids in split.items() for i in ids}
         has = {s for s, t, p in rows if s in of and of.get(t) == of[s]}
+        compiled = {s for s, t, p in rows if p.get('origin') in ('both', 'bytecode')}
         for old, ids in split.items():
             fp = N[ids[0]][3]
             par = self.parent.get(ids[0])
@@ -2606,13 +2607,54 @@ class Exporter:
                     tt = [j for j in ids if j != i and any(takes(j, n) for n in ns)]
                     for j in tt:
                         q = {'line': ln, 'confidence': 0.9, 'strategy': 'this_call'}
-                        if self.bytecode:
+                        if i in compiled:     # in the class file, yet not this call
                             q['origin'] = 'source'
                         if len(tt) > 1:
                             q['candidates'] = len(tt)
                         rows.append((i, j, q))
                     st['split_this_calls_source'] += bool(tt)
                     break
+        # one overload calling another (`def f(a) = f(a, default)`): caller and callee have
+        # one name, and source parsing gives no edge for it. Read from the source where
+        # the bytecode merge gave none.
+        has = {s for s, t, p in rows if s in of and of.get(t) == of[s]}
+        for old, ids in split.items():
+            fp = N[ids[0]][3]
+            par = self.parent.get(ids[0])
+            if not fp.endswith(('.java', '.scala')) or (par is not None
+                                                        and N[par][1] == N[ids[0]][1]):
+                continue
+            name = N[ids[0]][1]
+            if not re.fullmatch(r'[\w$]+', name or ''):
+                continue
+            src = self.lines_of(fp)
+            call = re.compile(r'(?<![\w$.])(?:this\s*\.\s*)?' + re.escape(name)
+                              + r'\s*(?:\[[^\]()]*\])?\s*\(')
+            for i in ids:
+                if i in has:
+                    continue
+                scala = fp.endswith('.scala')
+                for ln in range(info[i][2] + (0 if scala else 1),
+                                min(info[i][3], len(src)) + 1):
+                    # the declaration itself is not a call: `def f(a: A) = f(a, 1)`
+                    first = re.sub(r'\bdef\s+' + re.escape(name) + r'(?![\w$])', 'def _',
+                                   src[ln - 1])
+                    if not call.search(first) or re.match(r'\s*(//|\*|/\*)', first):
+                        continue
+                    text = re.sub(r'\[[^\]()]*\](?=\s*\()', '',
+                                  '\n'.join([first] + src[ln:ln + 60]), 1)
+                    ns = java_call_argcs(text.split('\n'), 1, name)
+                    tt = [j for j in ids if j != i and any(takes(j, n) for n in ns)]
+                    if not tt and fp.endswith('.scala') and not any(takes(i, n) for n in ns):
+                        tt = [j for j in ids if j != i]   # several parameter lists, defaults
+                    for j in tt:
+                        q = {'line': ln, 'confidence': 0.8, 'strategy': 'overload_call'}
+                        if i in compiled:     # in the class file, yet not this call
+                            q['origin'] = 'source'
+                        if len(tt) > 1:
+                            q['candidates'] = len(tt)
+                        rows.append((i, j, q))
+                    st['split_overload_calls_source'] += bool(tt)
 
     def source_overloads(self):
         """Java overloads from source, for the method nodes that still stand for several
@@ -3004,7 +3046,13 @@ def norm_type(t, outer=False):
     dims = ''
     while t.endswith('[]'):
         t, dims = t[:-2], dims + '[]'
-    return (t if outer else t.rsplit('.', 1)[-1]) + dims
+    if not outer:
+        # the package or outer type of the head only: ServiceKey[a.Command[A]] keeps its
+        # brackets whole (Scala writes type arguments in [])
+        m = re.search(r'[\[(=]', t)
+        cut = m.start() if m else len(t)
+        t = t[:cut].rsplit('.', 1)[-1] + t[cut:]
+    return t + dims
 
 
 def java_decl_return(src, line, name, end=None):

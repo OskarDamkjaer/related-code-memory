@@ -1498,7 +1498,7 @@ def merge(ex, classes):
                         # one overload delegating to another, or recursion: a call
                         # the single Method node would otherwise hide
                         put('INVOKES', src, callee, line, readable(rd, rn), rc,
-                            loop=rn == name)      # recursion too
+                            loop=True)    # recursion too; `name` may be a lambda's
                     elif op is not None:                          # property accessor
                         if kind.get(src) == 'method':
                             put(op, src, callee, line)

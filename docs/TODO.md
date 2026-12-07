@@ -102,10 +102,14 @@ per overload"), on the assumption that class files are there. Left:
   drop the edge when no declaration takes that number of parameters, and
   read 20 of the rest.
 - **Calls the compiler does not have** point at every overload that fits
-  (3,906 call sites on neo4j, all `origin` `source` or empty). Fine while
-  class files are the rule. If files edited since the build turn out to
-  matter in agent runs, the indexer's resolver knows the argument types
-  and could report the declaration it picked.
+  (3,906 call sites on neo4j, all `origin` `source` or empty). A Java call
+  is bound by its argument count; a Scala call is not (10,065 call sites
+  on Pekko with released jars, where tests have no class files; FINDINGS,
+  "Hardening on larger repositories"). It did matter there: an agent got
+  name matches for the wrong overload twice. First step: count arguments
+  at Scala call sites too, and only rule out overloads that take fewer
+  parameters than the call writes (defaults and several parameter lists
+  make the rest unsafe).
 - **Small:** `this(...)` in Kotlin and Scala is an edge only with class
   files; a Scala parameter list of implicits counts in `params` and
   `arity`, so `args` on `usages` counts more than the call writes; a
@@ -159,3 +163,40 @@ Open:
 
 First step: the hook hint and the instruction sentence, then the three
 questions, one run each with and without.
+
+## 6. After the hardening pass
+
+Cost: each a few hours unless said.
+
+What we know: FINDINGS, "Hardening on larger repositories" (2026-12-07,
+one run). What it left:
+
+- **Two types with one fully qualified name** (sub-projects of one
+  checkout; 61 names in play-samples). `usages` and `hierarchy` take the
+  first and say nothing, and subtypes of both are mixed. First step: say
+  so in the answer and list the paths; then accept a path as part of the
+  symbol.
+- **Injection edges need class files.** In a repository that is not built
+  there are none, and nothing in the answer says why. First step: when
+  `usages` on a type finds no injection edges and the file has no class
+  files, say so. Dagger (`@Module`, `@Provides`, `@Component`) is not read
+  at all; one Play sample has it.
+- **A caller listed twice** for a call inside a Scala closure: once as the
+  method and once as the class (seen on Gatling, `Injector` and
+  `Injector.init`). First step: find which stage attributes the lambda to
+  the class.
+- **No `module` on sbt repositories:** the column is empty on Pekko and
+  Gatling. First step: take the top-level directory that holds `src/`.
+- **Play routes** are not asked for by the agent. Check what `conf/routes`
+  gives in the graph on a built sample before changing anything.
+- **Partly built repositories** work, with source-only answers marked. A
+  full build is still the difference between certain and "verify this";
+  the index prints which modules have no class files.
+- **`--reuse-index`** fails with "indexer produced no database". Not looked
+  into.
+- **Memory.** With `CODEGRAPH_QUERY_MEM_GB=2` the shared server could not
+  start a worker on neo4j. The default (half of RAM, at least 4 GB) was
+  fine in a 4-core container. Not tried: two large repositories served at
+  once on a laptop.
+- **Not covered:** Kotlin, Gradle on a large repository, delta refresh
+  after these changes on anything but the unit fixture.

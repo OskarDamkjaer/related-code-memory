@@ -127,6 +127,11 @@ them. Numbers are in FINDINGS, "Guesses, and a comparison with grep".
 The `schema` tool prints the full description. The git part has the shape
 of Relate's own `git-to-graph` importer.
 
+`path` takes methods or types. A type as the target is reached at any of
+its methods or where it is created. `impact` takes a diff, or a `symbol`
+for "what if this changed". A tool error that is not a wrong argument is
+written with its traceback to `.codegraph/errors.log`.
+
 `codegraph query "..."` runs any read-only statement.
 
 ## `usages`: call sites with their source
@@ -201,9 +206,11 @@ All optional.
   `build/generated`, but that is checked on a small fixture only. Kotlin
   and Scala rely on class files.
 - Overloads of one method share `fqn`; `params` and `sig` tell them
-  apart, and tools take `Type.name(int, String)`. A call the compiler does
-  not have, from code without class files or edited since the build, has
-  an edge to every overload it fits (`INVOKES.candidates`). JDK and
+  apart, and tools take `Type.name(int, String)`, with or without type
+  arguments. A call the compiler does not have, from code without class
+  files or edited since the build, has an edge to every overload it fits
+  (`INVOKES.candidates`): by argument count in Java, every overload in
+  Scala. JDK and
   library methods are one node per name, with `INVOKES.overloads` on the
   call.
 - Reflection and dependency injection are edges only where the code names
