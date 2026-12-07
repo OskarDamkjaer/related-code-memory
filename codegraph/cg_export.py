@@ -1456,6 +1456,13 @@ class Exporter:
                 bases = [b for clause in bases for b in scala_bases(clause)]
             for b in dict.fromkeys(bases):
                 b = re.sub(r'<.*', '', b).strip()
+                if fi.lang == 'Kotlin' and re.fullmatch(r'[a-z]\w*', b) and N[nid][4]:
+                    # `class A : okhttp3.Authenticator` arrives as `okhttp3`
+                    at = N[nid][4]
+                    head = ' '.join(self.lines_of(N[nid][3])[at - 1:at + 5])
+                    m = re.search(r'[:,]\s*(' + re.escape(b) + r'(?:\.\w+)+)', head)
+                    if m:
+                        b = m.group(1)
                 simple = b.rsplit('.', 1)[-1]
                 if not simple or simple in have[nid]:
                     continue
@@ -2427,7 +2434,7 @@ class Exporter:
         st['overloaded_methods'] = len(self.decls)
 
     def lines_of(self, path):
-        texts = self._texts
+        texts = self.__dict__.setdefault("_texts", {})
         if path not in texts:
             try:
                 with open(os.path.join(self.repo, path), encoding='utf-8',

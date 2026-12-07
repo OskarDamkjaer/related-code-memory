@@ -51,6 +51,14 @@ def erased(params):
         prev, params = params, re.sub(r'<[^<>]*>|\[[^\[\]]+\]', '', params)
     return re.sub(r'[\w$]+\.', '', params).replace(' ', '')
 
+
+def fits_type_variables(want, have):
+    """Whether the parameter list `want` is `have` with something in place of its type
+    variables (T, K, V1): what a caller sees of a generic method."""
+    w, h = erased(want).strip('()').split(','), erased(have).strip('()').split(',')
+    return len(w) == len(h) and any(re.fullmatch(r'[A-Z]\d?', y) for y in h) \
+        and all(x == y or re.fullmatch(r'[A-Z]\d?', y) for x, y in zip(w, h))
+
 SUSPECT_INLINE = 5      # guesses shared by more members than this are counted, not listed
 
 SCHEMA = """\
@@ -1077,6 +1085,13 @@ class Tools:
         want = symbol_params(sym)
         if want is not None and any(r[6] is not None for r in rows) \
                 and not any(r[6] == want or erased(r[6] or '') == erased(want) for r in rows):
+            # (SerializerProvider, Object) for a declared (SerializerProvider, T)
+            loose = [r for r in rows if r[6] is not None and fits_type_variables(want, r[6])]
+            if loose:
+                rows, want = loose, loose[0][6]
+                sym = sym.split('(')[0] + want
+        if want is not None and any(r[6] is not None for r in rows) \
+                and not any(r[6] == want or erased(r[6] or '') == erased(want) for r in rows):
             return None, (f'No overload of {sym.split("(")[0]} takes {want}. The graph has:\n'
                           + self.fmt_candidates(rows))
         if len(rows) > 1:
@@ -1195,6 +1210,17 @@ class Tools:
         row, err = self.pick(sym, ('Type',))       # a type name also names its constructor
         if err:
             row, err = self.pick(sym, ('Method',))
+        if err and err.startswith('No symbol') and '.' in sym:
+            # Type.member where a supertype of Type declares the member
+            owner, member = sym.split('(')[0].replace('#', '.').rsplit('.', 1)
+            trow, _ = self.pick(owner, ('Type',))
+            if trow:
+                _, rows, _ = self.db.query(
+                    'MATCH p = (t:Type {fqn:$t})-[:EXTENDS|IMPLEMENTS]->+(s:Type)'
+                    '-[:DECLARES]->(m:Method {name:$n}) RETURN m.fqn ORDER BY length(p) LIMIT 1',
+                    {'t': trow[1], 'n': member})
+                if rows:
+                    row, err = self.pick(rows[0][0], ('Method',))
         if err:
             return None, None, err
         labels, fqn, path, line, sig, _ = row[:6]
@@ -1704,6 +1730,7 @@ class Tools:
                 MATCH (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-+(s:Type)
                 RETURN DISTINCT s.fqn AS type, s.artifact AS module,
                        s.path + ':' + toString(s.startLine) AS at ORDER BY type LIMIT $limit''')
+            out += self.anonymous_subclasses(fqn, limit)
             section('Dependent types', f'''
                 MATCH (c:Type)-[d:DEPENDS_ON]->(t:Type {{fqn:$f}}) WHERE true {tf}
                 RETURN c.fqn AS type, c.artifact AS module, d.weight AS refs, c.path AS path
@@ -1777,6 +1804,22 @@ class Tools:
                        collect(DISTINCT p.fqn)[..5] AS wired_to LIMIT $limit''')
         return '\n'.join(out)
 
+    def anonymous_subclasses(self, fqn, limit):
+        """Places that create an anonymous subclass of the type or of one of its subtypes
+        (`new T() { }`, `object : T`, `new C with T`): they are not nodes."""
+        _, subs, _ = self.db.query(
+            'MATCH (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-*(s:Type) RETURN DISTINCT s.fqn',
+            {'f': fqn})
+        cols, rows, _ = self.db.query('''
+            MATCH (c)-[r:CREATES {strategy:'anonymous'}]->(s:Type) WHERE s.fqn IN $subs
+            RETURN DISTINCT s.fqn AS `of`, c.fqn AS `in`, c.path + ':' + toString(r.line) AS at
+            ORDER BY at LIMIT $limit''', {'subs': [r[0] for r in subs], 'limit': limit + 1})
+        if not rows:
+            return []
+        return [f'\nAnonymous subclasses, written where they are created (not nodes; from '
+                f'class files) ({len(rows) if len(rows) <= limit else str(limit) + "+"}):',
+                table(cols, rows, limit, total_note=False)]
+
     def hierarchy(self, a):
         limit = int(a.get('limit') or 100)
         row, err = self.pick(arg(a, 'type'), ('Type',))
@@ -1803,14 +1846,7 @@ class Tools:
         out.append(f'\nSubtypes / implementations ({len(rows) if len(rows) <= limit else str(limit) + "+"}):')
         if rows:
             out.append(table(cols, rows, limit, total_note=False))
-        cols, rows, _ = self.db.query('''
-            MATCH (c)-[r:CREATES {strategy:'anonymous'}]->(t:Type {fqn:$f})
-            RETURN c.fqn AS `in`, c.path + ':' + toString(r.line) AS at
-            ORDER BY at LIMIT $limit''', {'f': fqn, 'limit': limit + 1})
-        if rows:
-            out.append(f'\nAnonymous subclasses, written where they are created (not nodes; '
-                       f'from class files) ({len(rows) if len(rows) <= limit else str(limit) + "+"}):')
-            out.append(table(cols, rows, limit, total_note=False))
+        out += self.anonymous_subclasses(fqn, limit)
         return '\n'.join(out)
 
 
