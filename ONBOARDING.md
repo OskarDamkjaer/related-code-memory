@@ -78,8 +78,8 @@ tree at index time.
   repository. It runs in the background, and by itself when the
   checkout moves to another commit.
 - Java with Maven or Gradle is the tested case. Kotlin and Scala work
-  only as far as their build succeeds. With Gradle there are no library
-  types and no `build/generated` sources.
+  only as far as their build succeeds. Gradle is supported but barely
+  tried.
 - No reflection and no dependency injection: a call made through either is
   not in the graph.
 - The graph process holds the whole graph in memory: gigabytes for a very

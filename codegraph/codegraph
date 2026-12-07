@@ -262,56 +262,115 @@ def coverage_lines(meta):
     return out
 
 
-def maven_libs(repo, base):
-    """Types of the jars a Maven build depends on, {type: [kind, supertypes]}, so that
-    `hierarchy` and `usages` of a library type work. The classpath comes from
-    `mvn dependency:build-classpath`, cached until a pom.xml changes."""
-    if not os.path.exists(os.path.join(repo, 'pom.xml')) or not shutil.which('mvn'):
-        return {}
-    poms = []
+GRADLE_INIT = """
+allprojects {
+    tasks.register('codegraphClasspath') {
+        doLast {
+            ['testRuntimeClasspath', 'runtimeClasspath'].each { n ->
+                def c = project.configurations.findByName(n)
+                if (c != null && c.canBeResolved) {
+                    try {
+                        c.resolve().each { f -> println('CODEGRAPH-CP ' + f.absolutePath) }
+                    } catch (Exception e) {
+                        println('CODEGRAPH-ERR ' + project.path + ' ' + n)
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+
+
+def build_files(repo, names):
+    out = []
     for d, dirs, fs in os.walk(repo):
-        dirs[:] = [x for x in dirs if not x.startswith('.') and x not in ('target', 'src',
-                                                                        'node_modules')]
-        if 'pom.xml' in fs:
-            poms.append(os.path.join(d, 'pom.xml'))
-    stamp = ';'.join(f'{q}:{int(os.stat(q).st_mtime)}' for q in sorted(poms))
-    cf = os.path.join(base, 'maven-classpath.json')
-    jars = None
+        dirs[:] = [x for x in dirs if not x.startswith('.') and x not in (
+            'target', 'build', 'src', 'node_modules')]
+        out += [os.path.join(d, n) for n in names if n in fs]
+    return out
+
+
+def classpath_jars(repo, base, name, files, ask):
+    """Jars from ask(), cached in base/<name>-classpath.json until a build file changes."""
+    stamp = ';'.join(f'{q}:{int(os.stat(q).st_mtime)}' for q in sorted(files))
+    cf = os.path.join(base, f'{name}-classpath.json')
     try:
         with open(cf) as f:
             c = json.load(f)
         if c.get('stamp') == stamp:
-            jars = c['jars']
+            return c['jars']
     except (OSError, ValueError, KeyError):
         pass
-    if jars is None:
-        log('--libs: mvn dependency:build-classpath (writes target/codegraph.cp in each module)')
-        t = time.time()
-        r = subprocess.run(['mvn', '-q', '-B', '-o', 'dependency:build-classpath',
-                            '-Dmdep.includeScope=test', '-Dmdep.outputFile=target/codegraph.cp',
-                            '-Dmaven.main.skip', '-Dmaven.test.skip'],
+    t = time.time()
+    jars, ok = ask()
+    jars = sorted(jars)
+    if ok:
+        log(f'{name} classpath: {len(jars)} jars in {time.time() - t:.0f}s')
+    else:
+        log(f'{name} classpath failed' + (
+            f' (classpath of {len(jars)} jars from the modules that worked)' if jars else
+            ': no library types (--no-libs to skip)'))
+    with open(cf, 'w') as f:
+        json.dump({'stamp': stamp, 'jars': jars, 'ok': ok}, f)
+    return jars
+
+
+def maven_classpath(repo, poms):
+    log('--libs: mvn dependency:build-classpath (writes target/codegraph.cp in each module)')
+    r = subprocess.run(['mvn', '-q', '-B', '-o', 'dependency:build-classpath',
+                        '-Dmdep.includeScope=test', '-Dmdep.outputFile=target/codegraph.cp',
+                        '-Dmaven.main.skip', '-Dmaven.test.skip'],
+                       cwd=repo, capture_output=True, text=True)
+    if r.returncode != 0:          # offline first; online when something is missing
+        r = subprocess.run(['mvn', '-q', '-B', 'dependency:build-classpath',
+                            '-Dmdep.includeScope=test',
+                            '-Dmdep.outputFile=target/codegraph.cp'],
                            cwd=repo, capture_output=True, text=True)
-        if r.returncode != 0:          # offline first; online when something is missing
-            r = subprocess.run(['mvn', '-q', '-B', 'dependency:build-classpath',
-                                '-Dmdep.includeScope=test',
-                                '-Dmdep.outputFile=target/codegraph.cp'],
-                               cwd=repo, capture_output=True, text=True)
-        jars = set()
-        for q in poms:
-            try:
-                with open(os.path.join(os.path.dirname(q), 'target', 'codegraph.cp')) as f:
-                    jars |= {j for j in f.read().strip().split(os.pathsep) if j.endswith('.jar')}
-            except OSError:
-                pass
-        jars = sorted(jars)
-        if r.returncode != 0:
-            log('mvn dependency:build-classpath failed' + (
-                f' (classpath of {len(jars)} jars from the modules that worked)' if jars else
-                ': no library types (--no-libs to skip)'))
-        else:
-            log(f'maven classpath: {len(jars)} jars in {time.time() - t:.0f}s')
-        with open(cf, 'w') as f:
-            json.dump({'stamp': stamp, 'jars': jars, 'ok': r.returncode == 0}, f)
+    jars = set()
+    for q in poms:
+        try:
+            with open(os.path.join(os.path.dirname(q), 'target', 'codegraph.cp')) as f:
+                jars |= {j for j in f.read().strip().split(os.pathsep) if j.endswith('.jar')}
+        except OSError:
+            pass
+    return jars, r.returncode == 0
+
+
+def gradle_classpath(repo, base):
+    gw = os.path.join(repo, 'gradlew')
+    cmd = [gw] if os.access(gw, os.X_OK) else ['gradle']
+    init = os.path.join(base, 'codegraph-classpath.gradle')
+    with open(init, 'w') as f:
+        f.write(GRADLE_INIT)
+    log('--libs: gradle codegraphClasspath (an init script; the build files are not changed)')
+    args = cmd + ['-q', '--console=plain', '--init-script', init, 'codegraphClasspath']
+    r = subprocess.run(args + ['--offline'], cwd=repo, capture_output=True, text=True)
+    if r.returncode != 0:          # offline first; online when something is missing
+        r = subprocess.run(args, cwd=repo, capture_output=True, text=True)
+    jars = {ln[13:].strip() for ln in r.stdout.splitlines()
+            if ln.startswith('CODEGRAPH-CP ') and ln.rstrip().endswith('.jar')}
+    errs = [ln for ln in r.stdout.splitlines() if ln.startswith('CODEGRAPH-ERR ')]
+    return jars, r.returncode == 0 and not errs
+
+
+def build_libs(repo, base):
+    """Types of the jars a Maven or Gradle build depends on, {type: [kind, supertypes]},
+    so that `hierarchy` and `usages` of a library type work. The classpath comes from
+    the build tool, cached until a build file changes."""
+    has = lambda f: os.path.exists(os.path.join(repo, f))
+    if has('pom.xml') and shutil.which('mvn'):
+        poms = build_files(repo, ['pom.xml'])
+        jars = classpath_jars(repo, base, 'maven', poms, lambda: maven_classpath(repo, poms))
+    elif (has('build.gradle') or has('build.gradle.kts') or has('settings.gradle')
+          or has('settings.gradle.kts')) and (has('gradlew') or shutil.which('gradle')):
+        files = build_files(repo, ['build.gradle', 'build.gradle.kts', 'settings.gradle',
+                                   'settings.gradle.kts', 'gradle.properties',
+                                   'libs.versions.toml'])
+        jars = classpath_jars(repo, base, 'gradle', files, lambda: gradle_classpath(repo, base))
+    else:
+        log('--libs: no Maven or Gradle build (or the tool is not on PATH); no library types')
+        return {}
     import cg_bytecode
     return cg_bytecode.lib_types(jars, os.path.join(base, 'bytecode-cache', 'libs'))
 
@@ -335,9 +394,10 @@ def cmd_index(argv):
     bgroup.add_argument('--no-bytecode', action='store_true',
                         help='index from source only, even if class files are there')
     ap.add_argument('--libs', action='store_true',
-                    help='library types: ask Maven for the dependency classpath (runs '
+                    help='library types: ask Maven or Gradle for the dependency classpath (Maven: '
                          '`mvn dependency:build-classpath`, writes target/codegraph.cp in each '
-                         'module, may download) and read the jars\' class headers')
+                         'module; Gradle: an init script; may download) and read the jars\' '
+                         'class headers')
     ap.add_argument('--no-libs', dest='libs', action='store_false', help=argparse.SUPPRESS)
     ap.add_argument('--no-compact', dest='compact', action='store_false',
                     help='keep the indexer database (about 15x the graph on disk on neo4j) '
@@ -449,9 +509,7 @@ def cmd_index(argv):
     # The export builds millions of small objects that live until it ends, and the
     # cyclic collector rescans them again and again: on neo4j it cost about a third
     # of the export. Little of it forms cycles, so collect once afterwards instead.
-    libs = maven_libs(repo, p['base']) if a.libs and bc else {}
-    if a.libs and not os.path.exists(os.path.join(repo, 'pom.xml')):
-        log('--libs: only Maven builds are supported; no library types')
+    libs = build_libs(repo, p['base']) if a.libs and bc else {}
     import gc
     gc.disable()
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,

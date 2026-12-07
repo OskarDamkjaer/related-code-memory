@@ -2141,6 +2141,24 @@ neo4j at HEAD, one run each, calls found / confirmed against the compiler:
   `mvn dependency:build-classpath` and writes `target/codegraph.cp` in each
   module; `refresh` keeps the option.
 
+### Gradle: generated sources and library types (2026-12-07)
+
+The walk now treats a Gradle `build/` like a Maven `target/`: a `build/`
+that holds `generated` is walked, and in it only `generated`. `--libs` on a
+Gradle build (no `pom.xml`, a `build.gradle[.kts]` or `settings.gradle[.kts]`)
+runs `./gradlew` (or `gradle`) with an init script that adds a task printing
+each project's `testRuntimeClasspath` and `runtimeClasspath`; the build files
+are not changed. Offline first, online if that fails, cached until a build
+file (including `gradle.properties` and `libs.versions.toml`) changes. The
+jars go through the same javap cache as Maven's.
+
+Checked on one fixture (Gradle 8.14, one module, Guava): a class in
+`build/generated/sources/...` is indexed and the call to it confirmed by the
+compiler, a file in `build/tmp` is not; 6 jars, 1,913 library types, the
+Gradle call took 1 s with a warm daemon. Not run on a real Gradle project.
+Open: a `build/generated` in a non-JVM repository is now walked too; older
+Gradle versions with other configuration names are untested.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
@@ -2327,7 +2345,8 @@ As of 2026-12-07. Numbers are in the sections named.
 - Scala and Kotlin from source alone have about half the calls ("Kotlin
   and Scala", "Scala calls from source"). The build requirement covers it.
 - No reflection or dependency injection beyond service loading.
-- Gradle: no library types and no `build/generated` sources.
+- Gradle: generated sources and `--libs` are checked on one fixture, not
+  on a real project ("Gradle: generated sources and library types").
 - Class files are assumed to match the checked-out source; only "older
   than the source file" is detected. Kotlin inline calls inside coroutines
   stay unconfirmed.
@@ -2344,3 +2363,4 @@ The graph accuracy check alone:
 ```bash
 python3 codegraph/eval/bytecode.py JARS_DIR REPO/.codegraph/graph --repo REPO --out report.json
 ```
+

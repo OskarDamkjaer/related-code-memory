@@ -11,7 +11,7 @@ describes behaviour and leaves out measurements; those are in
 codegraph index --build "mvn -q -DskipTests test-compile"   # build, then index; refresh does both
 codegraph index                     # you built already: finds the class files by itself
 codegraph index --bytecode ~/jars   # or point it at jars or class directories
-codegraph index --libs              # Maven: also the types of the dependency jars (runs mvn)
+codegraph index --libs              # also the types of the dependency jars (runs mvn or gradle)
 codegraph index --no-bytecode       # source parsing only, on purpose
 codegraph index --no-compact        # keep the indexer's database for faster refreshes
 ```
@@ -132,8 +132,9 @@ All optional.
 
 ## Limits
 
-- Tested on Java with Maven. Gradle builds work, without library types and
-  without `build/generated` sources. Kotlin and Scala rely on class files.
+- Tested on Java with Maven. Gradle builds work, including `--libs` and
+  `build/generated`, but that is checked on a small fixture only. Kotlin
+  and Scala rely on class files.
 - Overloaded methods are one `:Method` node.
 - No reflection and no dependency injection, apart from `ServiceLoader`
   (`PROVIDED_BY`).

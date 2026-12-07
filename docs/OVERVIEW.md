@@ -60,8 +60,8 @@ FINDINGS says how many.
 - **Refresh** is a full rebuild, build included. Answers come from the old
   graph, with a note, until the new one is swapped in.
 - **Memory.** The graph process holds the whole graph.
-- **Coverage.** Overloads share one node. Gradle gets no library types and
-  no generated sources. No reflection, no dependency injection.
+- **Coverage.** Overloads share one node. No reflection, no dependency
+  injection. Gradle support is checked on a small fixture only.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user.
 

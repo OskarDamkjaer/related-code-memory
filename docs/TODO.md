@@ -28,7 +28,7 @@ Run once on 2026-12-07 by a subagent in this container, on apache/commons-cli
 out and are fixed in the guide. Not covered by that run: the agent restart
 in step 5 (checked over stdio instead), the real `~/.claude/CLAUDE.md`, an
 agent other than Claude Code, a clean machine (Relate was installed
-already), macOS, Gradle. The install still builds the indexer from C; a
+already), macOS, a Gradle project. The install still builds the indexer from C; a
 prebuilt binary per platform would remove the largest step.
 
 First step: one person runs the guide on their own machine and repository,
@@ -94,3 +94,19 @@ First step: the indexer entry point for Java and `context` in `usages`,
 then rerun the commons-cli task from the onboarding run and one task with
 a name declared in several types, and read in the transcripts whether the
 grep after `usages` goes away.
+
+## 5. Semantic entry points (graph RAG)
+
+Cost: one session for a first test.
+
+What we know: agents find symbols by name with grep and the `code_names`
+full-text index. Embeddings would help on vague questions whose words are
+not in the names ("where is retry with backoff handled"). The upstream
+indexer writes `node_vectors` and `token_vectors`; what they hold is not
+checked. Relate has vector indexes. The graph part would be: vector hit as
+entry point, then expand along calls, supertypes and co-changes for context.
+
+First step: a small local embedding model over names plus doc comments only
+(not method bodies), on one repository, scored on a handful of vague
+questions against full-text over the same text. Worth more only if it finds
+the right symbol in the top 10 where full-text does not.
