@@ -32,6 +32,11 @@ in order, one at a time.
 - Write problems down as they happen, with the command and the message.
   Step 8 hands them back. This guide has not been run on a clean machine
   yet, so expect some.
+- The person may be running any coding agent. Where this guide names
+  something of Claude Code (`.mcp.json`, `~/.claude/CLAUDE.md`,
+  `~/.claude/projects/`, subagents), use the equivalent of the agent you
+  are, and tell the person which file or feature you used instead. If your
+  agent has no equivalent, say so and write it down as a problem.
 - Do not edit their repository outside what a step says. Do not commit to
   their branches or push anything.
 - If a step fails and you cannot fix it in two or three attempts, stop,
@@ -217,6 +222,10 @@ This writes `.mcp.json` into their repository, which is what makes Claude
 Code start the codegraph MCP server. `--no-instructions` leaves their
 CLAUDE.md alone; the instruction is handled in step 7.
 
+If you are another agent: register an MCP server over stdio in your own
+configuration instead, command `codegraph`, arguments
+`["mcp", "<repository path>"]`, and skip the `.mcp.json` checks below.
+
 Check `git status --short`. If `.mcp.json` shows as untracked, offer to add
 it to `.git/info/exclude` so it stays out of their commits. If it shows as
 modified (the repository already tracks one), tell them, and let them
@@ -231,9 +240,6 @@ then tell them:
 After the restart: read the state file, then call the `schema` tool once. If
 you have no codegraph tools, the server did not start: check `.mcp.json`,
 run `codegraph mcp` by hand to see its error, and report.
-
-For an agent that is not Claude Code: the server is command `codegraph`,
-arguments `["mcp", "<repository path>"]`.
 
 ## Step 6/8: Verify with a real task
 
@@ -253,7 +259,9 @@ count of `.codegraph/usage.jsonl` (zero if it is not there).
 
 **Run A, with the graph.** For a change: create branch
 `codegraph-trial/graph` from the base in the main checkout. Start a
-subagent with the task, word for word as they gave it, plus this line:
+subagent (or the equivalent in your agent: a second session or a headless
+run; if there is none, do the run yourself and say so) with the task, word
+for word as they gave it, plus this line:
 
 > Prefer using codegraph over grep, awk, etc for code exploration.
 
@@ -322,8 +330,9 @@ Prefer using codegraph over grep, awk, etc for code exploration.
 
 It goes into their personal agent instructions, not into the repository,
 so it does not land in a commit their team did not ask for. For Claude
-Code that is `~/.claude/CLAUDE.md`, worded so it only applies where the
-tool is there:
+Code that is `~/.claude/CLAUDE.md`; for another agent, its user-level
+instruction file (for example a global `AGENTS.md` or rules file). Worded
+so it only applies where the tool is there:
 
 ```
 In repositories that have a codegraph MCP server: prefer using codegraph
@@ -361,7 +370,8 @@ After a week or so of real work, one prompt tells them whether it was worth
 it. Give it to them to keep:
 
 > Read my agent transcripts for this repository (Claude Code keeps them in
-> `~/.claude/projects/`, one directory per repository path) and the
+> `~/.claude/projects/`, one directory per repository path; for another
+> agent, its own session log directory) and the
 > codegraph call log in `.codegraph/usage.jsonl`, and tell me in which
 > sessions codegraph was used, where it saved steps or gave a wrong or
 > stale answer, and where the agent used grep for something the graph
