@@ -153,7 +153,8 @@ a Relate vector index, and run a few eval tasks whose prompts describe
 behaviour rather than names, with and without a `search` that returns the
 top 10 with one hop of context.
 
-Code: `codegraph/eval/graphrag.py` (on main), first made on branch
+Code: `codegraph/eval/graphrag.py` (on main; how to run it is in
+`codegraph/eval/README.md`), first made on branch
 `claude/jolly-goldberg-hzqocw`. The model download needs Hugging Face hosts
 allowed (done in the cloud environment) and `HF_HUB_DISABLE_XET=1`.
 

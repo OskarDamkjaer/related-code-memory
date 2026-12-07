@@ -87,3 +87,40 @@ Graph accuracy, with jars built at the indexed commit:
 ```bash
 python3 bytecode.py JARS_DIR REPO/.codegraph/graph --repo REPO --out report.json
 ```
+
+## Semantic entry points (optional, not part of codegraph)
+
+`graphrag.py` compares full-text, BM25 and embedding search for 18 vague
+questions on commons-lang (FINDINGS, "Semantic entry points, first try";
+PARKED, "Semantic entry points"). Nothing in codegraph uses embeddings; this
+is a script to run by hand.
+
+```bash
+pip install fastembed rank_bm25 spacy numpy
+```
+
+```bash
+D=~/graphrag && mkdir -p $D && git clone --depth 1 https://github.com/apache/commons-lang.git $D/cl
+```
+
+```bash
+codegraph index $D/cl --no-bytecode
+```
+
+```bash
+codegraph query $D/cl "MATCH (m) WHERE (m:Method OR m:Type) AND m.path STARTS WITH 'src/main' RETURN elementId(m) AS id, labels(m) AS l, m.fqn AS fqn, m.name AS name, m.doc AS doc" --json > $D/corpus.json
+```
+
+```bash
+codegraph query $D/cl "MATCH (a)-[r:INVOKES|DECLARES|OVERRIDES]->(b) RETURN elementId(a) AS a, type(r) AS t, elementId(b) AS b" --json > $D/edges.json
+```
+
+```bash
+EMB=jina-code python3 codegraph/eval/graphrag.py $D
+```
+
+`EMB` is `jina-code` (best, 253 s to embed on 4 cores), `bge` or `spacy`
+(the last needs `en_core_web_md` from the spaCy model releases). The models
+come from Hugging Face; behind a proxy that blocks its Xet transfer, set
+`HF_HUB_DISABLE_XET=1`. Questions and answers are in the script; for
+another repository, replace `Q` and the package prefix `P`.
