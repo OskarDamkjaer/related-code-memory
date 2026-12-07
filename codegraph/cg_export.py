@@ -269,10 +269,12 @@ def git(repo, *args):
 class Exporter:
     def __init__(self, db_path, repo, out_dir, with_git=True, max_changeset=50,
                  min_cochange=2, max_commits=0, bytecode_paths=None, bytecode_cache=None,
+                 bytecode_libs=None,
                  git_cache=None):
         self.git_cache = git_cache
         self.bytecode_paths = bytecode_paths or []
         self.bytecode_cache = bytecode_cache
+        self.bytecode_libs = bytecode_libs or {}
         self.bytecode = None
         self.db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
         self.repo = os.path.abspath(repo)

@@ -158,6 +158,8 @@ def refresh_argv(repo, meta):
         argv += ['--max-commits', str(o['max_commits'])]
     if o.get('compact'):
         argv.append('--compact')
+    if o.get('no_libs'):
+        argv.append('--no-libs')
     if o.get('bytecode'):
         argv += ['--bytecode'] + list(o['bytecode'])
     elif o.get('bytecode') is not None:          # stored [] = indexed without bytecode
@@ -206,6 +208,59 @@ def runtime_dir(base):
     return rt
 
 
+def maven_libs(repo, base):
+    """Types of the jars a Maven build depends on, {type: [kind, supertypes]}, so that
+    `hierarchy` and `usages` of a library type work. The classpath comes from
+    `mvn dependency:build-classpath`, cached until a pom.xml changes."""
+    if not os.path.exists(os.path.join(repo, 'pom.xml')) or not shutil.which('mvn'):
+        return {}
+    poms = []
+    for d, dirs, fs in os.walk(repo):
+        dirs[:] = [x for x in dirs if not x.startswith('.') and x not in ('target', 'src',
+                                                                        'node_modules')]
+        if 'pom.xml' in fs:
+            poms.append(os.path.join(d, 'pom.xml'))
+    stamp = ';'.join(f'{q}:{int(os.stat(q).st_mtime)}' for q in sorted(poms))
+    cf = os.path.join(base, 'maven-classpath.json')
+    jars = None
+    try:
+        with open(cf) as f:
+            c = json.load(f)
+        if c.get('stamp') == stamp:
+            jars = c['jars']
+    except (OSError, ValueError, KeyError):
+        pass
+    if jars is None:
+        t = time.time()
+        r = subprocess.run(['mvn', '-q', '-B', '-o', 'dependency:build-classpath',
+                            '-Dmdep.includeScope=test', '-Dmdep.outputFile=target/codegraph.cp',
+                            '-Dmaven.main.skip', '-Dmaven.test.skip'],
+                           cwd=repo, capture_output=True, text=True)
+        if r.returncode != 0:          # offline first; online when something is missing
+            r = subprocess.run(['mvn', '-q', '-B', 'dependency:build-classpath',
+                                '-Dmdep.includeScope=test',
+                                '-Dmdep.outputFile=target/codegraph.cp'],
+                               cwd=repo, capture_output=True, text=True)
+        jars = set()
+        for q in poms:
+            try:
+                with open(os.path.join(os.path.dirname(q), 'target', 'codegraph.cp')) as f:
+                    jars |= {j for j in f.read().strip().split(os.pathsep) if j.endswith('.jar')}
+            except OSError:
+                pass
+        jars = sorted(jars)
+        if r.returncode != 0:
+            log('mvn dependency:build-classpath failed' + (
+                f' (classpath of {len(jars)} jars from the modules that worked)' if jars else
+                ': no library types (--no-libs to skip)'))
+        else:
+            log(f'maven classpath: {len(jars)} jars in {time.time() - t:.0f}s')
+        with open(cf, 'w') as f:
+            json.dump({'stamp': stamp, 'jars': jars, 'ok': r.returncode == 0}, f)
+    import cg_bytecode
+    return cg_bytecode.lib_types(jars, os.path.join(base, 'bytecode-cache', 'libs'))
+
+
 def cmd_index(argv):
     import argparse
     ap = argparse.ArgumentParser(prog='codegraph index')
@@ -224,6 +279,8 @@ def cmd_index(argv):
                              '(target/classes, build/classes)')
     bgroup.add_argument('--no-bytecode', action='store_true',
                         help='index from source only, even if class files are there')
+    ap.add_argument('--no-libs', action='store_true',
+                    help='do not ask Maven for the dependency classpath (library types)')
     ap.add_argument('--compact', action='store_true',
                     help='delete the indexer database after the export (about 15x the '
                          'graph on disk); the next refresh then indexes from scratch')
@@ -319,13 +376,15 @@ def cmd_index(argv):
     # The export builds millions of small objects that live until it ends, and the
     # cyclic collector rescans them again and again: on neo4j it cost about a third
     # of the export. Little of it forms cycles, so collect once afterwards instead.
+    libs = {} if a.no_libs or not bc else maven_libs(repo, p['base'])
     import gc
     gc.disable()
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
                             max_commits=a.max_commits, min_cochange=a.min_cochange,
                             bytecode_paths=bc,
                             bytecode_cache=os.path.join(p['base'], 'bytecode-cache'),
-                            git_cache=os.path.join(p['base'], 'git-log.cache')).run()
+                            git_cache=os.path.join(p['base'], 'git-log.cache'),
+                            bytecode_libs=libs).run()
     gc.enable()
     timings['export_s'] = round(time.time() - t1, 1)
 
@@ -359,7 +418,8 @@ def cmd_index(argv):
             'commit': snap['commit'], 'dirty': snap['dirty'],
             'options': {'no_git': a.no_git, 'max_commits': a.max_commits,
                         'min_cochange': a.min_cochange, 'mode': a.mode,
-                        'bytecode': a.bytecode, 'compact': a.compact},
+                        'bytecode': a.bytecode, 'compact': a.compact,
+                        'no_libs': a.no_libs},
             'bytecode_inputs': len(bc), 'nodes': report.get('nodes'),
             'relationships': report.get('relationships'),
             'nodes_by_label': report.get('nodes_by_label'),

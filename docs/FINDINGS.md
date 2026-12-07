@@ -2056,6 +2056,49 @@ call to it resolves, a stray file elsewhere in `target/` is not, and a
 `target/` without generated sources is still skipped. Gradle's
 `build/generated` is not handled. Not run on neo4j.
 
+## A second Java project: commons-lang (2026-12-07)
+
+apache/commons-lang at HEAD (1,591 classes, `mvn test-compile`, one run),
+Java from source against the compiler:
+
+| | found | confirmed | compiler edges |
+|---|---|---|---|
+| calls | 98.6% | 97.0% | 16,879 |
+| reads | 98.0% | 97.4% | 4,895 |
+| writes | 99.1% | 97.3% | 2,083 |
+| supertypes | 97.7% | 99.8% | 599 |
+
+Found is higher than on neo4j (calls 95.8%), confirmed lower (99.4%). The
+wrong calls are mostly name guesses: `suffix_match` at confidence 0.5 has
+338 edges at 38% confirmed, `unique_name` 168 at 44%, `lsp_outer_dispatch`
+35 at 26%. On neo4j `unique_name` was 89%. The resolver's guesses are tuned
+to neo4j; the type-based strategies (`lsp_type_dispatch` 7,594 edges,
+`lsp_static_call` 5,199) are at 99.9% on both. Indexing took 18 s.
+
+## Library types from the Maven classpath (2026-12-07)
+
+When the repository has a `pom.xml`, `index` runs `mvn
+dependency:build-classpath` (test scope, every module, offline first),
+caches the jar list until a pom.xml changes, and reads each jar's class
+headers with plain `javap` (kind and supertypes, no bytecode, cached per
+jar). Library supertypes then join the walk the JDK types already had.
+`--no-libs` turns it off.
+
+On commons-lang: 23 jars, 6,605 library types, 4 s for Maven and 16 s for
+javap on the first run. 13 library supertype edges, for example
+`BeforeEachCallback EXTENDS Extension`, so the project's three JUnit
+extensions now show up under `Extension`; before, none did. Calls and
+the accuracy numbers are unchanged.
+
+Library jars are kept apart from the project's classes on purpose. Passing
+them as `--bytecode` (which the docs said works) made things worse on
+commons-lang: compiler-added calls fell from 19,238 to 11,264, because a
+call into a library class that is "known" but has no graph node is
+counted as compiler-generated and dropped instead of becoming an external
+edge. And commons-text bundles commons-lang3, so a jar can carry the
+project's own class names. Gradle is not handled, and `--bytecode` with
+library jars still has this problem.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens

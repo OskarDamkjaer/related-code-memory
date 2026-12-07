@@ -13,21 +13,7 @@ Test repositories: neo4j/neo4j (Java and Scala, the baseline) and
 scala/scala-xml (small Scala). Costs are guesses in working sessions of a
 few hours.
 
-## 1. A second Java project
-
-Cost: half a session to one, depending on whether its build can download
-dependencies here.
-
-Every Java number is from neo4j only (calls 95.8% found / 99.4% confirmed,
-reads 94.8 / 98.1, writes 97.4 / 99.4, one run). An earlier attempt to
-clone a second project was refused; cloning worked on 2026-12-07
-(scala-xml), so this is no longer blocked.
-
-First step: clone and build one mid-sized Maven project that is not a
-database, index it with class files and read `source_accuracy` for Java.
-Do this before more tuning of the Java resolver.
-
-## 2. Getting the graph used: a bench of tasks where grep is not enough
+## 1. Getting the graph used: a bench of tasks where grep is not enough
 
 Cost: about one session for the first task; further tasks are cheap.
 
@@ -55,7 +41,7 @@ Then, with the bench in place:
   old signature on purpose").
 - A Stop hook that runs `impact` on the diff.
 
-## 3. Java from source: the cheap part of the last 6%
+## 2. Java from source: the cheap part of the last 6%
 
 Cost: about one session for the three small ones; the counting step for
 lambdas is an hour.
@@ -81,16 +67,3 @@ Expect tenths of a point per item.
 - `var x = expr` locals for field reads: the export regex sees no type.
   The resolver knows it; let it emit the field reference, or write a
   `var -> type` side table. About one session: an indexer change in C.
-
-## 4. Library types without bytecode
-
-Cost: one to two sessions.
-
-Without class files, JDK and library types are not nodes, and code
-generated at build time is missing. `--bytecode` already accepts jars.
-
-First step: when the repository is a Maven or Gradle build, ask it for the
-dependency classpath (`mvn dependency:build-classpath`, a Gradle init
-script) and read those jars for types only (no call edges), so `hierarchy`
-and `usages` of a library type work without building the project.
-(`target/generated-sources` is indexed now, see FINDINGS.)

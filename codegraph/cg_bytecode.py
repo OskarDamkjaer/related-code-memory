@@ -384,6 +384,55 @@ def read(paths, cache_dir=None, threads=int(os.environ.get('CODEGRAPH_JAVAP_THRE
     return classes
 
 
+def lib_types(paths, cache_dir=None):
+    """{type: [kind, supertypes]} of library jars: headers only (plain javap, no
+    bytecode), cached per jar. They never join the project's classes, so a library
+    that bundles a copy of the project (commons-text bundles commons-lang) cannot
+    shadow it, and calls into the library stay calls to external methods."""
+    env = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
+    out, t = {}, time.time()
+    for path in paths:
+        if not path.endswith('.jar') or not os.path.isfile(path):
+            continue
+        key = hashlib.sha1(f'{PARSER_VERSION}|lib|{os.path.abspath(path)}|'
+                           f'{_stamp(path)}'.encode()).hexdigest()[:20]
+        cf = os.path.join(cache_dir, key + '.json') if cache_dir else None
+        if cf and os.path.exists(cf):
+            with open(cf) as f:
+                res = json.load(f)
+        else:
+            res = {}
+            try:
+                names = [n for n in _class_names(path) if not RE_ANON.search(n)]
+            except (OSError, zipfile.BadZipFile):
+                names = []
+            for i in range(0, len(names), 500):
+                try:
+                    o = subprocess.run(['javap', '-cp', path] + names[i:i + 500],
+                                       capture_output=True, text=True, env=env,
+                                       errors='replace').stdout
+                except OSError:
+                    return out
+                for line in o.splitlines():
+                    if not line or line[0] in ' }':
+                        continue
+                    m = RE_HDR.match(strip_generics(line.rstrip(' {')))
+                    if m:
+                        sups = []
+                        for part in re.split(r' extends | implements ', m.group(3)):
+                            sups += [x.strip() for x in part.split(',') if x.strip()]
+                        res[m.group(2)] = [m.group(1), sups]
+            if cf:
+                os.makedirs(cache_dir, exist_ok=True)
+                with open(cf + '.tmp', 'w') as f:
+                    json.dump(res, f)
+                os.replace(cf + '.tmp', cf)
+        for n, v in res.items():
+            out.setdefault(n, v)
+    log(f'{len(out)} library types from {len(paths)} jars in {time.time()-t:.0f}s')
+    return out
+
+
 def jdk_supers(names, cache_dir=None):
     """{type: [kind, supertypes]} for JDK types and, transitively, their supertypes, so
     that "implements AutoCloseable" also finds what implements Closeable or Channel."""
@@ -1170,7 +1219,19 @@ def merge(ex, classes):
 
 
     # supertypes of the JDK types the code touches (libraries: only if their jars were given)
-    jdk = jdk_supers([n for n in ext_types.values()], getattr(ex, 'bytecode_cache', None))
+    libs = {n: v for n, v in (getattr(ex, 'bytecode_libs', None) or {}).items()
+            if n not in classes}
+    names, todo, seen = set(), list(ext_types.values()), set()
+    while todo:                          # library supertypes reach JDK types too
+        n = todo.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        names.add(n)
+        todo += libs.get(n, ['', []])[1]
+    jdk = jdk_supers(sorted(names), getattr(ex, 'bytecode_cache', None))
+    for n, v in libs.items():
+        jdk.setdefault(n, v)
     todo = list(ext_types.values())
     seen = set()
     while todo:
@@ -1185,7 +1246,8 @@ def merge(ex, classes):
             is_if = jdk.get(s, ['', []])[0] == 'interface'
             ex.add_rel('IMPLEMENTS' if is_if and kind_n != 'interface' else 'EXTENDS',
                        ext_type(n), ext_type(s), origin='bytecode')
-            st['bytecode_jdk_supertype_edges'] += 1
+            st['bytecode_jdk_supertype_edges' if n.startswith(('java.', 'javax.', 'jdk.'))
+               else 'bytecode_library_supertype_edges'] += 1
             todo.append(s)
     ex.bytecode = {'overloads': {k: sorted(v) for k, v in overloads.items()},
                    'props': props,
