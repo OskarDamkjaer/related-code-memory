@@ -23,11 +23,12 @@ graph is open to a person at the same time, through a shell or Neo4j Browser.
   the build, then about 3 minutes on neo4j. Speed is not what blocks use.
 - **Reuse the index while people work.** The graph is a snapshot; edits do
   not invalidate it. What changed since is known per file.
-- **Say where the graph is unsure, and fall back to grep there.** Grep is a
-  strong fallback for agents. Every answer names the files that changed
+- **Say where the graph is unsure, and let the agent fall back there.** Its
+  usual tools (grep, reading files) are a strong fallback. Every answer names the files that changed
   since indexing (`[stale graph]`) and the files whose calls come from source
   parsing only, because their class files were older or missing
-  (`[source only]`, which tells the agent to grep as well). Everything else
+  (`[source only]`, which tells the agent to verify those the way it
+  normally would). Everything else
   is what the compiler emitted.
 - **So a build is required.** Without class files `index` stops and names
   the build command; `--build CMD` makes every index and refresh build first.

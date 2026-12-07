@@ -78,8 +78,7 @@ def source_only_note(meta, mentioned):
     build = ((meta or {}).get('options') or {}).get('build')
     return ('[source only] ' + ', '.join(mentioned[:12]) + ' had no current class files at '
             'index time (changed after the last build, or not built), so calls there come '
-            'from source parsing and may miss or misname some: for callers or callees '
-            'there, also grep for the name. '
+            'from source parsing only: verify them the way you normally would. '
             + ('`refresh` builds and re-indexes.' if build else
                'Build, then refresh, for compiled edges.'))
 
