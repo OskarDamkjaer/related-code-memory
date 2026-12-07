@@ -2501,8 +2501,14 @@ class Exporter:
                     self.parent[nxt] = self.parent[old]
                 plain = tuple(norm_type(t) for t in types)
                 # as written, and as the compiler names the types (Kotlin Int is int)
+                # parameters without a default value: what a call has to write
+                inner = sig[1:_java_balanced(sig, 0) - 1] if sig.startswith('(') \
+                    and _java_balanced(sig, 0) > 0 else ''
+                req = sum(1 for y in _java_split_top(inner)
+                          if y.strip() and not re.search(r'[^=!<>]=[^=>]', y))
                 info[nxt] = (shown, varargs, a, b,
-                             plain if java else tuple(jvm_type(t) for t in plain))
+                             plain if java else tuple(jvm_type(t) for t in plain),
+                             len(shown) if java else min(req, len(shown)))
                 ids.append(nxt)
                 nxt += 1
             split[old] = ids
@@ -2648,7 +2654,8 @@ class Exporter:
                         sites = sd
                     else:
                         cpath = N[s][3] if isinstance(s, int) and s in N else ''
-                        csrc = self.lines_of(cpath) if cpath.endswith('.java') else None
+                        csrc = self.lines_of(cpath) if cpath.endswith(('.java', '.kt')) else None
+                        kt = cpath.endswith('.kt')
                         sites = {ln: None for ln in lines} or {0: None}
                     for ln, ds in sites.items():
                         # `picks`: per call on the line, the declarations it may bind to.
@@ -2659,9 +2666,15 @@ class Exporter:
                         elif in_type:
                             picks, how = in_type, 'compiler_in_type'
                         else:
-                            ns = java_call_argcs(csrc, ln, N[t][1]) if csrc and ln else ()
-                            picks = [x for x in ([i for i in ts if takes(i, n)]
+                            ns = java_call_argcs(csrc, ln, N[t][1], lambdas=kt) \
+                                if csrc and ln else ()
+                            # Kotlin: default values, and a lambda after the parentheses
+                            fit = (lambda i, n: info[i][5] <= n <= len(info[i][0])
+                                   or (info[i][1] and n >= info[i][5] - 1)) if kt else takes
+                            picks = [x for x in ([i for i in ts if fit(i, n)]
                                                  for n in sorted(ns)) if x]
+                            if kt and len(ns) > 1:      # with or without the lambda: one call
+                                picks = [sorted({i for x in picks for i in x})] if picks else []
                             how = 'arguments' if picks else 'unknown'
                             picks = picks or [list(ts)]
                         tt = sorted({i for x in picks for i in x})
@@ -3225,11 +3238,14 @@ def bare_type(t):
     return t.rsplit('.', 1)[-1].strip()
 
 
-def java_call_argcs(src, line, name):
-    """Argument counts of the calls to `name` that start on 1-based `line` of `src`."""
+def java_call_argcs(src, line, name, lambdas=False):
+    """Argument counts of the calls to `name` that start on 1-based `line` of `src`.
+    `lambdas` (Kotlin): `f(a) { ... }` passes one more than the parentheses hold."""
     if not line or line > len(src):
         return set()
-    pat = re.compile(r'(?<![\w$])' + re.escape(name) + r'\s*\(')
+    # Kotlin writes type arguments after the name: adapter<Foo>(x)
+    pat = re.compile(r'(?<![\w$])' + re.escape(name)
+                     + (r'\s*(?:<[^()=;{}]*>)?' if lambdas else '') + r'\s*\(')
     # a chained call is recorded at the line its statement starts on:
     #     reader
     #         .readValues(json);
@@ -3247,7 +3263,8 @@ def java_call_argcs(src, line, name):
         end = _java_balanced(text, m.end() - 1)
         if end < 0:
             continue
-        out.add(len(_java_split_top(text[m.end():end - 1])))
+        n = len(_java_split_top(text[m.end():end - 1]))
+        out.add(n + 1 if lambdas and text[end:].lstrip(' ').startswith('{') else n)
     return out
 
 

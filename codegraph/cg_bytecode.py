@@ -1394,7 +1394,9 @@ def merge(ex, classes):
                         and not s.startswith('java.lang.Enum') \
                         and not s.startswith(NOISE_SUPERS):
                     put('IMPLEMENTS' if c['kind'] != 'interface' else 'EXTENDS', t, ext_type(s))
-            for name, ms in c['methods'].items():
+            # a Kotlin interface's default bodies are static copies in Foo$DefaultImpls
+            # that take the receiver first: the same method, not another overload
+            for name, ms in ({} if n.endswith('$DefaultImpls') else c['methods']).items():
                 mn = methods_of[t].get(simple(n).rstrip('$')) if name == '<init>' \
                     else find_member(n, name)[0]
                 if mn is not None and kind.get(mn) == 'method':
