@@ -133,3 +133,30 @@ First step: for the first, carry the superclass's type argument text next
 to `embedded_types` and resolve it in `java_lsp.c` against the subclass's
 file scope at registration. Comes back if an agent task is seen to need
 those edges.
+
+## Semantic entry points (graph RAG)
+
+What we know (FINDINGS, "Semantic entry points, first try", one run on
+commons-lang, 18 vague questions): jina-embeddings-v2-base-code over names
+and doc comments puts the answer in the top 10 for 16, BGE-small for 12,
+full-text for 8. One hop of graph expansion from the top 5 adds a little.
+Embedding took 253 s for 3,474 symbols on 4 cores, so hours on neo4j.
+
+Where it could matter most: a very large repository, where grep and name
+search drown and an agent cannot read its way around. That only works if
+embeddings are computed once and shared: cached by text hash, refreshed for
+changed symbols only, and served to every agent from one Relate vector
+index.
+
+First step: embed neo4j once (overnight, or on a GPU), store the vectors in
+a Relate vector index, and run a few eval tasks whose prompts describe
+behaviour rather than names, with and without a `search` that returns the
+top 10 with one hop of context.
+
+Code: `codegraph/eval/graphrag.py` (on main), first made on branch
+`claude/jolly-goldberg-hzqocw`. The model download needs Hugging Face hosts
+allowed (done in the cloud environment) and `HF_HUB_DISABLE_XET=1`.
+
+What would bring it back: a large-repository trial, or agents that miss
+code because they search for the wrong names.
+

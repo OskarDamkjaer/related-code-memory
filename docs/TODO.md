@@ -81,20 +81,3 @@ What we know: `usages` shows the source of each call site (REFERENCE,
 First step: index a small Kotlin project and scala/scala-xml, call `usages`
 on five methods each and read the snippets against the files. Then the
 neo4j fan-out check.
-
-## 4. Semantic entry points (graph RAG)
-
-Cost: one or two sessions.
-
-What we know (FINDINGS, "Semantic entry points, first try", one run on
-commons-lang): jina-embeddings-v2-base-code over names and doc comments
-finds the answer to a vague question in the top 10 for 16 of 18 questions,
-BGE-small for 12, full-text for 8. Embedding took 253 s for 3,474 symbols
-on 4 cores. Word vectors do not work.
-
-First step: an agent trial, not more retrieval numbers. Add a `search`
-mode that embeds the question and returns the top 10 with one hop of
-context, store vectors in a Relate vector index, and run a few eval tasks
-whose prompts describe behaviour rather than names, with and without it.
-Speed matters before neo4j: cache embeddings by text hash, try a quantized
-model.
