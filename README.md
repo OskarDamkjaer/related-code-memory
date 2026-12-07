@@ -41,12 +41,12 @@ bytecode (see [Use](#use)); on a codebase the size of neo4j those take longer
 than the install.
 
 Needs `python3` (3.9+, standard library only), `git`, a C and C++ compiler
-with `make` for the build, and two binaries (below). For bytecode, which is
-recommended, also a JDK (`javap`) and the build tool of the repository you
-index (Maven or Gradle). Linux and macOS; tested on Linux only.
+with `make` for the build, and two binaries (below). Also a JDK (`javap`)
+and the build tool of the repository you index (Maven, Gradle or sbt): the
+graph is built from class files. Linux and macOS; tested on Linux only.
 
 ```bash
-# 1. Relate, a single binary downloaded into ~/.local/bin
+# 1. Relate 1.5.0 or later, a single binary downloaded into ~/.local/bin
 curl -sSfL https://relatedb.ai/install.sh | bash
 ~/.local/bin/relate --version   # it worked if this prints a version
 ```
@@ -54,7 +54,7 @@ curl -sSfL https://relatedb.ai/install.sh | bash
 ```bash
 # 2. The indexer, built from this repository. Run it in the repository root.
 #    About 7 minutes on four cores, longer on fewer.
-make -f Makefile.cbm cbm -j"$(nproc)"
+make -f Makefile.cbm cbm -j"$(getconf _NPROCESSORS_ONLN)"
 ls -l build/c/codebase-memory-mcp   # the build worked if this exists
 ```
 
@@ -81,7 +81,7 @@ symlink points into it.
 ```bash
 cd /path/to/your/repo   # e.g. a clone of neo4j/neo4j
 codegraph index --build "mvn -q -DskipTests test-compile"
-                       # builds, then indexes; ~2 min for neo4j/neo4j once built
+                       # builds, then indexes; ~3 min for neo4j/neo4j once built
                        # (13k files, 71k commits). refresh builds again.
 codegraph install      # writes .mcp.json so Claude Code starts the MCP server,
                        # and a "Code graph" section in CLAUDE.md
@@ -115,9 +115,13 @@ AGENTS.md, if it was written there).
 The CLAUDE.md section is there because an agent keeps to grep and file reads
 unless the project tells it otherwise. It says when to use which tool (also
 written to AGENTS.md if the repository has one; `--no-instructions` skips it,
-`--print-instructions` shows it). How much it helps is not measured: in one
-smoke test it did not make the agent use the graph for small code changes,
-where one grep was enough.
+`--print-instructions` shows it). Measured once, with the one-line form
+"Prefer using codegraph over grep, awk, etc for code exploration", three
+runs per arm on two change tasks: the agent used the graph on one task in
+every run and on the other in none, at the same correctness and about the
+same cost. The instruction has to reach the agent: check by asking a new
+session what its instructions say about codegraph. See FINDINGS, "Trial:
+prefer codegraph".
 
 ### Try it
 
@@ -175,6 +179,7 @@ shell and Neo4j Browser open their own.
 (:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)        (:Method)-[:OVERRIDES|OVERRIDDEN_BY]->(:Method)
 (:Method)-[:INVOKES {line, confidence}]->(:Method)   (:Method)-[:CREATES|USES]->(:Type)
 (:Method)-[:READS|WRITES]->(:Field)           (:File)-[:IMPORTS]->(:Type)
+(:Method)-[:REFERENCES]->(:Method)            (a method reference such as Foo::bar, no call)
 (:Type)-[:DEPENDS_ON {weight}]->(:Type)       (:Type)-[:PROVIDED_BY]->(:Type)   (ServiceLoader)
 (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)-[:CO_CHANGED {count}]-(:File)
 ```
@@ -270,6 +275,7 @@ All optional.
 | `CODEGRAPH_AUTO_REFRESH` | `commit` | when the MCP server rebuilds by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
 | `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
+| `CODEGRAPH_HOOK_BUDGET_S` | `10` | seconds the post-edit hook (`install --hook`) may take before it names the files it did not check |
 | `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository |
 
 ## Known limits
