@@ -744,7 +744,9 @@ class Tools:
         _, rows, _ = self.db.query(
             'MATCH (n) WHERE n.path IN $p AND (n:Method OR n:Field OR n:Type) '
             'AND n.startLine IS NOT NULL '
-            'RETURN labels(n), n.fqn, n.path, n.startLine, coalesce(n.endLine, n.startLine)',
+            # a method by its sig: a change to one overload is not a change to the others
+            'RETURN labels(n), coalesce(n.sig, n.fqn), n.path, n.startLine, '
+            'coalesce(n.endLine, n.startLine)',
             {'p': sorted(hunks)}, )
         members, types, loose = {}, {}, []
         for path, hs in sorted(hunks.items()):
@@ -780,14 +782,18 @@ class Tools:
         ms = sorted(members)
         if ms:
             sup = []
-            step = '''MATCH (c)-[r:INVOKES|READS|WRITES|OVERRIDDEN_BY]->(m) WHERE m.fqn IN $m
-                RETURN DISTINCT c.fqn, c.path, coalesce(c.isTest, false) OR c.path CONTAINS '/test/',
-                       type(r), m.fqn, min(r.line)'''
+            ret = '''RETURN DISTINCT coalesce(c.sig, c.fqn), c.path,
+                       coalesce(c.isTest, false) OR c.path CONTAINS '/test/',
+                       type(r), coalesce(m.sig, m.fqn), min(r.line)'''
+            step = 'MATCH (c)-[r:INVOKES|OVERRIDDEN_BY]->(m:Method) WHERE m.sig IN $m ' + ret
+            fields = 'MATCH (c)-[r:READS|WRITES]->(m:Field) WHERE m.fqn IN $m ' + ret
             seen, frontier, direct, reach = set(ms), ms, [], {}
             for d in range(1, depth + 1):
                 if not frontier or len(reach) >= 20000:
                     break
                 _, rows, _ = self.db.query(step, {'m': frontier}, timeout=60)
+                if d == 1:                 # only the changed members can be fields
+                    rows = rows + self.db.query(fields, {'m': frontier}, timeout=60)[1]
                 nxt = []
                 for fqn, path, is_test, typ, of, line in rows:
                     if d == 1 and typ != 'OVERRIDDEN_BY' and fqn not in members:

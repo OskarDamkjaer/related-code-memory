@@ -383,28 +383,10 @@ def test_java_overload_parsing():
     assert e.java_call_argcs(['f(a < b, c > d, x -> x)'], 1, 'f') == {3}
 
 
-def test_java_overload_choice():
+def test_java_declarations():
     import cg_export as e
     assert e.norm_type('final java.util.Map<K, List<V>>') == 'finaljava.util.Map'.rsplit('.', 1)[-1]
     assert e.norm_type('Map.Entry<K, V>[]') == 'Entry[]' and e.norm_type('String...') == 'String[]'
-    env = {'s': 'String', 'xs': 'long[]', 'n': 'int'}.get
-    t = lambda a: e.java_arg_type(a, env)
-    assert [t(x) for x in ('"a" + b', "'c'", '1', '2L', '1.5f', 'true', 'null', 'new Foo<>(a)',
-                           'new int[3]', '(short[]) lhs', 'A.class', 's', 'xs[i]', 'this.n',
-                           's.length()', 'f(x)')] == \
-        ['String', 'char', 'int', 'long', 'float', 'boolean', 'null', 'Foo', 'int[]', 'short[]',
-         'Class', 'String', 'long', 'int', 'int', None]
-    fmt = [(1, ('int',), False), (2, ('String',), False), (3, ('List',), False),
-           (4, ('int', 'boolean'), False)]
-    pick = lambda decls, args: e.java_pick_overloads(decls, args, env)
-    assert pick(fmt, ['1']) == [1] and pick(fmt, ['s']) == [2] and pick(fmt, ['n', 'true']) == [4]
-    assert pick(fmt, ['List.of(s)']) == [1, 2, 3]            # the text does not show the type
-    assert pick([(1, ('Object',), False), (2, ('String',), False)], ['s']) == [2]
-    assert pick([(1, ('long',), False), (2, ('Integer',), False)], ['n']) == [1]
-    arr = [(1, ('boolean[]',), False), (2, ('long[]',), False), (3, ('Object[]',), False)]
-    assert pick(arr, ['xs']) == [2] and pick(arr, ['s']) == []
-    join = [(1, ('String[]',), True), (2, ('char', 'String', 'String'), False)]
-    assert pick(join, ['"a"', '"b"', '"c"']) == [1] and pick(join, ["';'", 's', 's']) == [2]
     src = ['  /** remove() it */', '  @Ann("x") // remove() always', '  public static <T> T[] remove(',
            '      final T[] array, int index) {']
     assert e.java_decl_params(src, 1, 'remove')[1] == ('T[]', 'int')
@@ -415,7 +397,7 @@ def test_java_overload_choice():
 
 def test_split_overloads():
     """One node per declaration: edges out by line, calls in by the compiler's descriptor
-    or by the arguments written, OVERRIDES by parameter types."""
+    or by the number of arguments written, OVERRIDES by parameter types."""
     import cg_export
     from collections import Counter, defaultdict
     with tempfile.TemporaryDirectory() as d:
@@ -472,8 +454,10 @@ def test_split_overloads():
             assert ex.nodes[by[2]][6]['return_type'] == 'String'
             calls = sorted((s, t) for s, t, _ in ex.rel_rows['INVOKES'])
             assert calls == sorted([(by[2], by[5]), (by[5], 4), (3, by[2]), (3, by[8])]), calls
-            assert all('candidates' not in p and not any(k.startswith('_') for k in p)
-                       for _, _, p in ex.rel_rows['INVOKES'])
+            assert not any(k.startswith('_') for _, _, p in ex.rel_rows['INVOKES'] for k in p)
+            # `f(1); f(s);` by argument count alone: either one-parameter declaration
+            assert {p.get('candidates') for s_, _, p in ex.rel_rows['INVOKES'] if s_ == 3} == \
+                ({None} if bytecode else {2})
             assert sorted(t for _, t, _ in ex.rel_rows['DECLARES']) == sorted(by.values())
             assert [(s, t) for s, t, _ in ex.rel_rows['OVERRIDES']] == [(5, by[8])]
 

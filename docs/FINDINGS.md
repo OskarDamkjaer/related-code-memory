@@ -528,11 +528,10 @@ params) tell them apart. Edges move like this:
   compiler has at each call line, and a descriptor maps to a declaration by
   the first code line of that method in the class file, else by parameter
   types.
-- Calls into one, from source: the declarations that take the arguments
-  written at the call. Argument types are read from the text as far as it
-  shows them (literals, casts, `new`, parameters, locals and fields of the
-  caller, array elements). When several declarations still fit, each gets
-  the edge and `INVOKES.candidates` says how many.
+- Calls into one that the compiler does not have at that line (a file
+  edited since the build, code without class files): the declarations that
+  take the number of arguments written at the call. When several do, each
+  gets the edge and `INVOKES.candidates` says how many.
 - `OVERRIDES` pairs declarations with the same parameter types.
 - `DECLARES`, `TESTS`, `REFERENCES` go to every declaration.
 
@@ -549,21 +548,27 @@ one run each:
 | methods with several declarations | 467 | 467 |
 | nodes after the split | 1,825 | 1,825 |
 | call sites into them | 1,878 | 1,871 |
-| bound to one declaration | 1,875 | 1,690 |
-| several candidates | 3 | 181 |
+| bound to one declaration | 1,875 | 542 |
+| several candidates | 3 | 1,329 |
 
-Source only against the compiler's choice, on the caller and method name
-pairs both graphs have: 2,096 edges, 1,681 right (80%), and 1,681 of the
-compiler's 1,694 covered (99%). By argument count alone 1,287 sites had
-several candidates; reading argument types brought that to 181. The split
-takes 0.1 s with class files and 0.4 s without. Three methods stay one node
-(generic overloads whose parameter types read the same, e.g.
-`Validate.notEmpty`).
+The design assumes class files. Source only, the argument count leaves most
+call sites of this library with several candidates (it overloads by type:
+`append(int)`, `append(long)`, ...), and every candidate gets an edge: the
+compiler's 1,694 edges are all there, among 8,501. That is the old answer
+(all overloads) spelled out as edges, not a wrong one. Reading argument
+types from the call text (literals, casts, declared types of parameters and
+locals) was tried: 181 sites with several candidates and 80% of the edges
+right, for about 150 lines of text matching. Taken out again, since with
+class files 11 call sites of 1,878 come down to the argument count at all.
+
+The split takes 0.1 s with class files. Three methods stay one node (generic
+overloads whose parameter types read the same, e.g. `Validate.notEmpty`).
 
 Tools: `usages` takes `Type.name(int, String)` for one overload and lists
 all of them with an `overload` column otherwise; `args` selects by parameter
-count. `path` walks by `sig`, so a chain cannot enter one overload and leave
-by another. The hook lists the callers of the declaration that changed,
+count. `path` and `impact` walk by `sig`, so a chain cannot enter one
+overload and leave by another, and a change to one overload is not a change
+to the others. The hook lists the callers of the declaration that changed,
 matched by parameter types. `this(...)` between constructors is an edge
 (with class files). Checked on the fixture, over MCP stdio.
 
@@ -2545,9 +2550,9 @@ indexer binary changed and starts from scratch.
 
 As of 2026-12-07. Numbers are in the sections named.
 
-- Java overloads are one `Method` node per declaration; from source alone
-  about a tenth of the calls into them point at several candidates ("One
-  node per overload"). Kotlin, Scala and JDK methods are one node per name.
+- Java overloads are one `Method` node per declaration. Without class
+  files a call into them has an edge to every overload that takes its
+  number of arguments ("One node per overload"). Kotlin, Scala and JDK methods are one node per name.
 - Java from source misses a few percent of calls: inherited type
   variables, `var` locals, JDK seed gaps and many small shapes ("Java
   misses, 2026-12-07"). With class files this does not matter, except for

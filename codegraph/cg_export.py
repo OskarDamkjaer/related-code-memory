@@ -37,10 +37,6 @@ RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
 RE_SCALA_NOISE = re.compile(r'/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"', re.S)
 RE_WS = re.compile(r'\s+')
 # an unqualified or this-qualified call: group 1 the `this.`, group 2 the name
-# `Type name` followed by what follows a declared parameter or local
-RE_JAVA_LOCAL = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$.]*'
-                           r'(?:\s*<(?:[^;(){}=<>]|<(?:[^;(){}=<>]|<[^;(){}=<>]*>)*>)*>)?(?:\s*\[\s*\])*'
-                           r'(?:\s*\.\.\.)?)\s+([A-Za-z_$][\w$]*)\s*(?=[=;:,)])')
 RE_SELF_CALL = re.compile(r'(?<![\w$:.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(')
 
 
@@ -2336,9 +2332,10 @@ class Exporter:
         - an edge out of it goes to the declaration whose lines hold the call, read or
           write;
         - a call into it goes to the declaration the compiler bound it to (the
-          descriptor at that line, from the bytecode merge), or without class files to
-          the declarations that take the number of arguments written at the call. When
-          several fit, each gets the edge, with `candidates` saying how many;
+          descriptor at that line, from the bytecode merge). A call the compiler does
+          not have there (a file edited since the build, code without class files) goes
+          to the declarations that take the number of arguments written at the call;
+          when several do, each gets the edge, with `candidates` saying how many;
         - OVERRIDES pairs declarations with the same parameter types;
         - anything else (DECLARES, TESTS, REFERENCES) goes to every declaration.
 
@@ -2391,52 +2388,6 @@ class Exporter:
         def takes(i, n):
             types, varargs = info[i][0], info[i][1]
             return n == len(types) or (varargs and n >= len(types) - 1)
-
-        fields_of = defaultdict(dict)        # type -> field name -> declared type
-        for nid, k in self.kind.items():
-            if k == 'field' and nid in self.parent and N[nid][6].get('return_type'):
-                fields_of[self.parent[nid]][N[nid][1]] = norm_type(N[nid][6]['return_type'])
-        returns_of = defaultdict(dict)       # type -> method name -> return type, if one
-        for nid, k in self.kind.items():
-            if k == 'method' and nid in self.parent:
-                rt = N[nid][6].get('return_type')
-                r = returns_of[self.parent[nid]]
-                rt = norm_type(rt) if rt else ''
-                r[N[nid][1]] = rt if r.get(N[nid][1], rt) == rt else ''
-        env_memo = {}
-
-        def caller_env(s, ss):
-            """name -> declared type inside calling method `s`: its parameters, the
-            locals declared in its lines and the fields of its type."""
-            def scope(nid):
-                if nid not in env_memo:
-                    label, name, qn, fp, sl, el, p = N[nid]
-                    src = self.lines_of(fp) if (fp or '').endswith('.java') else []
-                    text = '\n'.join(src[(sl or 1) - 1:el or 0])
-                    names = {}
-                    for m in RE_JAVA_LOCAL.finditer(text):
-                        if m.group(1) not in JAVA_NOT_TYPE:
-                            names.setdefault(m.group(2), norm_type(m.group(1)))
-                    env_memo[nid] = names
-                return env_memo[nid]
-
-            def env(name, at=None):
-                nid = at if at is not None else s
-                if not isinstance(nid, int) or nid not in N or nid in split:
-                    return None
-                if name == 'this':
-                    e = self.parent.get(nid)
-                    return N[e][1] if e in N else None
-                if name.endswith('()'):
-                    return returns_of[self.parent.get(nid)].get(name[:-2]) or None
-                got = scope(nid).get(name)
-                if got is None:
-                    e = self.parent.get(nid)
-                    while e is not None and got is None:
-                        got = fields_of[e].get(name)
-                        e = self.parent.get(e)
-                return got
-            return env
 
         memo = {}
 
@@ -2516,7 +2467,6 @@ class Exporter:
                         cpath = N[s][3] if isinstance(s, int) and s in N else ''
                         csrc = self.lines_of(cpath) if cpath.endswith('.java') else None
                         sites = {ln: None for ln in lines} or {0: None}
-                        env = caller_env(s, ss)
                     for ln, ds in sites.items():
                         # `picks`: per call on the line, the declarations it may bind to.
                         # Two calls on one line that each bind to one are not a doubt.
@@ -2524,15 +2474,9 @@ class Exporter:
                             picks = [by_desc(t, d) for d in ds]
                             how = 'compiler'
                         else:
-                            calls = java_call_args(csrc, ln, N[t][1]) if csrc and ln else ()
-                            a0 = decl_at(s, ln) if ss is not None and ln else None
-                            picks = [java_pick_overloads(
-                                [(i, info[i][0], info[i][1]) for i in ts], args,
-                                lambda nm: env(nm, a0)) for args in calls]
-                            picks = [x for x in picks if x]
-                            if not picks:   # no call there that the types allow: by count
-                                picks = [x for x in ([i for i in ts if takes(i, len(a))]
-                                                     for a in calls) if x]
+                            ns = java_call_argcs(csrc, ln, N[t][1]) if csrc and ln else ()
+                            picks = [x for x in ([i for i in ts if takes(i, n)]
+                                                 for n in sorted(ns)) if x]
                             how = 'arguments' if picks else 'unknown'
                             picks = picks or [list(ts)]
                         tt = sorted({i for x in picks for i in x})
@@ -2823,146 +2767,6 @@ def java_decl_params(src, line, name):
     types = [prm.rsplit(' ', 1)[0] if ' ' in prm else prm for prm in params]
     varargs = bool(types) and types[-1].endswith('...')
     return '(' + ', '.join(params) + ')', tuple(types), varargs
-
-
-def java_call_args(src, line, name):
-    """Argument texts of each call to `name` that starts on 1-based `line` of `src`."""
-    if not src or not line or line > len(src):
-        return []
-    first = src[line - 1]
-    text = '\n'.join(src[line - 1:line + 60])
-    out = []
-    for m in re.finditer(r'(?<![\w$])' + re.escape(name) + r'\s*\(', first):
-        end = _java_balanced(text, m.end() - 1)
-        if end >= 0:
-            out.append(_java_split_top(text[m.end():end - 1]))
-    return out
-
-
-JAVA_PRIMS = {'int', 'long', 'char', 'boolean', 'double', 'float', 'byte', 'short'}
-JAVA_BOX = {'int': 'Integer', 'long': 'Long', 'char': 'Character', 'boolean': 'Boolean',
-            'double': 'Double', 'float': 'Float', 'byte': 'Byte', 'short': 'Short'}
-JAVA_WIDENS = {'byte': 'short int long float double', 'short': 'int long float double',
-               'char': 'int long float double', 'int': 'long float double',
-               'long': 'float double', 'float': 'double'}
-# what any value may be passed as, whatever its type
-JAVA_ANY = {'Object', 'Serializable', 'Comparable'}
-RE_JAVA_NUM = re.compile(r'-?(?:0[xX][\da-fA-F_]+|[\d_]+)([lL]?)')
-RE_JAVA_FLOAT = re.compile(r'-?(?:[\d_]*\.[\d_]+|[\d_]+\.?)(?:[eE][-+]?\d+)?([fFdD]?)')
-RE_JAVA_NEW = re.compile(r'new\s+([\w.$]+)\s*(?:<[^()]*>)?\s*([\[({])')
-RE_JAVA_CAST = re.compile(r'\(\s*([\w.$]+(?:\s*\[\s*\])*)\s*\)\s*[\w("\'(]')
-
-
-def java_arg_type(arg, env):
-    """The static type of an argument as far as its text shows it (normalised as
-    norm_type does), 'null' for the null literal, None when it does not show. `env`
-    gives the declared type of a name: parameters, locals and fields of the caller."""
-    a = re.sub(r'^this\s*\.\s*(?=[\w$]+$)', '', arg.strip())
-    if not a:
-        return None
-    if a[0] == '"' or a[-1] == '"':
-        return 'String'
-    if a[0] == "'" and a[-1] == "'" and len(a) <= 8:
-        return 'char'
-    if a in ('true', 'false'):
-        return 'boolean'
-    if a == 'null':
-        return 'null'
-    m = RE_JAVA_NUM.fullmatch(a)
-    if m:
-        return 'long' if m.group(1) else 'int'
-    m = RE_JAVA_FLOAT.fullmatch(a)
-    if m:
-        return 'float' if m.group(1) in ('f', 'F') else 'double'
-    m = RE_JAVA_NEW.match(a)
-    if m:
-        end = _java_balanced(a, m.end() - 1)
-        if m.group(2) == '[':
-            return norm_type(m.group(1)) + '[]' * a.split('{')[0].count('[')
-        if end == len(a) or (end > 0 and a[end:].lstrip().startswith('{')):
-            return norm_type(m.group(1))
-        return None
-    m = RE_JAVA_CAST.match(a)
-    if m and (norm_type(m.group(1)).rstrip('[]') in JAVA_PRIMS or m.group(1)[:1].isupper()
-              or '.' in m.group(1)):
-        return norm_type(m.group(1))
-    if re.fullmatch(r'[\w.$]+\.class', a):
-        return 'Class'
-    if re.fullmatch(r'[A-Za-z_$][\w$]*', a):
-        return env(a)
-    m = re.fullmatch(r'([A-Za-z_$][\w$]*)\s*\[[^\[\]]*\]', a)
-    if m:                                # an element of an array
-        t = env(m.group(1))
-        return t[:-2] if t and t.endswith('[]') else None
-    m = re.fullmatch(r'(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(.*\)', a, re.S)
-    if m and _java_balanced(a, a.index('(')) == len(a):
-        return env(m.group(1) + '()')    # a method of the caller's own type
-    if re.fullmatch(r'[\w.$]+\.length', a) or re.fullmatch(r'[\w.$]+\.(length|size)\(\)', a):
-        return 'int'
-    if re.fullmatch(r'[\w.$]+\.toString\(\)', a) or a.startswith(('String.valueOf(', 'String.format(')) \
-            and _java_balanced(a, a.index('(')) == len(a):
-        return 'String'
-    return None
-
-
-def java_arg_fit(a, p):
-    """How an argument of type `a` fits a parameter of type `p`: 2 the same type, 1 by
-    primitive widening, 0 possible or unknown, -1 cannot be passed."""
-    if a is None or RE_TYPEVAR.fullmatch(p):
-        return 0
-    if a == p:
-        return 2
-    if a == 'null':
-        return -1 if p in JAVA_PRIMS else 0
-    if a in JAVA_PRIMS:
-        if p in JAVA_PRIMS:
-            return 1 if p in JAVA_WIDENS.get(a, '').split() else -1
-        return 0 if p in JAVA_ANY or p == JAVA_BOX[a] or (p == 'Number' and a != 'boolean'
-                                                         and a != 'char') else -1
-    if p in JAVA_PRIMS:
-        return 0 if JAVA_BOX[p] == a else -1
-    if a.endswith('[]') != p.endswith('[]'):
-        return 0 if p in JAVA_ANY or p == 'Cloneable' else -1
-    if a.endswith('[]'):                 # arrays: no widening or boxing of elements
-        ea, ep = a[:-2], p[:-2]
-        if RE_TYPEVAR.fullmatch(ep):
-            return -1 if ea in JAVA_PRIMS else 0
-        if ea in JAVA_PRIMS or ep in JAVA_PRIMS:
-            return -1
-        return 0 if java_arg_fit(ea, ep) >= 0 else -1
-    if a == 'String':
-        return 0 if p in JAVA_ANY or p == 'CharSequence' else -1
-    if a in JAVA_BOX.values():
-        return 0 if p in JAVA_ANY or p == 'Number' else -1
-    return 0
-
-
-def java_pick_overloads(decls, args, env):
-    """Of `decls` [(key, parameter types, varargs)], the ones a call with the argument
-    texts `args` can bind to: those that take the count, without the ones an argument's
-    type rules out, and of those the best fit when one stands out. Empty when the
-    argument types rule out every declaration: a call to another method of the name."""
-    n = len(args)
-    types = [java_arg_type(a, env) for a in args]
-    scored = []
-    for key, params, varargs in decls:
-        if not (n == len(params) or (varargs and n >= len(params) - 1)):
-            continue
-        best = None
-        # a varargs declaration takes its last parameter as an array or spread out
-        forms = [params] if not varargs else \
-            [params[:-1] + (params[-1][:-2],) * (n - len(params) + 1)] + \
-            ([params] if n == len(params) else [])
-        for form in forms:
-            fits = [java_arg_fit(a, p) for a, p in zip(types, form)]
-            if -1 not in fits:
-                best = max(best or 0, sum(fits))
-        if best is not None:
-            scored.append((best - (1 if varargs else 0), key))
-    if not scored:
-        return []
-    top = max(s for s, _ in scored)
-    return [k for s, k in scored if s == top]
 
 
 RE_TYPEVAR = re.compile(r'[A-Z][A-Z0-9]?')

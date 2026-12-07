@@ -401,5 +401,5 @@ Read this first after a context compaction.
 - 2026-12-07, overloads: export splits Java overloads into one node per
   declaration (split_overloads, after the merge). commons-lang3: with class
   files 1,875 of 1,878 call sites bound to one declaration, source only
-  1,690 of 1,871. usages, path and the hook go by overload; impact does
-  not yet. Not run on neo4j. Leftovers in TODO 3.
+  by argument count only (542 of 1,871). usages, path, impact and the hook
+  go by overload. Leftovers in TODO 4.
