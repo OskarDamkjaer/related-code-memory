@@ -1212,6 +1212,15 @@ def merge(ex, classes):
         log(f'source graph against the compiler, {lang}: ' + ', '.join(
             f"{g} {v['found']:.0%} found, {v['confirmed']:.0%} confirmed" for g, v in gs.items()))
 
+    dump = os.environ.get('CODEGRAPH_DUMP_DROPPED')
+    if dump:                             # for reading the wrong guesses: caller, callee, line
+        with open(dump, 'w') as f:
+            for s_, t_ in sorted(dropped, key=str):
+                p_ = idx['INVOKES'][(s_, t_)]
+                f.write('\t'.join(str(x) for x in (
+                    p_.get('strategy'), p_.get('confidence'),
+                    N[s_][3] if isinstance(s_, int) else s_, p_.get('line'),
+                    fqn.get(s_, s_), fqn.get(t_, t_))) + '\n')
     if dropped:
         ex.rel_rows['INVOKES'] = [r for r in ex.rel_rows['INVOKES'] if (r[0], r[1]) not in dropped]
         for k in dropped:

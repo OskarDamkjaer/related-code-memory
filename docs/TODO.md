@@ -41,29 +41,25 @@ Then, with the bench in place:
   old signature on purpose").
 - A Stop hook that runs `impact` on the diff.
 
-## 2. Java from source: the cheap part of the last 6%
+## 2. Java from source: generic inference
 
-Cost: about one session for the three small ones; the counting step for
-lambdas is an hour.
+Cost: one to two sessions.
 
-Done so far (FINDINGS, "More missed calls"): supertype BFS, project
-functional interfaces for lambdas, `X.class` generics, enum constants and
-nested types, own field types, records, Mockito `inOrder`, and dropping
-`suffix_match` guesses under confidence 0.2. What is left is spread thin.
-Expect tenths of a point per item.
+What is left of the last 4% of Java calls on neo4j is spread thin (FINDINGS,
+"More missed calls" and "Java misses, 2026-12-07"). Of 7,256 missed calls
+with a line, 1,512 are in a lambda or on a lambda parameter, 649 on a
+receiver declared with `var` (text heuristic, one run). Two shapes seen:
 
-- JDK seed gaps: `java.net.http` added (see FINDINGS). First step for
-  the rest: list the callee classes of misses that are JDK types and not
-  in the seed.
-- `unique_name` is 89% confirmed (196 wrong on neo4j). First step: read
-  the wrong ones.
-- Logger overloads: calls resolve to `InternalLog` where the compiler says
-  `Log`, or the reverse; the declaring class of an inherited overload.
 - Generic method inference: `Iterables.forEach(nodes, n -> n.getId())`
   binds `T` from the first argument; inherited JDK type variables
-  (`ResourceIterator<Node>.forEachRemaining(n -> ...)`). First step: count
-  the lambda misses whose called method's parameter is a type variable.
-  Build it (one to two sessions) only if the count is large.
-- `var x = expr` locals for field reads: the export regex sees no type.
-  The resolver knows it; let it emit the field reference, or write a
-  `var -> type` side table. About one session: an indexer change in C.
+  (`ResourceIterator<Node>.forEachRemaining(n -> ...)`).
+- An inherited method's type variable is not replaced by the subclass's
+  type argument: with `Sub extends Base<L>` and `T getLog()` in `Base`,
+  `sub.getLog().warn()` misses `warn`. The call itself resolves.
+
+First step: the second shape in `java_lsp.c` (keep the supertype's type
+arguments where the registry records `embedded_types`, substitute in the
+inherited-dispatch return), measured on neo4j; then the first.
+
+Also still open, smaller: `var x = expr` locals for field reads (the
+export regex sees no type; an indexer change in C, about one session).

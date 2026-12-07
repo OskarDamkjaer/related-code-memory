@@ -2021,8 +2021,8 @@ Now, when two types share a name, the merge takes the one whose source path
 shares the most leading directories with the class file's output directory,
 then the smallest path. Checked on a two-module fixture (same `p.T` in `a/`
 and `b/`): with only `a/target/classes` the compiled edges go to `a`'s type,
-with only `b/target/classes` to `b`'s. Not rerun on neo4j (no neo4j build in
-that session). Still open: only the first class file of a name is read, so
+with only `b/target/classes` to `b`'s. On neo4j, two full indexes: Java
+calls without a caller node 125 and 125. Still open: only the first class file of a name is read, so
 the second module's type keeps source edges only.
 
 ## Indexer cache on disk (2026-12-07)
@@ -2084,6 +2084,8 @@ headers with plain `javap` (kind and supertypes, no bytecode, cached per
 jar). Library supertypes then join the walk the JDK types already had.
 `--no-libs` turns it off.
 
+On neo4j: 466 jars, 117,021 library types, 2,903 library supertype
+edges; javap took 204 s on the first run (cached after, 0 s), Maven 6 s.
 On commons-lang: 23 jars, 6,605 library types, 4 s for Maven and 16 s for
 javap on the first run. 13 library supertype edges, for example
 `BeforeEachCallback EXTENDS Extension`, so the project's three JUnit
@@ -2098,6 +2100,37 @@ counted as compiler-generated and dropped instead of becoming an external
 edge. And commons-text bundles commons-lang3, so a jar can carry the
 project's own class names. Gradle is not handled, and `--bytecode` with
 library jars still has this problem.
+
+## Java misses, 2026-12-07
+
+neo4j at HEAD, one run each, calls found / confirmed against the compiler:
+
+| change | found | confirmed |
+|---|---|---|
+| before | 95.84% | 99.44% |
+| `HttpResponse.body()` returns its type argument | 95.84% | 99.44% |
+| inherited overloads in one class resolve | 96.09% | 99.48% |
+
+- Inherited overloads: `lsp_inherited_dispatch` gave no answer when the
+  nearest supertype declared two methods of the name with the same argument
+  count (`AbstractLogProvider.getLog(Class)` and `getLog(String)`). Overloads
+  in one class are one graph node, so the choice cannot be wrong; only a
+  distinct overload in another class still blocks. 979 more edges, still
+  100% confirmed. Missed `getLog` calls 87 to 4, `Log.warn/debug/error/info`
+  252 to 83. This was the "Logger overloads" item; the overload mix-up
+  (`InternalLog` where javac says `Log`) was 22 of the 252.
+- JDK seed: of the top missed callees none was a JDK type left out of the
+  seed after `java.net.http`. `response.body().data()` misses went 53 to
+  48; the rest have `var response = client.call()`, a generic return
+  through `var`.
+- `unique_name` wrong edges (195 on neo4j Java): the ones read are calls on
+  library receivers guessed onto the only project method of that name, for
+  example AssertJ `assertThat(x).isLessThan(y)` onto
+  `KernelVersion.isLessThan`, a buffer's `writeInt` onto
+  `PackstreamBuf.writeInt`. With class files they are dropped; without,
+  they stay.
+- `CODEGRAPH_DUMP_DROPPED=file` writes the dropped guesses (strategy,
+  confidence, file, line, caller, callee) for reading.
 
 ## Relate
 

@@ -2190,6 +2190,9 @@ static const CBMType *substitute_generic_return(JavaLSPContext *ctx, const char 
             return arg_arr[1] ? arg_arr[1] : fallback;
         }
     }
+    if (strcmp(recv_qn, "java.net.http.HttpResponse") == 0 && strcmp(method_name, "body") == 0) {
+        return arg_arr[0] ? arg_arr[0] : fallback;
+    }
     if (strcmp(recv_qn, "java.util.Map.Entry") == 0 && targ_count >= 2) {
         if (strcmp(method_name, "getValue") == 0 || strcmp(method_name, "setValue") == 0) {
             return arg_arr[1] ? arg_arr[1] : fallback;
@@ -3696,52 +3699,16 @@ static bool java_funcs_distinct(JavaLSPContext *ctx, const CBMRegisteredFunc *a,
     return false;
 }
 
-/* The methods named `mname` that the class `cls` declares and that take
- * `arity` arguments, each once; *one is set to one of them. Only methods
- * provably distinct from `like` (and from each other) are counted: one that
- * overrides `like` is `like`. */
-static int java_level_taking(JavaLSPContext *ctx, const char *cls, const char *mname, int arity,
-                             const CBMRegisteredFunc *like, const CBMRegisteredFunc **one) {
-    const CBMRegisteredFunc *seen[2] = {0};
-    int count = 0;
-    CBMMethodIter it;
-    cbm_registry_methods_chain(ctx->registry, cls, mname, &it);
-    for (int index; (index = cbm_method_iter_next(&it)) >= 0;) {
-        CBM_LSP_WORK(1);
-        const CBMRegisteredFunc *g = &it.reg->funcs[index];
-        if (!java_func_takes(g, arity) || (like && !java_funcs_distinct(ctx, g, like))) {
-            continue;
-        }
-        bool again = false;
-        for (int k = 0; k < count && k < 2; k++) {
-            again = again || !java_funcs_distinct(ctx, g, seen[k]);
-        }
-        if (again) {
-            continue;
-        }
-        if (count < 2) {
-            seen[count] = g;
-        }
-        count++;
-        if (count > 1) {
-            break; /* two: no single one */
-        }
-    }
-    if (one) {
-        *one = count == 1 ? seen[0] : NULL;
-    }
-    return count;
-}
-
 /* The inherited rule (lsp_inherited_dispatch) names the method `f` of the
  * nearest supertype that declares `mname`. javac binds the most specific
  * method applicable to the arguments' types, which can be another overload,
  * nearer or farther; the engine chooses by name and argument count only.
  * So the rule answers only where that count leaves one method: the nearest
- * declaring class has exactly one method of the name that takes the call's
- * argument count, and no farther supertype declares another one that does
- * and is provably distinct from it (java_funcs_distinct: an override is the
- * same method). Returns that method, or NULL for no answer. A JDK seed class
+ * declaring class declares the methods of the name that take the call's
+ * argument count (overloads there share one graph node, so which one javac
+ * binds does not change the edge), and no farther supertype declares another
+ * one that does and is provably distinct from all of them
+ * (java_funcs_distinct: an override is the same method). Returns that method, or NULL for no answer. A JDK seed class
  * keeps its answer: its parameters are not modelled. */
 static const CBMRegisteredFunc *java_inherited_unique_compute(JavaLSPContext *ctx,
                                                               const CBMRegisteredFunc *f,
@@ -3751,8 +3718,28 @@ static const CBMRegisteredFunc *java_inherited_unique_compute(JavaLSPContext *ct
     if (!java_is_project_type(lt)) {
         return f;
     }
-    const CBMRegisteredFunc *m = NULL;
-    if (java_level_taking(ctx, f->receiver_type, mname, arity, NULL, &m) != 1 || !m) {
+    /* Overloads declared in one class are one graph node (one qualified name),
+     * so the choice among them does not change the answer: collect them all. */
+    enum { NEAR_MAX = 16 };
+    const CBMRegisteredFunc *near[NEAR_MAX];
+    int nn = 0;
+    CBMMethodIter it;
+    cbm_registry_methods_chain(ctx->registry, f->receiver_type, mname, &it);
+    for (int index; (index = cbm_method_iter_next(&it)) >= 0;) {
+        CBM_LSP_WORK(1);
+        const CBMRegisteredFunc *g = &it.reg->funcs[index];
+        if (!java_func_takes(g, arity)) {
+            continue;
+        }
+        if (nn > 0 && strcmp(g->qualified_name, near[0]->qualified_name) != 0) {
+            return NULL; /* two declaring names at one level */
+        }
+        if (nn == NEAR_MAX) {
+            return NULL;
+        }
+        near[nn++] = g;
+    }
+    if (nn == 0) {
         return NULL;
     }
     const char *cur = lt->embedded_types ? lt->embedded_types[0] : NULL;
@@ -3762,12 +3749,27 @@ static const CBMRegisteredFunc *java_inherited_unique_compute(JavaLSPContext *ct
         if (!rt) {
             break;
         }
-        if (java_level_taking(ctx, cur, mname, arity, m, NULL) > 0) {
-            return NULL; /* a farther overload: the argument types choose */
+        /* a farther method that one of the near overloads overrides is the
+         * same method; any other one taking the count leaves the choice to the
+         * argument types */
+        cbm_registry_methods_chain(ctx->registry, cur, mname, &it);
+        for (int index; (index = cbm_method_iter_next(&it)) >= 0;) {
+            CBM_LSP_WORK(1);
+            const CBMRegisteredFunc *g = &it.reg->funcs[index];
+            if (!java_func_takes(g, arity)) {
+                continue;
+            }
+            bool same = false;
+            for (int k = 0; k < nn && !same; k++) {
+                same = !java_funcs_distinct(ctx, g, near[k]);
+            }
+            if (!same) {
+                return NULL;
+            }
         }
         cur = rt->embedded_types ? rt->embedded_types[0] : NULL;
     }
-    return m;
+    return near[0];
 }
 
 /* java_inherited_unique_compute once per (declaring class, method name,
