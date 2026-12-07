@@ -2347,7 +2347,7 @@ class Exporter:
         t0 = time.time()
         bc = self.bytecode or {}
         decl_lines = bc.get('decl_lines', {})
-        split, info = {}, {}
+        split, info, owner = {}, {}, {}
         nxt = max(N) + 1
         for old, ds in self.decls.items():
             label, name, qn, fp, sl, el, p = N[old]
@@ -2359,8 +2359,8 @@ class Exporter:
                 q['signature'] = sig
                 q['lines'] = b - a + 1
                 if a != sl:          # the indexer described one declaration only
-                    for k in ('docstring', 'complexity'):
-                        q.pop(k, None)
+                    q.pop('complexity', None)
+                    q['docstring'] = doc_comment_above(src, a)
                     q['return_type'] = java_decl_return(src, a, name) if java else ''
                 N[nxt] = [label, name, qn, fp, a, b, q]
                 self.kind[nxt] = 'method'
@@ -2380,7 +2380,7 @@ class Exporter:
                         m[i] = m[old]
             del self.kind[old]
             self.fqn.pop(old, None)
-            self.parent.pop(old, None)
+            owner[old] = self.parent.pop(old, None)
         self.split_of = split
         self.decl_info = info
 
@@ -2410,7 +2410,11 @@ class Exporter:
                 inner = desc[1:-1]
                 types = tuple(norm_type(x) for x in inner.split(', ')) if inner else ()
                 cands = [i for i in split[old] if len(info[i][4]) == len(types)]
-                same = [i for i in cands if info[i][4] == types]
+                # the one that agrees in most positions: a type alias or a type
+                # variable reads differently in source than in the descriptor
+                agree = {i: sum(x == y for x, y in zip(info[i][4], types)) for i in cands}
+                top = max(agree.values(), default=0)
+                same = [i for i in cands if agree[i] == top]
                 r = same if len(same) == 1 else cands or list(split[old])
             memo[k] = r
             return r
@@ -2438,6 +2442,18 @@ class Exporter:
                 x == y or RE_TYPEVAR.fullmatch(x.rstrip('[]')) or RE_TYPEVAR.fullmatch(y.rstrip('[]'))
                 for x, y in zip(a, b))
 
+        def enc(s):
+            return owner[s] if s in owner else self.enclosing_type(s)
+
+        # the compiler puts a Scala closure's calls on the class, not on the method the
+        # closure is written in (the merge confirms such an edge "in the type"): the
+        # descriptors of every call from a type into an overloaded method
+        from_type = defaultdict(set)
+        for s, t, p in self.rel_rows['INVOKES']:
+            if t in split and p.get('_site_descs') and isinstance(s, int):
+                for ds in p['_site_descs'].values():
+                    from_type[(enc(s), t)] |= ds
+
         for typ in list(self.rel_rows):
             rows, out = self.rel_rows[typ], []
             for s, t, p in rows:
@@ -2447,6 +2463,7 @@ class Exporter:
                     continue
                 at = p.pop('_at', None) or ()
                 sd = p.pop('_site_descs', None) or {}
+                in_type = None
                 if typ == 'OVERRIDES':
                     pairs = []
                     for a in ss or [s]:
@@ -2455,8 +2472,13 @@ class Exporter:
                             tb = sig_types(b)
                             if ta is None or tb is None or fits(ta, tb):
                                 pairs.append((a, b))
-                    if not pairs:
-                        st['split_overrides_unpaired'] += 1
+                    if not pairs and p.get('origin') in ('both', 'bytecode'):
+                        # the compiler has an override here: by parameter count
+                        pairs = [(a, b) for a in ss or [s] for b in ts or [t]
+                                 if len(sig_types(a) or ()) == len(sig_types(b) or ())]
+                        st['split_overrides_by_count'] += 1
+                    if not pairs:        # a name the two types share, not an override
+                        st['split_overrides_dropped'] += 1
                     for a, b in pairs:
                         out.append((a, b, dict(p)))
                     continue
@@ -2468,6 +2490,12 @@ class Exporter:
                 groups = defaultdict(set)        # (s', t') -> lines
                 cands = 0
                 if ts is not None and typ == 'INVOKES':
+                    if not sd and p.get('origin') == 'both' and isinstance(s, int):
+                        # confirmed in the type: the overloads the type calls
+                        ds = from_type.get((enc(s), t))
+                        if ds:       # one call, bound to one of them
+                            sd = {ln: None for ln in lines} or {0: None}
+                            in_type = [sorted({i for d in ds for i in by_desc(t, d)})]
                     if sd:
                         sites = sd
                     else:
@@ -2480,6 +2508,8 @@ class Exporter:
                         if ds is not None:
                             picks = [by_desc(t, d) for d in ds]
                             how = 'compiler'
+                        elif in_type:
+                            picks, how = in_type, 'compiler_in_type'
                         else:
                             ns = java_call_argcs(csrc, ln, N[t][1]) if csrc and ln else ()
                             picks = [x for x in ([i for i in ts if takes(i, n)]
@@ -2776,6 +2806,27 @@ def java_decl_params(src, line, name, before=r'(?<![\w$.])'):
     return '(' + ', '.join(params) + ')', tuple(types), varargs
 
 
+def doc_comment_above(src, line):
+    """Text of the /** ... */ comment that ends right above 1-based `line` (annotations
+    may sit in between), '' when there is none."""
+    i = line - 2
+    while i >= 0 and (not src[i].strip() or src[i].lstrip().startswith('@')):
+        i -= 1
+    if i < 0 or not src[i].rstrip().endswith('*/'):
+        return ''
+    j = i
+    while j >= 0 and '/**' not in src[j]:
+        if '*/' in src[j] and j != i or i - j > 200:
+            return ''
+        j -= 1
+    if j < 0:
+        return ''
+    body = '\n'.join(src[j:i + 1])
+    body = body[body.index('/**') + 3:body.rindex('*/')]
+    return ' '.join(x for x in (re.sub(r'^\s*\*+ ?', '', ln).strip()
+                                for ln in body.split('\n')) if x)
+
+
 RE_COLON_PARAM = re.compile(
     r'(?:(?:vararg|val|var|implicit|using|private|protected|override|final|noinline|'
     r'crossinline|inline)\s+)*`?[\w$]+`?\s*:\s*(.+)$', re.S)
@@ -2793,6 +2844,7 @@ def jvm_type(t):
     dims = ''
     while t.endswith('[]'):
         t, dims = t[:-2], dims + '[]'
+    t = re.sub(r'\[.*\]$', '', t, flags=re.S)         # Scala type arguments: Seq[A]
     return JVM_TYPES.get(t, t.rstrip('?')) + dims
 
 
@@ -2820,7 +2872,7 @@ def colon_decl_params(src, line, name):
     return d[0], tuple(types), bool(types) and types[-1].endswith('...')
 
 
-RE_TYPEVAR = re.compile(r'[A-Z][A-Z0-9]?')
+RE_TYPEVAR = re.compile(r'[A-Z][A-Z0-9_]*')    # T, K2, KEY: a type variable by convention
 JAVA_MODIFIERS = set('public protected private static final abstract synchronized native '
                      'default strictfp'.split())
 

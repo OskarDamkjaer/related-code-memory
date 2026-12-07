@@ -93,20 +93,21 @@ With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says wheth
                    import or a type and is often a macro or an inlined call
         null       no class file for the source side (e.g. tests when only main classes were given)
   INVOKES.lines       (bytecode) every call site line of this caller/callee pair; `line` is the first
-  INVOKES.overloads   for a callee that is not one node per overload (JDK and library methods,
-        Kotlin, Scala): which overload(s) the call site binds to, e.g. "map(Path, String)"
+  INVOKES.overloads   for a callee that is not one node per overload (JDK and library methods):
+        which overload(s) the call site binds to, e.g. "map(Path, String)"
   INVOKES.candidates  the call fits this many overloads and has an edge to each; the graph could
-        not tell which one it is (source without class files). Absent when the edge is certain.
+        not tell which one it is (no class file for the caller). Absent when the edge is certain.
   INVOKES.receiver    static type(s) the method is called on, " | " separated. The edge points at the
         method's declaration, which may sit in a supertype: `node.id()` and `rel.id()` can both point at
         Entity.id, and receiver tells them apart.
 
-Overloads (Java): one (:Method) node per declaration. They share `fqn` and `name`, so a match on
+Overloads: one (:Method) node per declaration. They share `fqn` and `name`, so a match on
   fqn returns every overload, each with its own callers, callees and lines.
-  (:Method).params     parameter types, e.g. "(Path, String)"; arity is their number
+  (:Method).params     parameter types as written, e.g. "(Path, String)", Kotlin and Scala
+        "(Int, String)"; arity is their number. Null for a Kotlin or Scala method without overloads.
   (:Method).sig        names one node: the fqn, followed by params when the name has overloads.
   (:Method).overloads, overloadCount   all overloads of this name, " | " separated
-  Kotlin, Scala and JDK/library methods are still one node per name (params is null).
+  JDK and library methods are one node per name.
 
 Known gaps: calls through reflection, DI or generated code are missing; without bytecode,
 types from libraries/JDK are not nodes and a call may point at several overloads (`candidates`).

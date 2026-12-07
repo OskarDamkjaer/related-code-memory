@@ -392,6 +392,10 @@ def test_java_declarations():
     assert e.java_decl_params(src, 1, 'remove')[1] == ('T[]', 'int')
     assert e.java_decl_return(src, 1, 'remove') == 'T[]'
     assert e.java_decl_return(['  public Fmt(int w) {'], 1, 'Fmt') == ''
+    doc = ['  /**', '   * Pads it.', '   * @param v what', '   */', '  @Override', '  void f(int v) {}',
+           '  /* not doc */', '  void g() {}']
+    assert e.doc_comment_above(doc, 6) == 'Pads it. @param v what' and e.doc_comment_above(doc, 5) \
+        == 'Pads it. @param v what' and e.doc_comment_above(doc, 8) == ''
     assert e.java_decl_return(['  Map<String, List<X>> get() {'], 1, 'get') == 'Map<String, List<X>>'
 
 
@@ -450,7 +454,7 @@ def test_split_overloads():
             assert 2 not in ex.kind and sorted(by) == [2, 5, 8]
             assert ex.param_types(by[5]) == ('int', 'boolean')
             assert ex.nodes[by[8]][6].get('docstring') == 'doc'
-            assert 'docstring' not in ex.nodes[by[2]][6]
+            assert ex.nodes[by[2]][6]['docstring'] == ''
             assert ex.nodes[by[2]][6]['return_type'] == 'String'
             calls = sorted((s, t) for s, t, _ in ex.rel_rows['INVOKES'])
             assert calls == sorted([(by[2], by[5]), (by[5], 4), (3, by[2]), (3, by[8])]), calls

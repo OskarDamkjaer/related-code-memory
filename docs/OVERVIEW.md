@@ -60,8 +60,7 @@ FINDINGS says how many.
 - **Refresh** is a full rebuild, build included. Answers come from the old
   graph, with a note, until the new one is swapped in.
 - **Memory.** The graph process holds the whole graph.
-- **Coverage.** Kotlin and Scala overloads share one node. No reflection,
-  no dependency injection. Gradle support is checked on a small fixture only.
+- **Coverage.** No reflection, no dependency injection. Gradle support is checked on a small fixture only.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user.
 

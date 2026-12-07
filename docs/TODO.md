@@ -86,29 +86,30 @@ neo4j fan-out check.
 
 Cost: half a session each.
 
-Java overloads are one node per declaration since 2026-12-07 (FINDINGS, "One
-node per overload"). Left, in the order they matter:
+Overloads are one node per declaration since 2026-12-07 (FINDINGS, "One node
+per overload"), on the assumption that class files are there. Left:
 
+- **No agent run yet.** The split was checked by reading graphs and tool
+  answers. First step: the a296e00e8be task (`PageSwapper.write` loses a
+  parameter; three overloads) with the hook, two runs, against the numbers
+  in FINDINGS "Grep-hard tasks".
 - **The eval scripts go by name.** `codegraph/eval/bytecode.py` and
   `truth3.py` compare by name and have not been run against a split graph.
   First step: one `eval/bytecode.py` run on neo4j to see that the found and
   confirmed numbers do not move.
-- **neo4j has not been indexed with the split.** The numbers are from
-  commons-lang3 and a fixture. First step: index neo4j with class files,
-  read `split_*` in `meta.json`, and rerun the a296e00e8be task
-  (`PageSwapper.write`, three overloads) with the hook.
-- **Calls whose argument count no declaration takes** (42 sites on
-  commons-lang3, mostly a JDK method bound to a repository method of the
-  same name) get an edge to every declaration. Earlier finding: 88% of such
-  lines are wrong edges. First step: drop them when the strategy is a name
-  guess and count what the compiler says about the rest.
-- **Kotlin and Scala overloads share a node.** The split reads Java
-  declarations only. With class files the line of each compiled method
-  would place it in a declaration span without reading parameter types.
-  First step: check that the indexer writes `variants` for Kotlin and
-  Scala overloads, on ktor and scala-xml.
-- **Small:** generic overloads whose parameter types read the same stay
-  one node; `this(...)` is an edge only with class files; the declarations
-  the indexer did not describe have no `doc` and no `complexity`; a graph
-  indexed before the split has no `sig`, and `path` finds nothing in it
-  until it is re-indexed.
+- **Kotlin on a real project.** Checked on a fixture only. First step:
+  index ktor with class files and read `split_*` and
+  `overload_declarations_unread` in `meta.json`.
+- **138 methods on neo4j stay one node**, mostly Scala: a second parameter
+  list, or declarations that read the same (a qualified name two nested
+  objects share). First step: read 20 of them and see whether the
+  compiled method's first line alone could place each declaration.
+- **Calls the compiler does not have** point at every overload that fits
+  (3,771 call sites on neo4j, all `origin` `source` or empty). Fine while
+  class files are the rule. If files edited since the build turn out to
+  matter in agent runs, the indexer's resolver knows the argument types
+  and could report the declaration it picked.
+- **Small:** `this(...)` is an edge only with class files; return types of
+  the declarations the indexer did not describe are read for Java only; a
+  graph indexed before the split has no `sig`, and `path` and `impact`
+  find nothing in it until it is re-indexed.

@@ -514,8 +514,8 @@ a subclass overriding `fmt(String)` got the callers of all four as "callers
 through the overridden method"; the node's lines were those of one
 declaration.
 
-The export now ends with a split (`Exporter.split_overloads`): a Java method
-with several declarations becomes one node per declaration. Everything
+The export now ends with a split (`Exporter.split_overloads`): a Java, Kotlin
+or Scala method with several declarations becomes one node per declaration. Everything
 before it (the indexer, the edge mapping, the bytecode merge) still works on
 one node per qualified name, so node identity changes in one place. The
 nodes share `fqn`; `params` (`(Path, String)`), `arity` and `sig` (fqn plus
@@ -527,12 +527,17 @@ params) tell them apart. Edges move like this:
 - Calls into one, with class files: the merge keeps the descriptor the
   compiler has at each call line, and a descriptor maps to a declaration by
   the first code line of that method in the class file, else by parameter
-  types.
+  types. The line also places the compiler's own variants of a declaration
+  (Kotlin `foo$default`, a Scala trait's `foo$`).
+- A call in a Scala closure, which the compiler puts on the class and not
+  on the method: the declarations that the class calls. Often one.
 - Calls into one that the compiler does not have at that line (a file
   edited since the build, code without class files): the declarations that
   take the number of arguments written at the call. When several do, each
   gets the edge and `INVOKES.candidates` says how many.
-- `OVERRIDES` pairs declarations with the same parameter types.
+- `OVERRIDES` pairs declarations with the same parameter types (a type
+  variable fits any type). A pair the indexer made by name alone, with no
+  declaration that fits, is dropped.
 - `DECLARES`, `TESTS`, `REFERENCES` go to every declaration.
 
 The reason given earlier for not doing this ("two models, because code
@@ -564,13 +569,39 @@ class files 11 call sites of 1,878 come down to the argument count at all.
 The split takes 0.1 s with class files. Three methods stay one node (generic
 overloads whose parameter types read the same, e.g. `Validate.notEmpty`).
 
+neo4j at 2994b43b (Java and Scala, class files from `mvn install
+-DskipTests`), one run: 5,828 methods with several declarations become
+13,827 nodes; 138 stay one node (mostly Scala: a second parameter list, or
+two declarations that read the same). The split takes 3.5 s of a 127 s
+export. Call sites into the split methods:
+
+| how the declaration was chosen | call sites | of them with several candidates |
+|---|---|---|
+| the compiler's descriptor at the line | 143,633 | 113 |
+| the descriptors of the enclosing class (Scala closures) | 1,389 | 428 |
+| argument count, Java caller without that call in its class file | 240 | 75 |
+| nothing to go by (Scala caller without that call in its class file) | 3,531 | 3,531 |
+
+144,646 of 148,793 (97%) point at one declaration. The last two rows are
+edges the compiler does not have: `origin` is `source` or empty on them
+already. 83 `OVERRIDES` edges made by name were dropped, 8 that the
+compiler has were paired by parameter count. `usages` on `PageSwapper.write`
+lists its three overloads with their own callers and overriding methods.
+
+Kotlin was checked on a Maven fixture only (class methods, a default
+argument, extension functions): every call bound to one declaration.
+
+Every declaration has its own doc comment, lines and return type (return
+type for Java only).
+
 Tools: `usages` takes `Type.name(int, String)` for one overload and lists
 all of them with an `overload` column otherwise; `args` selects by parameter
 count. `path` and `impact` walk by `sig`, so a chain cannot enter one
 overload and leave by another, and a change to one overload is not a change
 to the others. The hook lists the callers of the declaration that changed,
 matched by parameter types. `this(...)` between constructors is an edge
-(with class files). Checked on the fixture, over MCP stdio.
+(with class files). Checked on the fixture, over MCP stdio; `usages` also
+on neo4j.
 
 Not done: see TODO, "Overloads: what the split left".
 
@@ -1553,8 +1584,8 @@ Questions this answers that grep and the source graph cannot:
 Two deviations from what the vision sketched:
 
 - Overloads stayed one `Method` node per name, with the signatures listed on
-  the node and the bound overload on each call edge. Changed on 2026-12-07
-  for Java, see "One node per overload".
+  the node and the bound overload on each call edge. Changed on 2026-12-07,
+  see "One node per overload".
 - Class files are trusted to belong to the indexed commit. codegraph does
   not check that.
 
@@ -2550,9 +2581,11 @@ indexer binary changed and starts from scratch.
 
 As of 2026-12-07. Numbers are in the sections named.
 
-- Java overloads are one `Method` node per declaration. Without class
-  files a call into them has an edge to every overload that takes its
-  number of arguments ("One node per overload"). Kotlin, Scala and JDK methods are one node per name.
+- Overloads are one `Method` node per declaration. A call the compiler
+  does not have (no class file, or a file edited since the build) has an
+  edge to every overload that takes its number of arguments, in Scala and
+  Kotlin to every overload ("One node per overload"). JDK and library
+  methods are one node per name.
 - Java from source misses a few percent of calls: inherited type
   variables, `var` locals, JDK seed gaps and many small shapes ("Java
   misses, 2026-12-07"). With class files this does not matter, except for

@@ -403,3 +403,8 @@ Read this first after a context compaction.
   files 1,875 of 1,878 call sites bound to one declaration, source only
   by argument count only (542 of 1,871). usages, path, impact and the hook
   go by overload. Leftovers in TODO 4.
+- Overloads, continued: rebased on main; argument types from call text
+  taken out (class files assumed); impact by sig; Kotlin and Scala split by
+  the compiled method's first line; neo4j indexed: 97% of 148,793 call
+  sites into overloads point at one declaration, split 3.5 s. No agent run.
+
