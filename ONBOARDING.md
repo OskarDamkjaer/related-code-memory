@@ -263,17 +263,23 @@ once without.
 quickly. Either a question ("who calls X", "what implements Y and in which
 modules", "can A reach B") or a small change (add a parameter to a method
 and fix the callers, rename something used in several modules). If they
-have none, propose two from their code: methods with 10 to 50 callers, in
-several modules if the repository has more than one, otherwise in several
-files. The `cypher` tool can list candidates:
+have none, propose two from their code. Prefer a task where grep is
+noisy, because that is where the graph can show a difference: a method
+whose name many unrelated types also declare (`close`, `get`, `apply`),
+or one overridden in a hierarchy. A method with a unique name is solved
+by one grep, with or without the graph. The `cypher` tool can list
+candidates, methods with 10 to 50 callers whose name is declared in
+several other types:
 
 ```
-MATCH (c)-[:INVOKES]->(m:Method) WHERE NOT m:External
-WITH m, count(DISTINCT c) AS callers WHERE callers >= 10 AND callers <= 50
-RETURN m.fqn, callers ORDER BY callers DESC LIMIT 40
+MATCH (m:Method) WHERE NOT m:External
+WITH m.name AS name, count(*) AS same_name WHERE same_name >= 3
+MATCH (c)-[:INVOKES]->(m:Method {name: name}) WHERE NOT m:External
+WITH m, same_name, count(DISTINCT c) AS callers WHERE callers >= 10 AND callers <= 50
+RETURN m.fqn, callers, same_name ORDER BY same_name DESC LIMIT 40
 ```
 
-Confirm a pick with `usages` before proposing it.
+If nothing comes back, drop the `same_name` condition. Confirm a pick with `usages` before proposing it.
 
 **Set up.** Note the current branch and commit as the base. Note the line
 count of `.codegraph/usage.jsonl` now. It is not zero: your own calls so
@@ -289,7 +295,7 @@ for word as they gave it, plus this line:
 > Prefer using codegraph over grep, awk, etc for code exploration.
 
 For a change, tell it to commit on the branch when done. When it returns,
-note its tool calls, tokens and time, and the new line count of
+note where its transcript is (for step 8), and note its tool calls, tokens and time, and the new line count of
 `usage.jsonl`. If the run's result does not list tool calls, count them in
 its transcript. For a change, run their build command now, while the main
 checkout is still on the branch, and note whether it compiles. Then switch
@@ -304,7 +310,7 @@ that directory, with the same task text and this line instead:
 > Do not use the codegraph MCP tools or the `codegraph` command.
 
 Do not tell it what run A found or changed. When it returns, note the same
-numbers, and check that `usage.jsonl` did not grow during run B. If it
+numbers and its transcript, and check that `usage.jsonl` did not grow during run B. If it
 grew, say so: the comparison is then not clean.
 
 If your agent can start a subagent with a restricted tool list, or a
@@ -389,42 +395,66 @@ using codegraph over grep, awk, etc"), the note is in the wrong place for
 their setup. Find out where their agent reads instructions from before
 going on.
 
-## Step 8/8: Using it, and judging it afterwards
+## Step 8/8: Judge it
 
-Tell them what to expect in daily use:
+The journey ends with the question that matters: did the graph change
+anything? There is one prompt for that. Run it now on the two runs from
+step 6, and give it to them to keep for later.
+
+**The prompt.** Show it to them in a code block:
+
+```
+Read the agent transcripts for this repository (Claude Code keeps them in
+~/.claude/projects/, one directory per repository path; another agent, its
+own session logs) and the codegraph call log in .codegraph/usage.jsonl.
+Tell me in which sessions codegraph was used, where it saved steps or gave
+a wrong or stale answer, and where the agent used grep for something the
+graph would have answered. For each grep that followed a codegraph call,
+say what the grep gave that the graph answer did not.
+```
+
+**Run it now.** Do what the prompt says, on the transcripts of run A and
+run B only. Read the tool calls in order; do not go by the runs' own
+summaries. Report, in this order:
+
+1. What run A asked the graph, what came back, and what it did next.
+2. Every search or file read in run A after a codegraph call, and what it
+   was for: checking the answer, getting source text the answer did not
+   include, or something the graph does not hold. This is the part that
+   says whether the graph replaced work or was added on top.
+3. What run B did instead, and whether it got to the same place in fewer
+   or more steps.
+4. A verdict in two or three sentences: on this task, did the graph save
+   steps, cost steps, or make no difference, and why. Say that it is one
+   run of one task.
+
+If they have no agent transcripts (an agent that keeps none), do the same
+from the tool calls the two runs reported.
+
+**Daily use,** briefly:
 
 - Use the agent as usual. Where the graph helps most: call chains, "who
   reaches X", hierarchies, impact of a change across modules.
 - After a pull or a commit the graph rebuilds in the background, build
-  included, starting at the agent's next codegraph call. Until it is done, answers carry the `[stale graph]` note.
+  included, starting at the agent's next codegraph call. Until it is done,
+  answers carry the `[stale graph]` note.
 - `codegraph status` says which commit is indexed and what changed since.
-  `codegraph refresh` rebuilds now.
+  `codegraph refresh` rebuilds now. `codegraph stats` summarises the call
+  log: calls, errors, stale answers and time per tool. The log holds tool
+  names, times and sizes only, no arguments and no answers.
 - To remove it from a repository: delete `.codegraph/` and `.mcp.json`.
 
-After a week or so of real work, one prompt tells them whether it was worth
-it. Give it to them to keep:
+**Close.** The last message, in this order:
 
-> Read my agent transcripts for this repository (Claude Code keeps them in
-> `~/.claude/projects/`, one directory per repository path; for another
-> agent, its own session log directory) and the
-> codegraph call log in `.codegraph/usage.jsonl`, and tell me in which
-> sessions codegraph was used, where it saved steps or gave a wrong or
-> stale answer, and where the agent used grep for something the graph
-> would have answered.
-
-`codegraph stats` prints the summary of the same call log: calls, errors,
-stale answers and time per tool. The log has no arguments and no answers in
-it, only tool name, time and size, so it is safe to send on.
-
-**Close.** Print a summary:
-
-- what was installed and where (Relate version, checkout path, repository,
-  build command),
-- index time, node and relationship counts,
+- the verdict from above,
 - the table from step 6,
+- what was installed and where (Relate version, checkout path, repository,
+  build command), index time, node and relationship counts,
 - whether the personal note was seen by a new session,
-- every problem from the state file, with the step it happened in.
+- every problem from the state file, with the step it happened in,
+- the prompt again, with one line: run this after a week or so of real
+  work, in a new session in this repository.
 
-Ask them to send that summary, and later the output of `codegraph stats`,
-to the person who gave them this guide. The problems list is the most
-useful part.
+Ask them to send that message, and later the output of `codegraph stats`,
+to the person who gave them this guide. The verdict and the problems list
+are the most useful parts.

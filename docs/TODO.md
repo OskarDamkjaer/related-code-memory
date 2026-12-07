@@ -59,3 +59,20 @@ the known one-node-per-overload limit; the first looks like a display bug.
 
 First step: reproduce both on commons-cli with `usages` on
 `HelpFormatter` constructors and compare with `javap -c`.
+
+## 4. `usages` answers without the source line
+
+Cost: under half a session.
+
+In the onboarding run the agent called `usages` once (15 callers with file
+and line numbers, all correct) and then grepped for the same call sites.
+The transcript shows why: to edit the calls it needed their text, which
+`usages` does not return, and one grep gives both the list and the text. So
+on a change with a greppable name the graph call is added on top of the
+grep, not instead of it. One run.
+
+First step: let `usages` print the source line of each call site (read
+from the working tree, marked when the file is stale), rerun the same task
+on commons-cli and see whether the grep goes away. Also try the task shape
+the guide now prefers, a method name declared in several types, where grep
+returns sites that are not callers.
