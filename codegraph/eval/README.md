@@ -32,7 +32,7 @@ written down before the runs (`tasks.json`, `truth/`).
 | `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
 | `matrix_report.py` | the tables across that model matrix |
-| `bench.py`, `bench_tasks.json` | change tasks where callers mostly never name the type, run in a built neo4j checkout and scored by compiling; results in `results/bench/` |
+| `bench.py`, `bench_tasks.json` | change tasks where callers mostly never name the type, run in a built neo4j checkout and scored by compiling; results in `results/bench/`; the steer trial in `results/trial-steer/` |
 
 The truth scripts keep their numbers: each writes the file with the same
 number, which `score.py` reads.

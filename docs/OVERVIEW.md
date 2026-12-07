@@ -47,7 +47,10 @@ The next step is onboarding and installation (TODO.md).
   the type, 3 to 6 times more grep hits than real calls), agents solved them
   with grep in under 90 s, with or without the graph. One run each.
 - **Agents do not reach for it by themselves.** The post-edit hook gets its
-  answers read; the MCP tools are rarely called unprompted.
+  answers read; the MCP tools are rarely called unprompted. With "Prefer
+  using codegraph over grep, awk, etc for code exploration." in the
+  instructions they used it on one of two tasks every time, at about the
+  same time, cost and correctness (three runs per arm).
 - **With class files the graph is the compiler's.** Java from source alone
   is 96.1% of calls found and 99.5% right on neo4j, 98.6% and 97.0% on
   commons-lang. Kotlin and Scala from source have about half the calls

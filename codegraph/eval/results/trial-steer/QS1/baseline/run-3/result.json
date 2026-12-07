@@ -1,0 +1,24 @@
+{
+ "task": "QS1",
+ "setup": "baseline",
+ "model": "sonnet",
+ "rc": 0,
+ "wall_s": 51,
+ "cost_usd": 0.20323640000000004,
+ "turns": 10,
+ "tools": {
+  "Grep": 1,
+  "Bash": 8
+ },
+ "hook_lines": 0,
+ "files_changed": 28,
+ "task_files_changed": 26,
+ "task_files": 26,
+ "compile": {
+  "rc": 0,
+  "errors": 0,
+  "relevant": 0,
+  "where": [],
+  "seconds": 111
+ }
+}

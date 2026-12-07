@@ -2194,6 +2194,42 @@ edit picked up as a compiled edge by `refresh`.
   `mvn dependency:build-classpath` and writes `target/codegraph.cp` in each
   module; `refresh` keeps the option.
 
+## Trial: "prefer codegraph" in the instructions (2026-12-07)
+
+The two bench tasks (FINDINGS, "Bench: add a parameter"), three Sonnet runs
+per arm. `baseline`: built-in tools. `steer`: codegraph MCP, the post-edit
+hook, and the line colleagues would put in CLAUDE.md: "Prefer using
+codegraph over grep, awk, etc for code exploration." (`bench.py`, results
+in `codegraph/eval/results/trial-steer/`). Medians of three runs:
+
+| task | arm | time | cost | graph calls per run | right files | compiles |
+|---|---|---|---|---|---|---|
+| QS1 `cancel()` | baseline | 51 s | $0.20 | 0, 0, 0 | 26/26 every run | 3/3 |
+| | steer | 69 s | $0.14 | 2, 2, 2 | 26/26 every run | 3/3 |
+| TO1 `memoryTracker()` | baseline | 22 s | $0.08 | 0, 0, 0 | 34/34 once | 1/3 |
+| | steer | 25 s | $0.09 | 0, 0, 0 | 34/34 once | 1/3 |
+
+- With the line, the agent used the graph on QS1 every time (`usages`,
+  then `hierarchy`) and never on TO1, where it went straight to grep.
+- QS1: steer was slower (69 s against 51 s) and cheaper ($0.14 against
+  $0.20; the spread within an arm is $0.10 to $0.28). TO1: no difference.
+  Correctness was the same in every pair.
+- TO1 fails 2 times in 3 in both arms on the same site: a method reference
+  `Connection::memoryTracker`. The graph has it (`REFERENCES`, which
+  `usages` returns), but no TO1 run asked the graph. The bench's truth list
+  first came from `INVOKES` only and missed it; it now includes
+  `REFERENCES`.
+- The instruction must reach the agent. Written into the checkout's
+  CLAUDE.md, a `claude -p` started inside a Claude Code session did not
+  load it, and those runs (kept as `steer-noprompt`) used the graph in 2 of
+  6. The rerun gives it with `--append-system-prompt`. Worth checking in
+  onboarding that a colleague's CLAUDE.md line is actually seen.
+
+Reading: the line makes the agent use the graph some of the time, at about
+the same cost and correctness, on tasks grep already solves. It does not
+show that the graph helps on these tasks; it shows that it does not get in
+the way. Three runs per arm.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens

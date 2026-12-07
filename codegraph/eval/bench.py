@@ -9,7 +9,10 @@ that is reset between runs, so its build output and index are reused:
     python3 bench.py score REPO TASK               compile errors at HEAD
 
 baseline: built-in tools only. hook: the codegraph MCP server and the
-PostToolUse hook that `codegraph install --hook` writes. REPO must be built
+PostToolUse hook that `codegraph install --hook` writes. steer: hook, plus the
+line colleagues would add to CLAUDE.md (STEER_TEXT), given with
+--append-system-prompt.
+RUN=n keeps repeated runs apart (TASK/SETUP/run-n). REPO must be built
 (`mvn install -DskipTests`) and indexed (`codegraph index`).
 
 Score: whether `mvn -o test-compile` of the task's modules passes after
@@ -30,6 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CODEGRAPH = os.path.join(HERE, '..', 'codegraph')
 MODEL = os.environ.get('MODEL', 'sonnet')
 RESULTS = os.environ.get('RESULTS', os.path.join(HERE, 'results', 'bench'))
+RUN = os.environ.get('RUN')
+STEER_TEXT = ('Prefer using codegraph over grep, awk, etc for code exploration.\n')
 TASKS = json.load(open(os.path.join(HERE, 'bench_tasks.json')))
 
 
@@ -44,12 +49,16 @@ def reset(repo):
     sh(['git', 'checkout', '-q', '--', '.'], cwd=repo)
     # untracked files the agent or a setup wrote; leave build output and the index
     sh(['git', 'clean', '-fdq', '-e', 'target', '-e', '.codegraph'], cwd=repo)
-    for p in ('.mcp.json', '.claude'):
+    for p in ('.mcp.json', '.claude', 'CLAUDE.md'):
         q = os.path.join(repo, p)
         if os.path.isdir(q):
             shutil.rmtree(q)
-        elif os.path.exists(q):
+        elif os.path.exists(q) and not tracked(repo, p):
             os.remove(q)
+
+
+def tracked(repo, path):
+    return sh(['git', 'ls-files', '--error-unmatch', path], cwd=repo, check=False).returncode == 0
 
 
 def compile_errors(repo, modules, method):
@@ -72,14 +81,15 @@ def compile_errors(repo, modules, method):
 
 def run(repo, task, setup):
     tk = TASKS[task]
-    out = os.path.join(RESULTS, task, setup)
+    out = os.path.join(RESULTS, task, setup, f'run-{RUN}') if RUN else \
+        os.path.join(RESULTS, task, setup)
     os.makedirs(out, exist_ok=True)
     reset(repo)
     allowed = ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write']
     blocked = 'Agent,Task,WebSearch,WebFetch,Skill,TodoWrite,NotebookEdit'
     mcp = os.path.join(out, 'mcp.json')
     servers = {}
-    if setup == 'hook':
+    if setup in ('hook', 'steer'):
         servers['codegraph'] = {'command': CODEGRAPH, 'args': ['mcp', repo]}
         sh([CODEGRAPH, 'install', '--hook', '--no-instructions', repo], check=False)
         allowed.append('mcp__codegraph')
@@ -89,6 +99,11 @@ def run(repo, task, setup):
            '--model', MODEL, '--max-turns', '200', '--mcp-config', mcp, '--strict-mcp-config',
            '--permission-mode', 'acceptEdits', '--allowedTools', ','.join(allowed),
            '--disallowedTools', blocked]
+    if setup == 'steer':
+        # what colleagues would put in CLAUDE.md; given as a system-prompt addition, because
+        # a nested `claude -p` inside a Claude Code session did not load the checkout's
+        # CLAUDE.md (checked 2026-12-07)
+        cmd += ['--append-system-prompt', STEER_TEXT]
     t0 = time.time()
     with open(os.path.join(out, 'transcript.jsonl'), 'w') as tr:
         try:
@@ -98,11 +113,11 @@ def run(repo, task, setup):
             rc = -9
     wall = round(time.time() - t0)
     # leave setup files out of the patch
-    for p in ('.mcp.json', '.claude'):
+    for p in ('.mcp.json', '.claude', 'CLAUDE.md'):
         q = os.path.join(repo, p)
         if os.path.isdir(q):
             shutil.rmtree(q)
-        elif os.path.exists(q):
+        elif os.path.exists(q) and not tracked(repo, p):
             os.remove(q)
     diff = sh(['git', 'diff'], cwd=repo).stdout
     with open(os.path.join(out, 'patch.diff'), 'w') as f:
@@ -132,6 +147,10 @@ def run(repo, task, setup):
     with open(os.path.join(out, 'result.json'), 'w') as f:
         json.dump(res, f, indent=1)
     reset(repo)
+    if res['compile']['errors']:          # a failed build leaves partial class files
+        back = compile_errors(repo, tk['modules'], tk['method'])
+        if back['errors']:
+            sys.exit(f'the checkout does not compile at HEAD after the reset: {back}')
     print(json.dumps({k: res[k] for k in ('setup', 'wall_s', 'cost_usd', 'files_changed',
                                           'task_files_changed', 'task_files')} |
                      {'compiles': res['compile']['errors'] == 0, 'errors': res['compile']['errors'],

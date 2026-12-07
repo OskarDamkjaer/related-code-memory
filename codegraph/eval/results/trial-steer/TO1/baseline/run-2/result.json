@@ -1,0 +1,24 @@
+{
+ "task": "TO1",
+ "setup": "baseline",
+ "model": "sonnet",
+ "rc": 0,
+ "wall_s": 22,
+ "cost_usd": 0.08285669999999999,
+ "turns": 9,
+ "tools": {
+  "Grep": 4,
+  "Bash": 4
+ },
+ "hook_lines": 0,
+ "files_changed": 34,
+ "task_files_changed": 34,
+ "task_files": 34,
+ "compile": {
+  "rc": 0,
+  "errors": 0,
+  "relevant": 0,
+  "where": [],
+  "seconds": 13
+ }
+}

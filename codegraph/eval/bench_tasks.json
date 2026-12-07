@@ -47,7 +47,7 @@
   "method": "cancel"
  },
  "TO1": {
-  "what": "TransactionOwner.memoryTracker(): add a parameter. grep finds 287 `.memoryTracker()` calls; the compiler has 47 to this method and its overrides, in 30 files.",
+  "what": "TransactionOwner.memoryTracker(): add a parameter. grep finds 287 `.memoryTracker()` calls; the compiler has 47 to this method and its overrides, in 30 files, plus one method reference (`Connection::memoryTracker`).",
   "prompt": "In this repository (neo4j), add a parameter `boolean forStatement` to the method `memoryTracker()` of the interface `org.neo4j.bolt.protocol.common.connector.tx.TransactionOwner`. Update every implementation and every call of that method (directly or through a subtype) so that the code compiles. Where a caller has no value at hand, pass `false`. Do not change other methods named memoryTracker. Do not run Maven or any other build; the change is checked by compiling afterwards.",
   "method": "memoryTracker",
   "modules": [
@@ -86,6 +86,7 @@
    "community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListenerTest.java",
    "community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListenerTest.java",
    "community/bolt/src/test/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializerTest.java",
+   "community/bolt/src/test/java/org/neo4j/bolt/testing/mock/ConnectionMockFactory.java",
    "community/bolt/src/test/java/org/neo4j/bolt/tx/TransactionManagerImplTest.java",
    "community/server/src/main/java/org/neo4j/server/http/cypher/TransactionHandle.java"
   ]

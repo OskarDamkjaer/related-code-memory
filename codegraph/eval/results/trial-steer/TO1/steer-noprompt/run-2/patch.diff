@@ -1,0 +1,653 @@
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/LegacyProtocolHandshakeHandler.java b/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/LegacyProtocolHandshakeHandler.java
+index c12ebb2ee5d..ada67d496ce 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/LegacyProtocolHandshakeHandler.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/LegacyProtocolHandshakeHandler.java
+@@ -47,7 +47,7 @@ public final class LegacyProtocolHandshakeHandler extends AbstractProtocolHandsh
+ 
+     @Override
+     public void handlerRemoved(ChannelHandlerContext ctx) {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+@@ -121,7 +121,7 @@ public final class LegacyProtocolHandshakeHandler extends AbstractProtocolHandsh
+ 
+     private void handleModernHandshake(ChannelHandlerContext ctx) {
+         this.connection
+-                .memoryTracker()
++                .memoryTracker(false)
+                 .allocateHeap(ModernProtocolHandshakeHandler.SHALLOW_SIZE
+                         + ModernProtocolNegotiationInitMessageEncoder.SHALLOW_SIZE
+                         + ModernProtocolNegotiationFinalizeMessageDecoder.SHALLOW_SIZE);
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/ModernProtocolHandshakeHandler.java b/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/ModernProtocolHandshakeHandler.java
+index 4a4ace6aa55..99508ae3794 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/ModernProtocolHandshakeHandler.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/negotiation/handler/ModernProtocolHandshakeHandler.java
+@@ -57,7 +57,7 @@ public final class ModernProtocolHandshakeHandler
+ 
+     @Override
+     public void handlerRemoved(ChannelHandlerContext ctx) {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+index 8cb74437fe8..d81895cbde3 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+@@ -203,7 +203,7 @@ public abstract class AbstractConnection implements ConnectionHandle {
+     }
+ 
+     @Override
+-    public MemoryTracker memoryTracker() {
++    public MemoryTracker memoryTracker(boolean forStatement) {
+         return this.memoryTracker;
+     }
+ 
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListener.java
+index 000d72ae58e..a5b759c9fa3 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListener.java
+@@ -53,7 +53,7 @@ public class AuthenticationProtocolLimiterConnectionListener implements Connecti
+ 
+     @Override
+     public void onListenerRemoved() {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+@@ -86,7 +86,7 @@ public class AuthenticationProtocolLimiterConnectionListener implements Connecti
+                 "[%s] Imposing authentication structure limits of %d elements with a maximum depth of %d",
+                 this.connection.id(), structureElementLimit, structureDepthLimit);
+ 
+-        connection.memoryTracker().allocateHeap(AuthenticationProtocolLimiterHandler.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(AuthenticationProtocolLimiterHandler.SHALLOW_SIZE);
+         var protocolLimiterHandler =
+                 new AuthenticationProtocolLimiterHandler(structureElementLimit, structureDepthLimit);
+         this.protocolLimiterHandler = protocolLimiterHandler;
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListener.java
+index bea3e8fff59..8a54fc77dda 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListener.java
+@@ -54,14 +54,14 @@ public class AuthenticationTimeoutConnectionListener implements ConnectionListen
+ 
+     @Override
+     public void onListenerRemoved() {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+     public void onNetworkPipelineInitialized(ChannelPipeline pipeline) {
+         log.debug("[%s] Installing authentication timeout handler", this.connection.id());
+ 
+-        connection.memoryTracker().allocateHeap(AuthenticationTimeoutHandler.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(AuthenticationTimeoutHandler.SHALLOW_SIZE);
+         timeoutHandler = new AuthenticationTimeoutHandler(timeout);
+ 
+         pipeline.addLast(timeoutHandler);
+@@ -93,7 +93,7 @@ public class AuthenticationTimeoutConnectionListener implements ConnectionListen
+     @Override
+     public void onLogoff() {
+         log.debug("[%s] Re-adding authentication timeout handler", this.connection.id());
+-        connection.memoryTracker().allocateHeap(AuthenticationTimeoutHandler.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(AuthenticationTimeoutHandler.SHALLOW_SIZE);
+ 
+         var timeoutHandler = new AuthenticationTimeoutHandler(timeout);
+         this.timeoutHandler = timeoutHandler;
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListener.java
+index b380f80c1b6..e06f290e032 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListener.java
+@@ -50,14 +50,14 @@ public class KeepAliveConnectionListener implements ConnectionListener {
+ 
+     @Override
+     public void onListenerRemoved() {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+     public void onProtocolSelected(BoltProtocol protocol) {
+         this.log.debug("[%s] Installing keep alive handler", this.connection.id());
+ 
+-        this.connection.memoryTracker().allocateHeap(KeepAliveHandler.SHALLOW_SIZE);
++        this.connection.memoryTracker(false).allocateHeap(KeepAliveHandler.SHALLOW_SIZE);
+ 
+         this.connection.modifyPipeline(pipeline ->
+                 pipeline.addLast(new KeepAliveHandler(this.legacyMode, this.writerIdleTimeSeconds, this.logging)));
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListener.java
+index f8d4bea8f8b..fc857efeed9 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListener.java
+@@ -45,14 +45,14 @@ public class ReadLimitConnectionListener implements ConnectionListener {
+ 
+     @Override
+     public void onListenerRemoved() {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+     public void onLogon(LoginContext ctx) {
+         log.debug("[%s] Removing read limit", this.connection.id());
+ 
+-        try (var memoryTracker = this.connection.memoryTracker().getScopedMemoryTracker()) {
++        try (var memoryTracker = this.connection.memoryTracker(false).getScopedMemoryTracker()) {
+             // temporarily allocate additional memory for a replacement ChunkFrameDecoder as we'll need to create a new
+             // instance in order to remove the imposed read limit
+             memoryTracker.allocateHeap(ChunkFrameDecoder.SHALLOW_SIZE);
+@@ -70,7 +70,7 @@ public class ReadLimitConnectionListener implements ConnectionListener {
+     public void onLogoff() {
+         log.debug("[%s] Re-adding read limit of [%o]", this.connection.id(), limit);
+ 
+-        try (var memoryTracker = this.connection.memoryTracker().getScopedMemoryTracker()) {
++        try (var memoryTracker = this.connection.memoryTracker(false).getScopedMemoryTracker()) {
+             // temporarily allocate additional memory for a replacement ChunkFrameDecoder as we'll need to create a new
+             // instance in order to remove the imposed read limit
+             memoryTracker.allocateHeap(ChunkFrameDecoder.SHALLOW_SIZE);
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListener.java
+index e21c2fd60d0..3539270820b 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListener.java
+@@ -41,7 +41,7 @@ public class AuthenticationProtocolLimiterConnectorListener implements Connector
+ 
+     @Override
+     public void onConnectionCreated(Connection connection) {
+-        connection.memoryTracker().allocateHeap(AuthenticationTimeoutConnectionListener.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(AuthenticationTimeoutConnectionListener.SHALLOW_SIZE);
+ 
+         connection.registerListener(new AuthenticationProtocolLimiterConnectionListener(
+                 connection, structureElementLimit, structureDepthLimit, this.logging));
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListener.java
+index 4574de57f77..dbd752310d3 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListener.java
+@@ -38,7 +38,7 @@ public class AuthenticationTimeoutConnectorListener implements ConnectorListener
+ 
+     @Override
+     public void onConnectionCreated(Connection connection) {
+-        connection.memoryTracker().allocateHeap(AuthenticationTimeoutConnectionListener.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(AuthenticationTimeoutConnectionListener.SHALLOW_SIZE);
+ 
+         connection.registerListener(new AuthenticationTimeoutConnectionListener(connection, timeout, this.logging));
+     }
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListener.java
+index 3755b1f535a..cfabd13ad8b 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListener.java
+@@ -39,7 +39,7 @@ public class KeepAliveConnectorListener implements ConnectorListener {
+ 
+     @Override
+     public void onConnectionCreated(Connection connection) {
+-        connection.memoryTracker().allocateHeap(KeepAliveConnectionListener.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(KeepAliveConnectionListener.SHALLOW_SIZE);
+ 
+         connection.registerListener(
+                 new KeepAliveConnectionListener(connection, this.legacyMode, this.writeIdleTime, this.logging));
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListener.java
+index 0a74fde1614..b694cf8a000 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListener.java
+@@ -34,7 +34,7 @@ public class ReadLimitConnectorListener implements ConnectorListener {
+ 
+     @Override
+     public void onConnectionCreated(Connection connection) {
+-        connection.memoryTracker().allocateHeap(ReadLimitConnectionListener.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(ReadLimitConnectionListener.SHALLOW_SIZE);
+         connection.registerListener(new ReadLimitConnectionListener(connection, this.logging, this.limit));
+     }
+ }
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListener.java
+index 8fab1af1d63..44aaec6ecbc 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListener.java
+@@ -32,7 +32,7 @@ public class ResetMessageConnectorListener implements ConnectorListener {
+ 
+     @Override
+     public void onConnectionCreated(Connection connection) {
+-        connection.memoryTracker().allocateHeap(ResetMessageConnectionListener.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(ResetMessageConnectionListener.SHALLOW_SIZE);
+         connection.registerListener(new ResetMessageConnectionListener(this.logging, connection));
+     }
+ }
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/tx/TransactionOwner.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/tx/TransactionOwner.java
+index 22652dac645..d09ee67e816 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/tx/TransactionOwner.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/tx/TransactionOwner.java
+@@ -34,7 +34,7 @@ public interface TransactionOwner {
+      *
+      * @return a memory tracker.
+      */
+-    MemoryTracker memoryTracker();
++    MemoryTracker memoryTracker(boolean forStatement);
+ 
+     /**
+      * Retrieves a condensed version of the connection parameters.
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/AuthenticationTimeoutHandler.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/AuthenticationTimeoutHandler.java
+index bca93fde6d9..c1a9e76a334 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/AuthenticationTimeoutHandler.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/AuthenticationTimeoutHandler.java
+@@ -74,7 +74,7 @@ public class AuthenticationTimeoutHandler extends ChannelInboundHandlerAdapter {
+             this.timeoutFuture.cancel(false);
+         }
+ 
+-        this.connection.memoryTracker().releaseHeap(AuthenticationTimeoutHandler.SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(AuthenticationTimeoutHandler.SHALLOW_SIZE);
+     }
+ 
+     protected void authTimerEnded(ChannelHandlerContext ctx) throws Exception {
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializer.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializer.java
+index 9042edbcb9b..d13f0092b44 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializer.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializer.java
+@@ -74,7 +74,7 @@ public class BoltChannelInitializer extends ChannelInitializer<Channel> {
+         // continue by initializing a network pipeline for the purposes of encapsulation and protocol
+         // negotiation - once complete the channel is ready to negotiate a protocol revision
+         connection
+-                .memoryTracker()
++                .memoryTracker(false)
+                 .allocateHeap(HeapEstimator.sizeOf(ch)
+                         + TransportSelectionHandler.SHALLOW_SIZE
+                         + DeadlockReportingHandler.SHALLOW_SIZE
+@@ -90,7 +90,7 @@ public class BoltChannelInitializer extends ChannelInitializer<Channel> {
+         // when enabled, also register a protocol capture handler which writes all network
+         // communication for this channel into a dedicated file
+         if (this.connector.configuration().enableProtocolCapture()) {
+-            connection.memoryTracker().allocateHeap(SHALLOW_SIZE_PACKET_CAPTURE);
++            connection.memoryTracker(false).allocateHeap(SHALLOW_SIZE_PACKET_CAPTURE);
+ 
+             var file = this.connector
+                     .configuration()
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TrafficAccountantHandler.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TrafficAccountantHandler.java
+index b3e936e1026..a463702c480 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TrafficAccountantHandler.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TrafficAccountantHandler.java
+@@ -47,7 +47,7 @@ public class TrafficAccountantHandler extends ChannelDuplexHandler {
+ 
+     @Override
+     public void handlerRemoved(ChannelHandlerContext ctx) {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TransportSelectionHandler.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TransportSelectionHandler.java
+index 333641028ad..0979f8c01a2 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TransportSelectionHandler.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/TransportSelectionHandler.java
+@@ -116,7 +116,7 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+ 
+     @Override
+     protected void handlerRemoved0(ChannelHandlerContext ctx) {
+-        this.connection.memoryTracker().releaseHeap(SHALLOW_SIZE);
++        this.connection.memoryTracker(false).releaseHeap(SHALLOW_SIZE);
+     }
+ 
+     @Override
+@@ -257,7 +257,7 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+     private void installProxyProtocolHandlers(ChannelHandlerContext ctx) {
+         // Account for memory usage
+         connection
+-                .memoryTracker()
++                .memoryTracker(false)
+                 .allocateHeap(HeapEstimator.shallowSizeOfInstance(HAProxyMessageDecoder.class)
+                         + HAProxyInfoExtractor.SHALLOW_SIZE);
+ 
+@@ -274,7 +274,7 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+     private void enableSsl(ChannelHandlerContext ctx) {
+         // perform TLS negotiation asynchronously before switching back to transport selection once
+         // a secure channel has been established
+-        connection.memoryTracker().allocateHeap(SSL_HANDLER_SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(SSL_HANDLER_SHALLOW_SIZE);
+ 
+         var config = this.connector.configuration();
+         var sslContext = config.sslContext();
+@@ -310,7 +310,7 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+         ChannelPipeline p = ctx.pipeline();
+ 
+         connection
+-                .memoryTracker()
++                .memoryTracker(false)
+                 .allocateHeap(HTTP_SERVER_CODEC_SHALLOW_SIZE
+                         + HTTP_OBJECT_AGGREGATOR_SHALLOW_SIZE
+                         + DiscoveryResponseHandler.SHALLOW_SIZE
+@@ -338,12 +338,12 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+         // now in order to capture messages before they enter the negotiation and Packstream decoder
+         // pipelines
+         if (config.enableProtocolLogging() && config.protocolLoggingMode().isLoggingRawTraffic()) {
+-            connection.memoryTracker().allocateHeap(ProtocolLoggingHandler.SHALLOW_SIZE);
++            connection.memoryTracker(false).allocateHeap(ProtocolLoggingHandler.SHALLOW_SIZE);
+             ctx.pipeline().addLast(ProtocolLoggingHandler.RAW_NAME, new ProtocolLoggingHandler(this.logging));
+         }
+ 
+         connection
+-                .memoryTracker()
++                .memoryTracker(false)
+                 .allocateHeap(ProtocolNegotiationResponseEncoder.SHALLOW_SIZE
+                         + ProtocolNegotiationRequestDecoder.SHALLOW_SIZE
+                         + LegacyProtocolHandshakeHandler.SHALLOW_SIZE);
+@@ -355,7 +355,7 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+         // if logging of decoded messages is enabled, we'll also attach another separate decoding
+         // handler in order to capture negotiation requests and responses during this protocol phase
+         if (config.enableProtocolLogging() && config.protocolLoggingMode().isLoggingDecodedTraffic()) {
+-            connection.memoryTracker().allocateHeap(ProtocolLoggingHandler.SHALLOW_SIZE);
++            connection.memoryTracker(false).allocateHeap(ProtocolLoggingHandler.SHALLOW_SIZE);
+             ctx.pipeline().addLast(ProtocolLoggingHandler.DECODED_NAME, new ProtocolLoggingHandler(this.logging));
+         }
+ 
+@@ -406,7 +406,7 @@ public class TransportSelectionHandler extends ByteToMessageDecoder {
+             // as of now we are on an encrypted channel where SslHandler will take care of the en-
+             // and decryption of outgoing and incoming data thus permitting us to continue the
+             // application protocol selection as usual
+-            connection.memoryTracker().allocateHeap(SHALLOW_SIZE);
++            connection.memoryTracker(false).allocateHeap(SHALLOW_SIZE);
+ 
+             this.channel.pipeline().addLast(new TransportSelectionHandler(true, this.logging));
+         }
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/listeners/ResetMessageConnectionListener.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/listeners/ResetMessageConnectionListener.java
+index 999ad548de1..b2ddc1cdef8 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/listeners/ResetMessageConnectionListener.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/listeners/ResetMessageConnectionListener.java
+@@ -41,7 +41,7 @@ public class ResetMessageConnectionListener implements ConnectionListener {
+ 
+     @Override
+     public void onLogon(LoginContext ctx) {
+-        connection.memoryTracker().allocateHeap(ResetMessageHandler.SHALLOW_SIZE);
++        connection.memoryTracker(false).allocateHeap(ResetMessageHandler.SHALLOW_SIZE);
+ 
+         var resetMessageHandler = this.resetMessageHandler = new ResetMessageHandler(logger);
+ 
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/messages/ResetMessageHandler.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/messages/ResetMessageHandler.java
+index ef767cf08c7..508a8ee78ab 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/messages/ResetMessageHandler.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/handler/messages/ResetMessageHandler.java
+@@ -44,7 +44,7 @@ public class ResetMessageHandler extends SimpleChannelInboundHandler<ResetMessag
+ 
+     @Override
+     public void handlerRemoved(ChannelHandlerContext ctx) {
+-        connection.memoryTracker().releaseHeap(ResetMessageHandler.SHALLOW_SIZE);
++        connection.memoryTracker(false).releaseHeap(ResetMessageHandler.SHALLOW_SIZE);
+     }
+ 
+     @Override
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/tx/TransactionManagerImpl.java b/community/bolt/src/main/java/org/neo4j/bolt/tx/TransactionManagerImpl.java
+index 91d4052922f..5b4dfc6a0cc 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/tx/TransactionManagerImpl.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/tx/TransactionManagerImpl.java
+@@ -92,7 +92,7 @@ public class TransactionManagerImpl implements TransactionManager {
+ 
+         BoltGraphDatabaseServiceSPI databaseService;
+         try {
+-            databaseService = this.graphDatabaseManagementService.database(db, owner.memoryTracker());
++            databaseService = this.graphDatabaseManagementService.database(db, owner.memoryTracker(false));
+         } catch (DatabaseNotFoundException ex) {
+             throw NoSuchDatabaseTransactionCreationException.databaseDoesNotExist(db, ex);
+         } catch (UnavailableException ex) {
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
+index 3f9f96d362c..da737ce402b 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
+@@ -233,7 +233,7 @@ class AtomicSchedulingConnectionTest {
+ 
+     @Test
+     void shouldIdentifyMemoryTracker() {
+-        Assertions.assertThat(this.connection.memoryTracker()).isSameAs(this.memoryTracker);
++        Assertions.assertThat(this.connection.memoryTracker(false)).isSameAs(this.memoryTracker);
+ 
+         Mockito.verifyNoMoreInteractions(this.connector);
+     }
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListenerTest.java
+index f9ad7c148a8..594e9cdc917 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationProtocolLimiterConnectionListenerTest.java
+@@ -59,7 +59,7 @@ class AuthenticationProtocolLimiterConnectionListenerTest {
+         this.logProvider = new AssertableLogProvider();
+ 
+         Mockito.doReturn(CONNECTION_ID).when(this.connection).id();
+-        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker();
++        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker(false);
+         Mockito.doReturn(this.pipeline).when(this.channel).pipeline();
+ 
+         Mockito.doAnswer(invocationOnMock -> {
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListenerTest.java
+index 93ff77e9c97..e771e8ab60d 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/AuthenticationTimeoutConnectionListenerTest.java
+@@ -76,7 +76,7 @@ class AuthenticationTimeoutConnectionListenerTest {
+         Mockito.doReturn(CONNECTION_ID).when(this.connection).id();
+         Mockito.doReturn(this.configuration).when(this.connector).configuration();
+         Mockito.doReturn(this.connector).when(this.connection).connector();
+-        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker();
++        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker(false);
+         Mockito.doReturn(this.eventLoop).when(this.channel).eventLoop();
+         Mockito.doReturn(this.pipeline).when(this.channel).pipeline();
+         Mockito.doReturn(CHANNEL_HANDLER_NAMES).when(this.pipeline).names();
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListenerTest.java
+index bd2b077e319..1f325a9f7f0 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/KeepAliveConnectionListenerTest.java
+@@ -57,7 +57,7 @@ class KeepAliveConnectionListenerTest {
+         this.logProvider = new AssertableLogProvider();
+ 
+         Mockito.doReturn(CONNECTION_ID).when(this.connection).id();
+-        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker();
++        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker(false);
+         Mockito.doReturn(this.eventLoop).when(this.channel).eventLoop();
+         Mockito.doReturn(this.pipeline).when(this.channel).pipeline();
+ 
+@@ -88,7 +88,7 @@ class KeepAliveConnectionListenerTest {
+ 
+         var inOrder = Mockito.inOrder(this.connection, this.memoryTracker, this.channel, this.pipeline);
+ 
+-        inOrder.verify(this.connection).memoryTracker();
++        inOrder.verify(this.connection).memoryTracker(false);
+         inOrder.verify(this.memoryTracker).allocateHeap(KeepAliveHandler.SHALLOW_SIZE);
+         inOrder.verify(this.pipeline).addLast(ArgumentMatchers.any(KeepAliveHandler.class));
+         inOrder.verify(this.connection).removeListener(this.listener);
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListenerTest.java
+index cb205a020f3..9d86fcffdc0 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/listener/ReadLimitConnectionListenerTest.java
+@@ -62,7 +62,7 @@ class ReadLimitConnectionListenerTest {
+         this.chunkFrameDecoder = new ChunkFrameDecoder(1000L, this.logProvider);
+ 
+         Mockito.doReturn(CONNECTION_ID).when(this.connection).id();
+-        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker();
++        Mockito.doReturn(this.memoryTracker).when(this.connection).memoryTracker(false);
+         Mockito.doReturn(this.eventLoop).when(this.channel).eventLoop();
+         Mockito.doReturn(this.pipeline).when(this.channel).pipeline();
+ 
+@@ -97,7 +97,7 @@ class ReadLimitConnectionListenerTest {
+ 
+         var inOrder = Mockito.inOrder(this.connection, this.memoryTracker, this.scopedMemoryTracker, this.pipeline);
+ 
+-        inOrder.verify(this.connection).memoryTracker();
++        inOrder.verify(this.connection).memoryTracker(false);
+         inOrder.verify(this.memoryTracker).getScopedMemoryTracker();
+         inOrder.verify(this.scopedMemoryTracker).allocateHeap(ChunkFrameDecoder.SHALLOW_SIZE);
+         inOrder.verify(this.connection).modifyPipeline(Mockito.<Consumer<ChannelPipeline>>any());
+@@ -120,7 +120,7 @@ class ReadLimitConnectionListenerTest {
+ 
+         var inOrder = Mockito.inOrder(this.connection, this.memoryTracker, this.scopedMemoryTracker, this.pipeline);
+ 
+-        inOrder.verify(this.connection).memoryTracker();
++        inOrder.verify(this.connection).memoryTracker(false);
+         inOrder.verify(this.memoryTracker).getScopedMemoryTracker();
+         inOrder.verify(this.scopedMemoryTracker).allocateHeap(ChunkFrameDecoder.SHALLOW_SIZE);
+         inOrder.verify(this.connection).modifyPipeline(Mockito.<Consumer<ChannelPipeline>>any());
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListenerTest.java
+index 50e130faafc..abc61a1b731 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationProtocolLimiterConnectorListenerTest.java
+@@ -34,14 +34,14 @@ class AuthenticationProtocolLimiterConnectorListenerTest {
+         var connection = Mockito.mock(Connection.class, Mockito.RETURNS_MOCKS);
+         var memoryTracker = Mockito.mock(MemoryTracker.class);
+ 
+-        Mockito.doReturn(memoryTracker).when(connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(connection).memoryTracker(false);
+ 
+         new AuthenticationProtocolLimiterConnectorListener(64, 4, NullLogProvider.getInstance())
+                 .onConnectionCreated(connection);
+ 
+         var inOrder = Mockito.inOrder(connection, memoryTracker);
+ 
+-        inOrder.verify(connection).memoryTracker();
++        inOrder.verify(connection).memoryTracker(false);
+         inOrder.verify(memoryTracker).allocateHeap(AuthenticationProtocolLimiterConnectionListener.SHALLOW_SIZE);
+         inOrder.verify(connection)
+                 .registerListener(ArgumentMatchers.any(AuthenticationProtocolLimiterConnectionListener.class));
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListenerTest.java
+index 56c40b0b8e3..b08bf8880a2 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/AuthenticationTimeoutConnectorListenerTest.java
+@@ -35,14 +35,14 @@ class AuthenticationTimeoutConnectorListenerTest {
+         var connection = Mockito.mock(Connection.class, Mockito.RETURNS_MOCKS);
+         var memoryTracker = Mockito.mock(MemoryTracker.class);
+ 
+-        Mockito.doReturn(memoryTracker).when(connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(connection).memoryTracker(false);
+ 
+         new AuthenticationTimeoutConnectorListener(Duration.ofSeconds(2), NullLogProvider.getInstance())
+                 .onConnectionCreated(connection);
+ 
+         var inOrder = Mockito.inOrder(connection, memoryTracker);
+ 
+-        inOrder.verify(connection).memoryTracker();
++        inOrder.verify(connection).memoryTracker(false);
+         inOrder.verify(memoryTracker).allocateHeap(AuthenticationTimeoutConnectionListener.SHALLOW_SIZE);
+         inOrder.verify(connection)
+                 .registerListener(ArgumentMatchers.any(AuthenticationTimeoutConnectionListener.class));
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListenerTest.java
+index 12b901c103a..36fa9d25dde 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/KeepAliveConnectorListenerTest.java
+@@ -34,13 +34,13 @@ class KeepAliveConnectorListenerTest {
+         var connection = Mockito.mock(Connection.class, Mockito.RETURNS_MOCKS);
+         var memoryTracker = Mockito.mock(MemoryTracker.class);
+ 
+-        Mockito.doReturn(memoryTracker).when(connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(connection).memoryTracker(false);
+ 
+         new KeepAliveConnectorListener(true, 424242, NullLogProvider.getInstance()).onConnectionCreated(connection);
+ 
+         var inOrder = Mockito.inOrder(connection, memoryTracker);
+ 
+-        inOrder.verify(connection).memoryTracker();
++        inOrder.verify(connection).memoryTracker(false);
+         inOrder.verify(memoryTracker).allocateHeap(KeepAliveConnectionListener.SHALLOW_SIZE);
+         inOrder.verify(connection).registerListener(ArgumentMatchers.any(KeepAliveConnectionListener.class));
+         inOrder.verifyNoMoreInteractions();
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListenerTest.java
+index 2b1b08c727c..1dfe86aecc9 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ReadLimitConnectorListenerTest.java
+@@ -33,13 +33,13 @@ public class ReadLimitConnectorListenerTest {
+         var connection = Mockito.mock(Connection.class, Mockito.RETURNS_MOCKS);
+         var memoryTracker = Mockito.mock(MemoryTracker.class);
+ 
+-        Mockito.doReturn(memoryTracker).when(connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(connection).memoryTracker(false);
+ 
+         new ReadLimitConnectorListener(10L, NullLogProvider.getInstance()).onConnectionCreated(connection);
+ 
+         var inOrder = Mockito.inOrder(connection, memoryTracker);
+ 
+-        inOrder.verify(connection).memoryTracker();
++        inOrder.verify(connection).memoryTracker(false);
+         inOrder.verify(memoryTracker).allocateHeap(ReadLimitConnectionListener.SHALLOW_SIZE);
+         inOrder.verify(connection).registerListener(ArgumentMatchers.any(ReadLimitConnectionListener.class));
+         inOrder.verifyNoMoreInteractions();
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListenerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListenerTest.java
+index 8df01ad11a1..4e84c430f9e 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListenerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/listener/ResetMessageConnectorListenerTest.java
+@@ -33,13 +33,13 @@ public class ResetMessageConnectorListenerTest {
+         var connection = Mockito.mock(Connection.class, Mockito.RETURNS_MOCKS);
+         var memoryTracker = Mockito.mock(MemoryTracker.class);
+ 
+-        Mockito.doReturn(memoryTracker).when(connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(connection).memoryTracker(false);
+ 
+         new ResetMessageConnectorListener(NullLogProvider.getInstance()).onConnectionCreated(connection);
+ 
+         var inOrder = Mockito.inOrder(connection, memoryTracker);
+ 
+-        inOrder.verify(connection).memoryTracker();
++        inOrder.verify(connection).memoryTracker(false);
+         inOrder.verify(memoryTracker).allocateHeap(ResetMessageConnectionListener.SHALLOW_SIZE);
+         inOrder.verify(connection).registerListener(ArgumentMatchers.any(ResetMessageConnectionListener.class));
+         inOrder.verifyNoMoreInteractions();
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializerTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializerTest.java
+index 20bac673cec..1490a7fcfdf 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializerTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/handler/BoltChannelInitializerTest.java
+@@ -92,7 +92,7 @@ class BoltChannelInitializerTest {
+         var channel = Mockito.mock(Channel.class, Mockito.RETURNS_MOCKS);
+ 
+         Mockito.doReturn(pipeline).when(channel).pipeline();
+-        Mockito.doReturn(memoryTracker).when(this.connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(this.connection).memoryTracker(false);
+ 
+         this.initializer.initChannel(channel);
+ 
+@@ -157,7 +157,7 @@ class BoltChannelInitializerTest {
+             var channel = Mockito.mock(Channel.class, Mockito.RETURNS_MOCKS);
+ 
+             Mockito.doReturn(pipeline).when(channel).pipeline();
+-            Mockito.doReturn(memoryTracker).when(this.connection).memoryTracker();
++            Mockito.doReturn(memoryTracker).when(this.connection).memoryTracker(false);
+ 
+             this.initializer.initChannel(channel);
+ 
+@@ -238,7 +238,7 @@ class BoltChannelInitializerTest {
+         var channel = Mockito.mock(Channel.class, Mockito.RETURNS_MOCKS);
+ 
+         Mockito.doReturn(pipeline).when(channel).pipeline();
+-        Mockito.doReturn(memoryTracker).when(this.connection).memoryTracker();
++        Mockito.doReturn(memoryTracker).when(this.connection).memoryTracker(false);
+ 
+         this.initializer.initChannel(channel);
+ 
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/testing/mock/ConnectionMockFactory.java b/community/bolt/src/test/java/org/neo4j/bolt/testing/mock/ConnectionMockFactory.java
+index a04ed0b5927..18f0efae01e 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/testing/mock/ConnectionMockFactory.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/testing/mock/ConnectionMockFactory.java
+@@ -152,7 +152,7 @@ public class ConnectionMockFactory extends AbstractMockFactory<ConnectionHandle,
+     }
+ 
+     public ConnectionMockFactory withMemoryTracker(MemoryTracker memoryTracker) {
+-        return this.withStaticValue(Connection::memoryTracker, memoryTracker);
++        return this.withStaticValue(c -> c.memoryTracker(false), memoryTracker);
+     }
+ 
+     public ConnectionMockFactory withChannel(Channel channel) {
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/tx/TransactionManagerImplTest.java b/community/bolt/src/test/java/org/neo4j/bolt/tx/TransactionManagerImplTest.java
+index b1bb15eef5a..6d4d5565514 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/tx/TransactionManagerImplTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/tx/TransactionManagerImplTest.java
+@@ -79,7 +79,7 @@ class TransactionManagerImplTest {
+                 Mockito.inOrder(this.transactionOwner, this.graphDatabaseManagementService, this.graphDatabaseService);
+ 
+         inOrder.verify(this.transactionOwner).selectedDefaultDatabase();
+-        inOrder.verify(this.transactionOwner).memoryTracker();
++        inOrder.verify(this.transactionOwner).memoryTracker(false);
+         inOrder.verify(this.graphDatabaseManagementService).database(Mockito.any(), Mockito.any());
+ 
+         inOrder.verify(this.transactionOwner).loginContext();
+diff --git a/community/server/src/main/java/org/neo4j/server/http/cypher/TransactionHandle.java b/community/server/src/main/java/org/neo4j/server/http/cypher/TransactionHandle.java
+index 42d19785ea8..7403b3deb67 100644
+--- a/community/server/src/main/java/org/neo4j/server/http/cypher/TransactionHandle.java
++++ b/community/server/src/main/java/org/neo4j/server/http/cypher/TransactionHandle.java
+@@ -189,7 +189,7 @@ public class TransactionHandle implements TransactionTerminationHandle, Transact
+     }
+ 
+     @Override
+-    public MemoryTracker memoryTracker() {
++    public MemoryTracker memoryTracker(boolean forStatement) {
+         return this.memoryTracker;
+     }
+ 

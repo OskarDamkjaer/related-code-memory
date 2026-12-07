@@ -1,0 +1,24 @@
+{
+ "task": "TO1",
+ "setup": "steer",
+ "model": "sonnet",
+ "rc": 0,
+ "wall_s": 25,
+ "cost_usd": 0.09230920000000001,
+ "turns": 7,
+ "tools": {
+  "Grep": 3,
+  "Bash": 3
+ },
+ "hook_lines": 2,
+ "files_changed": 33,
+ "task_files_changed": 33,
+ "task_files": 34,
+ "compile": {
+  "rc": 0,
+  "errors": 3,
+  "relevant": 0,
+  "where": [],
+  "seconds": 12
+ }
+}

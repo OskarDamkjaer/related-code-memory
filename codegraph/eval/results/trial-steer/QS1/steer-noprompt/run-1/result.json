@@ -1,0 +1,27 @@
+{
+ "task": "QS1",
+ "setup": "steer",
+ "model": "sonnet",
+ "rc": 0,
+ "wall_s": 140,
+ "cost_usd": 0.22457389999999997,
+ "turns": 13,
+ "tools": {
+  "Grep": 4,
+  "Read": 1,
+  "mcp__codegraph__schema": 1,
+  "mcp__codegraph__cypher": 1,
+  "Bash": 5
+ },
+ "hook_lines": 1,
+ "files_changed": 28,
+ "task_files_changed": 26,
+ "task_files": 26,
+ "compile": {
+  "rc": 0,
+  "errors": 0,
+  "relevant": 0,
+  "where": [],
+  "seconds": 110
+ }
+}
