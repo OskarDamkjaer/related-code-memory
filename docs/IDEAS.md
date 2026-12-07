@@ -80,7 +80,7 @@ source", "Scala: guard workaround, package objects, vals with an owner",
 "tree-sitter-scala 0.26.15 vendored" and "Scala calls from source:
 declared receivers and bare calls". State on 2026-12-07, one run: no Scala
 file with a parse error; from source, supertypes 68% found (97% of declared
-ones), calls 53% found / 78% confirmed, reads 55% / 76%, writes 76% / 89%.
+ones), calls 53.5% found / 78% confirmed (scala-xml, a second project: 65% / 87%), reads 55% / 76%, writes 76% / 89%.
 With class files, compiler calls without a callee node went from 137,828
 to 67,079, and what is left is ScalaTest and Mockito members that tests
 inherit, ScalaTest inline accessors and a long tail.

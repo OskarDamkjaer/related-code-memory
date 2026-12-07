@@ -1594,6 +1594,53 @@ class Exporter:
 
         re_use = re.compile(r'(?<![\w.$)\]}`])([a-z_][\w$]*)\s*\.\s*([A-Za-z_][\w$]*)')
         re_next = re.compile(r'\s*\.\s*([A-Za-z_][\w$]*)')
+
+        def member(enc, name):
+            e, hops = enc, 0
+            while e is not None and hops < 20:
+                got = lookup(e, name)
+                if got is not None:
+                    return got
+                e, hops = self.parent.get(e), hops + 1
+            return None
+
+        def rhs_type(recv, body, enc, fi, depth):
+            """Type of `val recv = <expr>` when the expression is `new T(..)`, `T(..)`
+            (a case class or an apply that is taken to give T), a typed name or a call
+            of a method with a declared result type, each followed by a chain of such
+            methods up to the end of the line. None for anything else."""
+            v = re.search(r'\b(?:val|var)\s+' + re.escape(recv) + r'\s*=[ \t]*([^\n]*)', body)
+            if v is None or depth > 2:
+                return None
+            rhs, t, pos = v.group(1), None, 0
+            m1 = re.match(r'(?:new\s+)?([A-Z][\w.]*)\s*(?=[\[(])', rhs)
+            m2 = re.match(r'([a-z_][\w$]*)', rhs)
+            if m1 is not None:
+                t = self.resolve_type_name(fi, m1.group(1), enc)[0]
+                pos = after_args(rhs, m1.end())
+            elif m2 is not None and m2.group(1) != recv:
+                name, pos = m2.group(1), m2.end()
+                if rhs[pos:pos + 1] in ('(', '['):
+                    got = member(enc, name)
+                    t = result_type(got) if got is not None else None
+                    pos = after_args(rhs, pos)
+                else:
+                    d = re.search(r'(?<![\w.$])' + re.escape(name)
+                                  + r'(?:\s*:\s*|\s*=\s*new\s+)([A-Z][\w.]*)', body)
+                    if d is not None:
+                        t = self.resolve_type_name(fi, d.group(1), enc)[0]
+                    else:
+                        t = rhs_type(name, body, enc, fi, depth + 1)
+            while t is not None and pos >= 0:
+                nx = re_next.match(rhs, pos)
+                if nx is None:
+                    break
+                got = lookup(t, nx.group(1))
+                t = result_type(got) if got is not None else None
+                pos = after_args(rhs, nx.end())
+            if t is None or pos < 0 or rhs[pos:].strip() not in ('', ';'):
+                return None
+            return t
         have = {(s, t) for s, t, _ in self.rel_rows['INVOKES']}
         st = self.stats
         for s, k in list(self.kind.items()):
@@ -1624,6 +1671,10 @@ class Exporter:
                         typed[recv] = (self.resolve_type_name(fi, d.group(1), enc)[0],
                                        'scala_declared_receiver')
                     else:
+                        t = rhs_type(recv, body, enc, fi, 0)
+                        if t is not None:
+                            typed[recv] = (t, 'scala_inferred_receiver')
+                    if recv not in typed:
                         t = None
                         local = re.search(r'\b(?:val|var|def|case)\s+' + re.escape(recv)
                                           + r'\b|(?<![\w.$])' + re.escape(recv)

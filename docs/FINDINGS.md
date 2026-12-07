@@ -1696,6 +1696,7 @@ neo4j, one run:
 | --- | --- | --- | --- |
 | `scala_declared_receiver` | `x.name` with `x: Type` or `x = new Type(` in the method's text, else in the enclosing type's (constructor parameters, typed vals); the type or a supertype has a method `name` | 10,780 | 90.8% |
 | `scala_call_chain` | `x.f(a).g`: `f` was resolved by a rule here and declares its result type (the indexer stores it for 96% of Scala methods) | 850 | 95.6% |
+| `scala_inferred_receiver` | `x.name` after `val x = <expr>`, when the expression is `new T(..)`, `T(..)`, a typed name or a call of a method with a declared result type, plus a chain of such methods to the end of the line | 345 | 84.3% |
 | `scala_member_receiver` | `x.name` where `x` is a method of the enclosing types with a declared result type | 35 | 100% |
 | `scala_unqualified` | `name(` or `name[` without a receiver: a method of the enclosing types, their supertypes or companions, or of an object imported by name or wildcard | 938 | 96.5% |
 | `scala_bare_member` | a bare name that is a parameterless method of the enclosing types or their supertypes, with no val of that name there, not bound locally or by a `case` pattern | 2,379 | 98.0% |
@@ -1720,13 +1721,31 @@ Scala calls on neo4j, one run each (re-exports of the same indexer database):
 | and calls without a receiver | 50.2% | 76.3% |
 | and call chains, bare members, comments blanked | 53.3% | 77.5% |
 | and superseded guesses dropped | 53.2% | 78.0% |
+| and a val typed by its right-hand side | 53.5% | 78.1% |
 
 Java numbers did not move. `test_scala_typed_calls` in
 `codegraph/test_units.py` indexes a small Scala file from source and checks
 a declared receiver, a call chain, a bare member, and that a comment and a
 pattern binding give no call.
 
-Limits: one project (neo4j's Cypher code, Scala 3), one run per row. What
+Second project, one run: scala-xml (`scala/scala-xml` main sources, 76
+files, 8,157 lines, compiled with the Scala 3.7.4 compiler jars from
+`~/.m2`, no build tool), indexed with the export before and after these
+rules:
+
+| scala-xml | found | confirmed | compiler calls |
+| --- | --- | --- | --- |
+| before | 49.0% | 83.4% | 860 |
+| after | 65.0% | 87.4% | 882 |
+
+There the bare-member rule gave 93 edges (100% confirmed), declared
+receivers 51 (96%), calls without a receiver 13 (77%).
+
+Typing a val by its right-hand side is local inference in its simplest
+form, and it gave 0.3 points on neo4j. That is the measure of what is left
+for text rules.
+
+Limits: two projects, both Scala 3 syntax, one run per row. What
 the source graph still misses, 11,850 method-to-method calls, same
 classification: 23% a receiver with no declared type in the file (a val
 with an inferred type, a lambda parameter), 16% names not in the caller's
