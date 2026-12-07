@@ -60,9 +60,9 @@ the known one-node-per-overload limit; the first looks like a display bug.
 First step: reproduce both on commons-cli with `usages` on
 `HelpFormatter` constructors and compare with `javap -c`.
 
-## 4. `usages` answers without the source line
+## 4. `usages` with source context, parsed on demand
 
-Cost: under half a session.
+Cost: one to two sessions.
 
 In the onboarding run the agent called `usages` once (15 callers with file
 and line numbers, all correct) and then grepped for the same call sites.
@@ -71,8 +71,26 @@ The transcript shows why: to edit the calls it needed their text, which
 on a change with a greppable name the graph call is added on top of the
 grep, not instead of it. One run.
 
-First step: let `usages` print the source line of each call site (read
-from the working tree, marked when the file is stale), rerun the same task
-on commons-cli and see whether the grep goes away. Also try the task shape
-the guide now prefers, a method name declared in several types, where grep
-returns sites that are not callers.
+Design agreed on 2026-12-07:
+
+- `usages` gets a `context` parameter: `statement` (default), `none`
+  (today's list), `line`, a number of surrounding lines, `block`, `method`.
+  Statement and not line as the default: a line can hold several
+  statements, and a statement can span several lines.
+- Extents are not stored in the graph. When `usages` answers, the files
+  with call sites are parsed with tree-sitter and each site's enclosing
+  statement, block and method are looked up by line. Nothing to re-index,
+  and it covers call edges that come from class files only (1,889 of about
+  4,950 on commons-cli), which stored extents from the source parser would
+  miss. It also gives the right method for an overload, where the shared
+  node's `startLine`/`endLine` belong to one overload only.
+- This needs a small entry point in the indexer binary (file and lines in,
+  extents out); tree-sitter and the grammars are in it already.
+- Open: sites in files edited since indexing, where the stored line may
+  point at the wrong place (mark them, or match the callee name near the
+  line); a size budget for `method` and `block` on large fan-outs.
+
+First step: the indexer entry point for Java and `context` in `usages`,
+then rerun the commons-cli task from the onboarding run and one task with
+a name declared in several types, and read in the transcripts whether the
+grep after `usages` goes away.
