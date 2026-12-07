@@ -43,6 +43,14 @@ def symbol_params(sym):
                                          and not head.endswith(',') else prm))
     return '(' + ', '.join(types) + ')'
 
+def erased(params):
+    """'(Class, String)' for '(Class[T], String)' or '(Class<T>, String)': a parameter
+    list without type arguments and package prefixes, for a loose comparison."""
+    prev = None
+    while prev != params:
+        prev, params = params, re.sub(r'<[^<>]*>|\[[^\[\]]+\]', '', params)
+    return re.sub(r'[\w$]+\.', '', params).replace(' ', '')
+
 SUSPECT_INLINE = 5      # guesses shared by more members than this are counted, not listed
 
 SCHEMA = """\
@@ -965,7 +973,7 @@ class Tools:
         else:
             steps.append('n.name = $last AND n.fqn ENDS WITH $dots')
             # Scala: Foo.bar written for a member of object Foo, Foo$.bar in the graph
-            steps.append("n.name = $last AND replace(n.fqn, '$', '') ENDS WITH $dots")
+            steps.append("n.name = $last AND ('.' + replace(n.fqn, '$', '')) ENDS WITH $dots")
             # Kotlin: Foo.bar written for a companion member, Foo.Companion.bar in the graph
             steps.append('n.name = $last AND n.fqn ENDS WITH $comp')
         P = {'s': sym, 'last': sym.rsplit('.', 1)[-1], 'dots': '.' + sym, 'limit': limit,
@@ -975,6 +983,13 @@ class Tools:
             # statement: filtered afterwards, the row limit would cut the matches off.
             for w in (('AND n.params = $want ',) if want is not None else ()) + ('',):
                 cols, rows, _ = self.db.query(f'MATCH (n:{lab}) WHERE {cond} {w}{ret}{order}', P)
+                if rows and not w and want is not None:
+                    # `(Class, String)` for `(Class[T], String)`: without type arguments
+                    P2 = dict(P, limit=500)
+                    _, more, _ = self.db.query(f'MATCH (n:{lab}) WHERE {cond} {ret}{order}', P2)
+                    loose = [r for r in more if r[6] and erased(r[6]) == erased(want)]
+                    if loose:
+                        return loose[:limit]
                 if rows:
                     return rows
         return []
@@ -1048,7 +1063,7 @@ class Tools:
             return None, f'No symbol matches {sym!r}. Try `find` with part of the name.'
         want = symbol_params(sym)
         if want is not None and any(r[6] is not None for r in rows) \
-                and not any(r[6] == want for r in rows):
+                and not any(r[6] == want or erased(r[6] or '') == erased(want) for r in rows):
             return None, (f'No overload of {sym.split("(")[0]} takes {want}. The graph has:\n'
                           + self.fmt_candidates(rows))
         if len(rows) > 1:
@@ -1173,6 +1188,16 @@ class Tools:
         step = ('MATCH (a:Method)-[r:INVOKES|OVERRIDDEN_BY]->(b:Method) WHERE a.sig IN $f ' + tf +
                 'RETURN a.sig, type(r), b.sig, a.path, min(r.line), b.path, b.startLine')
         head = f'From {src_desc}\nto   {dst_desc}'
+        # a type as the target: a method that creates it has reached it (`new T(...)` is a
+        # CREATES edge; a Scala primary constructor is not a method in the graph)
+        made = {}
+        if dst_desc.startswith('any method of '):
+            _, rows, _ = self.db.query(
+                'MATCH (c:Method)-[r:CREATES]->(:Type {fqn:$t}) RETURN c.sig, c.path, min(r.line)',
+                {'t': dst_desc[len('any method of '):]})
+            made = {r[0]: (r[1], r[2]) for r in rows if r[0]}
+            head += ', or where it is created'
+            dst = dict(dst, **{k: None for k in made})
         hit = next((f for f in src if f in dst), None)
         prev, where, frontier, d = {f: None for f in src}, dict(src), list(src), 0
         while hit is None and frontier and d < depth and len(prev) < 200000:
@@ -1186,7 +1211,7 @@ class Tools:
                     prev[bfqn] = (afqn, typ, apath, line)
                     where[bfqn] = (bpath, bline)
                     nxt.append(bfqn)
-                    if bfqn in dst and hit is None:
+                    if bfqn in dst and (hit is None or (bfqn in made and hit not in made)):
                         hit = bfqn
             frontier = nxt
         if hit is None:
@@ -1237,6 +1262,10 @@ class Tools:
             else:
                 out.append(f'  is overridden by {bfqn}  {self.at(*where.get(bfqn, (None, None)))}'
                            '  (the call above may land here at run time)')
+        if hit in made:
+            mp, ml = made[hit]
+            out.append(f'  creates {dst_desc[len("any method of "):]}'
+                       + (f'  at {mp}:{ml}' if mp and ml else ''))
         return '\n'.join(out)
 
 
@@ -1314,8 +1343,16 @@ class Tools:
                 elif at != ln and path in stale:
                     d['notes'].append(f'line {ln} when indexed is line {at} now')
                 if e['status'] == 'line' and name:
-                    d['notes'].append(f'no call of {name} parsed on line {at}; showing what '
-                                      'is there')
+                    # Scala: `f(a) { block }` is compiled as a call after the block, so the
+                    # stored line is inside the block and the name a few lines above it
+                    pat = re.compile(r'(?<![\w$])' + re.escape(name) + r'(?![\w$])')
+                    up = next((j for j in range(at - 1, max(at - 15, 0), -1)
+                               if j <= len(text) and pat.search(text[j - 1])), None)
+                    if up:
+                        rng, at = (min(up, rng[0]), max(at, rng[1])), up
+                    else:
+                        d['notes'].append(f'no call of {name} parsed on line {at}; showing '
+                                          'what is there')
                 if e['calls'] > 1 and mode in ('statement', 'line'):
                     d['notes'].append(f'{e["calls"]} calls of {name} in the statement at '
                                       f'line {e["statement"][0]}')

@@ -53,6 +53,12 @@ PRIM_BOX = {'Void': 'void', 'Integer': 'int', 'Long': 'long', 'Boolean': 'boolea
             'Double': 'double'}
 
 
+# members the Scala compiler writes for a case class: nothing in the source to point at
+SCALA_GENERATED = re.compile(r'unapply(Seq)?$|_\d+$|copy(\$default\$\d+)?$|'
+                             r'\$lessinit\$greater\$default\$\d+$|apply\$default\$\d+$|'
+                             r'product(Prefix|Arity|Element|Iterator|ElementNames?)$|'
+                             r'canEqual$|(equals|hashCode|toString|getClass)$')
+
 def _stack_ops():
     """mnemonic -> (values popped, values pushed) for the instructions that need no
     special handling. Values, not words: a long is one value."""
@@ -1430,10 +1436,14 @@ def merge(ex, classes):
                                     put(op, src, callee, line)
                                 else:
                                     type_access.add((op, src, callee))
+                            elif rn == 'apply' and rc.endswith('$'):
+                                # the apply the compiler writes for a case class
+                                put('CREATES', src, tt, line)
+                                st['bytecode_calls_into_unbuilt_types_case_apply'] += 1
+                            elif SCALA_GENERATED.match(rn):
+                                st['bytecode_calls_into_unbuilt_types_generated_member'] += 1
                             else:
                                 st['bytecode_calls_into_unbuilt_types_no_member'] += 1
-                                if os.environ.get('CODEGRAPH_DEBUG_UNBUILT'):
-                                    st['dbg_unbuilt:' + ('scala' if (N[tt][3] or '').endswith('.scala') else 'java') + ':' + rn] += 1
                             continue
                         if rn == '<init>':
                             if rc != 'java.lang.Object':

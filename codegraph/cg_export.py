@@ -2422,9 +2422,14 @@ class Exporter:
                 inner = desc[1:-1]
                 types = tuple(norm_type(x) for x in inner.split(', ')) if inner else ()
                 cands = [i for i in split[old] if len(info[i][4]) == len(types)]
+                if not cands and N[old][3].endswith('.scala'):
+                    # Scala: `def f[T: ClassTag](a: A)` compiles to f(A, ClassTag); implicit
+                    # parameter lists are not in the source parameter types either
+                    cands = [i for i in split[old] if len(info[i][4]) < len(types)]
                 # the one that agrees in most positions: a type alias or a type
                 # variable reads differently in source than in the descriptor
-                agree = {i: sum(x == y for x, y in zip(info[i][4], types)) for i in cands}
+                agree = {i: sum(x == y or bare_type(x) == bare_type(y)
+                                for x, y in zip(info[i][4], types)) for i in cands}
                 top = max(agree.values(), default=0)
                 same = [i for i in cands if agree[i] == top]
                 r = same if len(same) == 1 else cands or list(split[old])
@@ -3027,14 +3032,37 @@ def java_decl_return(src, line, name, end=None):
     return '' if t in JAVA_MODIFIERS or not re.match(r'[\w$]', t) else t
 
 
+def bare_type(t):
+    """`Seq` for `immutable.Seq[(Class[_], AnyRef)]`, `Function0` for `=>Unit`: a source
+    type as a compiler descriptor would name it, as far as the text tells."""
+    t = t.strip()
+    if t.startswith('=>'):
+        return 'Function0'
+    prev = None
+    while prev != t:
+        prev, t = t, re.sub(r'<[^<>]*>|\[[^\[\]]*\]', '', t)
+    return t.rsplit('.', 1)[-1].strip()
+
+
 def java_call_argcs(src, line, name):
     """Argument counts of the calls to `name` that start on 1-based `line` of `src`."""
     if not line or line > len(src):
         return set()
+    pat = re.compile(r'(?<![\w$])' + re.escape(name) + r'\s*\(')
+    # a chained call is recorded at the line its statement starts on:
+    #     reader
+    #         .readValues(json);
+    # so with no call on that line, the statement's following lines are read
+    for k in range(line, min(line + 8, len(src) + 1)):
+        if pat.search(src[k - 1]):
+            line = k
+            break
+        if k > line and re.search(r'[;{}]\s*$', src[k - 2]):
+            break
     first = src[line - 1]
     text = '\n'.join(src[line - 1:line + 60])
     out = set()
-    for m in re.finditer(r'(?<![\w$])' + re.escape(name) + r'\s*\(', first):
+    for m in pat.finditer(first):
         end = _java_balanced(text, m.end() - 1)
         if end < 0:
             continue
