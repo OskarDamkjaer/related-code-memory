@@ -68,26 +68,6 @@ after the export (next refresh is a full index), and check whether
 node_vectors, token_vectors and nodes_fts can be skipped by the indexer for
 codegraph, which uses none of them.
 
-## A newer tree-sitter-scala
-
-Blocked on a permission, not on work. 41 neo4j Scala files have ERROR nodes
-(15,153 lines) after the guard workaround (FINDINGS). Each remaining cause
-is a different grammar bug; two shapes are named in FINDINGS. Upstream
-tree-sitter-scala is at 0.26.15 (`5bcbc36`), ABI 15 like the vendored
-runtime, with `src/parser.c` and `src/scanner.c` checked in, so no
-tree-sitter CLI is needed. On 2026-12-06 both files compiled against
-`internal/cbm/vendored/ts_runtime`; running the binary was refused by the
-permission check.
-
-First step, for whoever may run it: build a small program that parses a
-list of files and counts lines under ERROR nodes, once with
-`internal/cbm/vendored/grammars/scala/{parser,scanner}.c` and once with
-upstream's, and run both on neo4j's 3,335 Scala files (vendored: 42 files,
-17,249 lines without the workaround). If upstream is lower, vendor it,
-check that the node types in `scala_*_types` (lang_specs.c) and the Scala
-extractor still exist, drop `cbm_scala_mask_guard_arrows` if its test
-passes without it, and compare `source_accuracy` for Scala.
-
 ## Rewrite the export and merge in Rust
 
 The rebuild on neo4j is 85 s after the Python tuning (FINDINGS, "Rebuild
@@ -112,8 +92,8 @@ Tree-sitter plus a hand-written resolver is near its ceiling for Java
 left needs types: generic inference, implicits, parameterless members,
 overload choice. The compilers already compute all of this. A front end
 on the JVM could use javac's Tree API / `JavacTask` with attribution for
-Java, the Scala 3 compiler (or SemanticDB, see FINDINGS) for Scala and the
-Kotlin compiler's analysis API for Kotlin, and emit the same node and edge
+Java, the Scala 3 compiler (or TASTy files or SemanticDB, see FINDINGS)
+for Scala and the Kotlin compiler's analysis API for Kotlin, and emit the same node and edge
 rows the export writes today. Cost: it needs the build's classpath (Maven
 or Gradle resolution) and a JVM, and is slower than tree-sitter on a
 cold run; tree-sitter stays as the fallback for projects that do not build.

@@ -74,29 +74,28 @@ needed it yet.
 
 Done on neo4j's Cypher modules (Maven compiles them, no sbt needed), see
 FINDINGS "Scala supertypes", "Scala calls from source" and "Scala: guard
-workaround, package objects, vals with an owner". State on 2026-12-06, one
+workaround, package objects, vals with an owner". State on 2026-12-07, one
 run: from source, supertypes 68% found (97% of declared ones), calls 38%
 found / 72% confirmed, reads 56% / 76%, writes 76% / 89%. With class files,
-compiler calls without a callee node went from 137,828 to 67,869, and what
+compiler calls without a callee node went from 137,828 to 67,079, and what
 is left is ScalaTest and Mockito members that tests inherit (31k),
 ScalaTest inline accessors (25k) and a long tail (12k): nothing worth more
 work.
 
-Nothing left here that a text rule or a small fix reaches:
+The grammar is upstream 0.26.15 since 2026-12-07: no neo4j Scala file has
+a parse error any more (FINDINGS, "tree-sitter-scala 0.26.15 vendored").
 
-- **Blocked: a newer tree-sitter-scala.** 41 neo4j files still have ERROR
-  nodes (15,153 lines, 1.5% of Scala lines), from grammar bugs other than
-  the guard one that is now worked around. Upstream 0.26.15 compiles
-  against the vendored runtime, but running a downloaded grammar was
-  refused by the permission check here. Needs the user to allow it or to
-  run it (NEW_IDEAS, "A newer tree-sitter-scala", has the steps).
-- **Calls from source stay at 38%: dropped.** The missing calls depend on
-  the receiver's type. SemanticDB was tried as the way to get types and
-  not adopted (FINDINGS, "SemanticDB against class files"): it needs the
-  same build as class files and finds 70% of what they have. For Scala
-  the answer stays: build first. A compiler front end is its own idea
-  (NEW_IDEAS, "A JVM-based front end"). The same holds for the 44% of
-  reads that are missing: `x.name` where the type of `x` is not written.
+Nothing left here that a text rule or a small fix reaches. What remains is
+one thing, and it is not a small step:
+
+- **Calls from source stay at 38%.** The missing calls depend on the
+  receiver's type, as do the 44% of reads that are missing (`x.name` where
+  the type of `x` is not written). SemanticDB and TASTy were both looked
+  at (FINDINGS): both carry the types, both exist only after the same
+  build that gives class files, so neither helps a project that is not
+  built. For Scala the answer stays: build first. Doing better from
+  source means a compiler front end (NEW_IDEAS, "A JVM-based front end");
+  whether that is worth building is an open decision.
 
 ### Kotlin from source
 

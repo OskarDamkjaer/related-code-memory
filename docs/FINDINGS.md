@@ -1451,7 +1451,7 @@ class K {
 Outside `new X { }` the same text parses. A grammar bug (a guard is a
 PostfixExpr in Scala, not a lambda). It explains 2 of the 43 files. The
 vendored grammar is `14c5cfd2b8e0`; upstream (0.26.15) has had many Scala
-parse fixes since, not tried here (NEW_IDEAS).
+parse fixes since; it was vendored on 2026-12-07, see below.
 
 Compiler calls whose callee has no source node (Scala, neo4j, one run):
 137,828. Groups by callee: Scala 3 inline accessors `Foo$$inline$x`
@@ -1489,7 +1489,8 @@ against 193).
 
 What was done, in the order of the steps:
 
-- **Guard workaround, 133,525 -> 125,629.** The grammar bug above (a case
+- **Guard workaround, 133,525 -> 125,629 (removed again on 2026-12-07,
+  when the newer grammar made it unnecessary).** The grammar bug above (a case
   guard whose arrow ends the line, in an anonymous class) is worked around
   before parsing: on a line that is a whole guard, `cond =>` becomes
   `cond=>;`, the same length and the same tree as an unaffected case
@@ -1585,10 +1586,46 @@ after `||` and comment lines with a parenthesised term (ConflictFinder.scala,
 689 lines), and a named argument whose value is an `if`/`else` starting on
 the next line (RemoteBatchingStrategy.scala, 723 lines). With bytecode they
 cost few callee nodes (59 calls land in an ERROR range); from source alone
-the methods in those ranges are missing. Trying upstream tree-sitter-scala
-0.26.15 was started and stopped: its `parser.c` and `scanner.c` compile
-against the vendored runtime (ABI 15), but running the result was refused
-by the permission check in this environment.
+the methods in those ranges are missing. Upstream tree-sitter-scala 0.26.15 fixes all
+of them, see the next section.
+
+### Scala: tree-sitter-scala 0.26.15 vendored (2026-12-07)
+
+The vendored grammar (`14c5cfd2b8e0`) is replaced by upstream 0.26.15
+(`5bcbc364dd22214a2b7266da7fb9f8150846845a`, ABI 15 like the vendored
+runtime): `parser.c`, `scanner.c` and `tree_sitter/*.h` copied byte for
+byte, LICENSE identical. No node type or field the extractor uses was
+removed; the new grammar only adds some (XML literals, capture sets, named
+type arguments).
+
+Measured with a small program that parses a file list with each grammar
+and counts lines under ERROR nodes, on neo4j's 3,335 Scala files, one run:
+
+| | old grammar | 0.26.15 |
+| --- | --- | --- |
+| files with ERROR nodes | 42 | 0 |
+| lines under ERROR nodes | 17,249 | 0 |
+
+The guard workaround from the section above (`cbm_scala_mask_guard_arrows`)
+is removed; its test passes without it. Index of neo4j with class files
+before and after, one run each (the after run still had the workaround
+compiled in):
+
+| | old grammar + workaround | 0.26.15 |
+| --- | --- | --- |
+| Method nodes | | +199 |
+| Scala types | | +31 |
+| Scala classes mapped to a source type | 14,409 | 14,474 |
+| compiler calls without a callee node | 67,869 | 67,079 |
+| Scala methods in class files without a source node | 221 | 0 |
+| file-level Function nodes | 63 | 34 |
+| Scala calls from source, found / confirmed | 38% / 72% | 38.1% / 72.2% |
+| Scala reads | 56% / 76% | 55.5% / 75.6% |
+| Scala writes | 76% / 89% | 75.8% / 89.1% |
+| Java calls | 95.8% / 99.5% | 95.84% / 99.45% |
+
+So the new grammar removes the parse gaps and changes the accuracy numbers
+by nothing: the files that failed to parse were 1.5% of the Scala lines.
 
 ### SemanticDB against class files: tried, not adopted (2026-12-06)
 
@@ -1622,6 +1659,45 @@ fewer edges than they do; twice what the source resolver finds, but a
 project that builds already gets the complete graph from its class files.
 It was useful as a second opinion: it showed the anonymous-class
 attribution bug above. The script stays for that use.
+
+### TASTy: a first look, not pursued (2026-12-07)
+
+Scala 3 writes a `.tasty` file next to each top-level class: the typed
+tree after the type checker, before inlining and erasure. No compiler flag
+is needed. neo4j's `front-end/util` has 157 of them (968 KB) in
+`target/classes`. The compiler's own printer reads them with jars the
+build already put in `~/.m2` (scala3-compiler, tasty-core,
+scala3-interfaces, scala3-library, scala-library):
+`java -cp ... dotty.tools.dotc.core.tasty.TastyPrinter X.tasty`. One look
+at the printed trees, no edges extracted:
+
+- Every call is an `APPLY` of a resolved symbol, with the chosen overload
+  in the name (`*[Signed Signature(List(scala.Double),scala.Double)]`).
+  Each overload is its own `DEFDEF`.
+- The calls SemanticDB lacked are there: the implicit conversion
+  `Cardinality.lift` is an `APPLY` of a symbol reference, a pattern is an
+  `UNAPPLY` with the `unapply` method selected.
+- A Positions section gives a source offset range per tree address, so a
+  call has a line and column, which javap output has only per line.
+- Compiler-made members are marked `SYNTHETIC`. Lambdas and anonymous
+  classes are still inside the method that wrote them, so no mapping of
+  `$anonfun$` and `$$anon$N` names is needed.
+- Node counts over the 157 files: 6,573 `APPLY`, 10,074 `SELECT` and
+  `SELECTin`, 1,940 `NEW`, 472 `UNAPPLY`, 48 `INLINED`, 3,292 `DEFDEF`.
+  Printing all of them took 53 s with one JVM per file; most of that is
+  JVM start.
+
+Verdict: a cleaner input than class files for Scala 3, not a way around
+the build. It exists only after a compile, like class files, so it does
+nothing for the from-source numbers (calls 38%) or for a graph that is
+stale after an edit. Over class files it would add call positions, calls
+to `inline` methods (48 `INLINED` nodes in this module, under 1% of the
+calls) and it would replace the synthetic-name rules in `cg_bytecode.py`
+for Scala. Against it: Scala 3 only (Scala 2.13 has no TASTy), a reader
+has to run on the JVM with compiler jars that match the project's Scala
+version, and the class-file merge already finds these edges. Not pursued.
+Worth another look if a JVM front end is built (NEW_IDEAS): for Scala 3
+that front end could read TASTy instead of running the compiler.
 
 ### Kotlin: looked at, not changed (round three)
 

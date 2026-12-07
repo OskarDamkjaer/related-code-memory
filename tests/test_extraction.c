@@ -11516,9 +11516,9 @@ TEST(extract_scala_trait_companion_and_standalone_object) {
 
 /* codegraph: a case guard whose arrow ends the line, in an anonymous class
  * body, with a body that starts with `(`. tree-sitter-scala 14c5cfd2b8e0 read
- * the guard as a lambda and the whole file became one ERROR node; the parse
- * bytes are rewritten (cbm_scala_mask_guard_arrows). Both guard shapes: on
- * the `case` line and on the line after it. A lambda inside a guard stays. */
+ * the guard as a lambda and the whole file became one ERROR node; 0.26.15
+ * parses it. Both guard shapes: on the `case` line and on the line after it,
+ * and a lambda inside a guard. */
 TEST(extract_scala_guard_arrow_in_anonymous_class) {
     CBMFileResult *r = extract("class K {\n"
                                "  def f = new X {\n"
