@@ -254,6 +254,7 @@ SCALA_OPS = {'$plus': '+', '$minus': '-', '$times': '*', '$div': '/', '$bang': '
              '$at': '@', '$hash': '#', '$bslash': '\\'}
 RE_SCALA_OP = re.compile('|'.join(re.escape(k) for k in sorted(SCALA_OPS, key=len, reverse=True)))
 RE_ANONFUN = re.compile(r'^\$anonfun\$(.+?)\$\d+(?:\$adapted)?$')
+RE_SPECIALIZED = re.compile(r'\$mc[A-Z]+\$sp$')
 RE_KT_LAMBDA = re.compile(r'^(.+?)\$lambda\$\d+.*$')
 
 
@@ -947,7 +948,11 @@ def merge(ex, classes):
                 cand = '.'.join(parts[:k]) + '$' + '$'.join(parts[k:])
                 if cand in classes:
                     s = cand
-            fixed.append(s)
+            base = RE_SPECIALIZED.sub('', s)                # Scala: Order$mcZ$sp is Order
+            if base != s and base in classes:
+                s = base
+            if s not in fixed:
+                fixed.append(s)
         c['supers'] = fixed
 
     def tnode(n):
@@ -1218,7 +1223,11 @@ def merge(ex, classes):
         if name == '<init>' and t is not None:
             return methods_of[t].get(simple(cls).rstrip('$')) or t
         m, op = find_member(cls, name)
-        return m if op == 'INVOKES' else t
+        # a lambda in the initializer of a top-level Kotlin property has no type to
+        # belong to: it belongs to the property
+        if t is None and m is None and cls in facade:
+            m = top_fields.get((facade[cls] + '.' if facade[cls] else '') + name)
+        return m if op == 'INVOKES' else (t if t is not None else m)
 
     def caller_node(cls, name, depth=0):
         """Where code of method `name` in class `cls` lives in the source graph. Lambdas
@@ -1550,7 +1559,9 @@ def merge(ex, classes):
                         put('INVOKES', src, callee, line, readable(rd, rn), rc,
                             loop=True)    # recursion too; `name` may be a lambda's
                     elif op is not None:                          # property accessor
-                        if kind.get(src) == 'method':
+                        if kind.get(src) in ('method', 'field') or lang == 'kotlin':
+                            # a Kotlin initializer (of a top-level property, or in a
+                            # class body) reads through accessors like any method
                             put(op, src, callee, line)
                         else:                     # class-body code and its closures
                             type_access.add((op, src, callee))
@@ -1592,7 +1603,7 @@ def merge(ex, classes):
                     if f is None and dt is not None and d:        # Kotlin: companion state
                         ct = cls_by.get(canon(d) + '.Companion')  # lives in the outer class
                         f = fields_of[ct].get(rn) if ct is not None else None
-                    if f is not None and (kind.get(src) == 'method'
+                    if f is not None and (kind.get(src) in ('method', 'field')
                                           or name == '<clinit>'
                                           or (name == '<init>' and op != 'get')):
                         # a default constructor (no source node: the type) writes the

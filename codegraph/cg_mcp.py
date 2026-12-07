@@ -1365,8 +1365,16 @@ class Tools:
                     else (at - mode, at + mode)
             elif e['status'] == 'none' or (not exact and e['status'] != 'moved'
                                            and e['status'] != 'call'):
-                d['notes'].append(f'line {ln} of the indexed version: edited since, the call '
-                                  'was not found near it')
+                if exact and path not in stale:
+                    # the file is as indexed: the compiler put the call there itself
+                    d['notes'].append(
+                        f'line {ln} is past the end of the file: the call comes with the '
+                        'body of an inline function this one calls' if ln > len(text) else
+                        f'not written on line {ln}: the call comes from an inline function '
+                        'or generated code')
+                else:
+                    d['notes'].append(f'line {ln} of the indexed version: edited since, the '
+                                      'call was not found near it')
                 continue
             else:
                 at = e['line']
@@ -1840,7 +1848,13 @@ def serve(repo, p, relate_bin):
             try:
                 tools.copies = tools.also = None
                 text, is_err = fn(args), False
-                for extra in (tools.also, tools.copies):
+                known = next(t for t in TOOLS if t['name'] == name)['inputSchema']['properties']
+                unknown = sorted(k for k in args if k not in known and k not in
+                                 ('symbol', 'name', 'query', 'fqn', 'type', 'method', 'class',
+                                  'target'))
+                ignored = (f'[ignored] {name} has no argument ' + ', '.join(f'`{k}`' for k in
+                           unknown) + '; it takes ' + ', '.join(known) + '.') if unknown else None
+                for extra in (tools.also, tools.copies, ignored):
                     if extra:
                         text += '\n\n' + extra
             except Exception as e:  # noqa: BLE001 - report every failure to the agent
