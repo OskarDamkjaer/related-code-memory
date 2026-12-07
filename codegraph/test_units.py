@@ -434,8 +434,8 @@ def test_split_overloads():
             ex.add_rel('DECLARES', 1, 2)
             ex.add_rel('OVERRIDES', 5, 2)
             if bytecode:
-                ex.bytecode = {'decl_lines': {2: {'f(int)': 3, 'f(int, boolean)': 6,
-                                                  'f(String)': 9}}, 'overloads': {}}
+                ex.bytecode = {'decl_lines': {2: {'(int)': {3}, '(int, boolean)': {6},
+                                                  '(String)': {9}}}, 'overloads': {}}
                 ex.add_rel('INVOKES', 2, 2, line=3, lines=[3], _at={3},
                            _site_descs={3: {'f(int, boolean)'}})
                 ex.add_rel('INVOKES', 2, 4, line=6, lines=[6], _at={6})

@@ -981,7 +981,7 @@ def merge(ex, classes):
             if isinstance(t0_, int):
                 out_calls[s0].append((t0_, p0))
     overloads = defaultdict(set)         # method node -> readable signatures
-    decl_lines = defaultdict(dict)       # method node -> readable signature -> first code line
+    decl_lines = defaultdict(dict)       # method node -> "(A, B)" -> first code lines
     for n, c in classes.items():
         if is_stale(n):
             continue
@@ -1007,8 +1007,17 @@ def merge(ex, classes):
                     for m in ms:
                         if 'ACC_SYNTHETIC' not in m['flags'] and 'ACC_BRIDGE' not in m['flags']:
                             overloads[mn].add(readable(m['desc'], N[mn][1]))
-                            decl_lines[mn].setdefault(readable(m['desc'], N[mn][1]),
-                                                      m.get('line') or 0)
+        if multi and (t is not None or n in facade):
+            # where the code of each compiled method starts, for split_overloads: the
+            # declaration a descriptor belongs to. Also the compiler's own variants of a
+            # declaration (Kotlin foo$default, a Scala trait's foo$): they have its lines.
+            for name, ms in c['methods'].items():
+                mn = methods_of[t].get(simple(n).rstrip('$')) if name == '<init>' \
+                    and t is not None else find_member(n, name)[0]
+                if mn in multi:
+                    for m in ms:
+                        if m.get('line') and 'ACC_BRIDGE' not in m['flags']:
+                            decl_lines[mn].setdefault(readable(m['desc'], ''), set()).add(m['line'])
         lang = lang_of(c)
         if t is not None:
             # what each method overrides: the nearest supertype declaring the same

@@ -2265,7 +2265,7 @@ class Exporter:
         self.node_files.append(('File', path))
 
     def read_declarations(self):
-        """The declarations behind each Java method node that has several. The indexer
+        """The declarations behind each method node that has several. The indexer
         keeps one Method node per qualified name and records the declarations as
         `variants` (spans). self.decls: node -> [(signature text, parameter types,
         varargs, start line, end line)], only when every declaration could be read,
@@ -2278,13 +2278,14 @@ class Exporter:
                 continue
             label, name, qn, fp, sl, el, p = N[nid]
             var = p.get('variants')
-            if not var or len(var) < 2 or not (fp or '').endswith('.java'):
+            ext = os.path.splitext(fp or '')[1]
+            if not var or len(var) < 2 or ext not in ('.java', '.kt', '.scala'):
                 continue
             src = self.lines_of(fp)
             got = []
             for v in var:
                 a, b = v.get('start_line') or 0, v.get('end_line') or 0
-                d = java_decl_params(src, a, name) \
+                d = (java_decl_params if ext == '.java' else colon_decl_params)(src, a, name) \
                     if (v.get('file_path') or fp) == fp and 0 < a <= b else None
                 if d is not None:
                     got.append(d + (a, b))
@@ -2351,6 +2352,7 @@ class Exporter:
         for old, ds in self.decls.items():
             label, name, qn, fp, sl, el, p = N[old]
             src = self.lines_of(fp)
+            java = fp.endswith('.java')
             ids = []
             for sig, types, varargs, a, b in ds:
                 q = {k: v for k, v in p.items() if k != 'variants'}
@@ -2359,13 +2361,16 @@ class Exporter:
                 if a != sl:          # the indexer described one declaration only
                     for k in ('docstring', 'complexity'):
                         q.pop(k, None)
-                    q['return_type'] = java_decl_return(src, a, name)
+                    q['return_type'] = java_decl_return(src, a, name) if java else ''
                 N[nxt] = [label, name, qn, fp, a, b, q]
                 self.kind[nxt] = 'method'
                 self.fqn[nxt] = self.fqn[old]
                 if old in self.parent:
                     self.parent[nxt] = self.parent[old]
-                info[nxt] = (tuple(norm_type(t) for t in types), varargs, a, b)
+                shown = tuple(norm_type(t) for t in types)
+                # as written, and as the compiler names the types (Kotlin Int is int)
+                info[nxt] = (shown, varargs, a, b,
+                             shown if java else tuple(jvm_type(t) for t in shown))
                 ids.append(nxt)
                 nxt += 1
             split[old] = ids
@@ -2396,15 +2401,16 @@ class Exporter:
             k = (old, desc)
             if k in memo:
                 return memo[k]
-            ln = decl_lines.get(old, {}).get(desc)
-            at = decl_at(old, ln) if ln else None
+            desc = desc[desc.index('('):]
+            at = next((a for a in (decl_at(old, ln) for ln in
+                                   decl_lines.get(old, {}).get(desc, ())) if a is not None), None)
             if at is not None:
                 r = [at]
             else:
-                inner = desc[desc.index('(') + 1:-1]
+                inner = desc[1:-1]
                 types = tuple(norm_type(x) for x in inner.split(', ')) if inner else ()
-                cands = [i for i in split[old] if len(info[i][0]) == len(types)]
-                same = [i for i in cands if info[i][0] == types]
+                cands = [i for i in split[old] if len(info[i][4]) == len(types)]
+                same = [i for i in cands if info[i][4] == types]
                 r = same if len(same) == 1 else cands or list(split[old])
             memo[k] = r
             return r
@@ -2424,7 +2430,8 @@ class Exporter:
                    if pat.search('\n'.join(src[info[i][2] - 1:info[i][3]]))]
             return got or list(split[old])
 
-        sig_types = self.param_types
+        def sig_types(nid):
+            return info[nid][4] if nid in info else self.param_types(nid)
 
         def fits(a, b):
             return len(a) == len(b) and all(
@@ -2745,13 +2752,13 @@ def _java_no_comments(text):
     return RE_JAVA_COMMENT.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else ' ', text)
 
 
-def java_decl_params(src, line, name):
+def java_decl_params(src, line, name, before=r'(?<![\w$.])'):
     """(signature text, parameter types, varargs) of the declaration of `name` that
     starts at 1-based `line` of `src` (a list of lines), or None."""
     if not line or line > len(src):
         return None
     text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
-    m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*\(', text)
+    m = re.search(before + re.escape(name) + r'\s*\(', text)
     if not m:
         return None
     end = _java_balanced(text, m.end() - 1)
@@ -2767,6 +2774,50 @@ def java_decl_params(src, line, name):
     types = [prm.rsplit(' ', 1)[0] if ' ' in prm else prm for prm in params]
     varargs = bool(types) and types[-1].endswith('...')
     return '(' + ', '.join(params) + ')', tuple(types), varargs
+
+
+RE_COLON_PARAM = re.compile(
+    r'(?:(?:vararg|val|var|implicit|using|private|protected|override|final|noinline|'
+    r'crossinline|inline)\s+)*`?[\w$]+`?\s*:\s*(.+)$', re.S)
+JVM_TYPES = {'Int': 'int', 'Long': 'long', 'Boolean': 'boolean', 'Double': 'double',
+             'Float': 'float', 'Short': 'short', 'Byte': 'byte', 'Char': 'char',
+             'Any': 'Object', 'AnyRef': 'Object', 'Int?': 'Integer', 'Long?': 'Long',
+             'Boolean?': 'Boolean', 'Double?': 'Double', 'Char?': 'Character',
+             'IntArray': 'int[]', 'LongArray': 'long[]', 'ByteArray': 'byte[]',
+             'CharArray': 'char[]', 'BooleanArray': 'boolean[]', 'DoubleArray': 'double[]'}
+
+
+def jvm_type(t):
+    """A Kotlin or Scala parameter type as the compiler names it in a descriptor, as
+    far as the name alone says."""
+    dims = ''
+    while t.endswith('[]'):
+        t, dims = t[:-2], dims + '[]'
+    return JVM_TYPES.get(t, t.rstrip('?')) + dims
+
+
+def colon_decl_params(src, line, name):
+    """java_decl_params for Kotlin and Scala, where a parameter is `name: Type`. None
+    for what it does not read: a second parameter list, a parameter without a type."""
+    before = r'(?<![\w$])'               # `fun Type.name(`: a Kotlin extension
+    d = java_decl_params(src, line, name, before)
+    if d is None:
+        return None
+    text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
+    m = re.search(before + re.escape(name) + r'\s*\(', text)
+    end = _java_balanced(text, m.end() - 1)
+    if text[end:end + 40].lstrip().startswith('('):
+        return None
+    types = []
+    for prm in _java_split_top(d[0][1:-1]):
+        pm = RE_COLON_PARAM.match(prm.strip())
+        if not pm:
+            return None
+        t = re.split(r'\s=(?!>)', pm.group(1))[0].strip()
+        if prm.lstrip().startswith('vararg ') or t.endswith('*'):
+            t = t.rstrip('*').strip() + '...'
+        types.append(t)
+    return d[0], tuple(types), bool(types) and types[-1].endswith('...')
 
 
 RE_TYPEVAR = re.compile(r'[A-Z][A-Z0-9]?')
