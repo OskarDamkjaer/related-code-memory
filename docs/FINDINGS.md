@@ -2045,6 +2045,17 @@ are now in the indexer's JDK seed (`java_stdlib_data.c`). On neo4j,
 a project method also named `body()`: the old indexer drew a source call
 from `r.body()` to it, the new one draws none. Not measured on neo4j.
 
+## Generated sources (2026-12-07)
+
+The indexer skipped every `target/` directory, so sources generated at
+build time (annotation processors, protobuf, parsers) were not in the
+graph. It now walks a `target/` that holds `generated-sources` or
+`generated-test-sources`, and in it only those two, even when `.gitignore`
+lists `target/`. Checked on a fixture: a generated class is indexed and a
+call to it resolves, a stray file elsewhere in `target/` is not, and a
+`target/` without generated sources is still skipped. Gradle's
+`build/generated` is not handled. Not run on neo4j.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens

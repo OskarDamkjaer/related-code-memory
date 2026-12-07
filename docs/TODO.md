@@ -92,5 +92,5 @@ generated at build time is missing. `--bytecode` already accepts jars.
 First step: when the repository is a Maven or Gradle build, ask it for the
 dependency classpath (`mvn dependency:build-classpath`, a Gradle init
 script) and read those jars for types only (no call edges), so `hierarchy`
-and `usages` of a library type work without building the project. Index
-`target/generated-sources` when it exists.
+and `usages` of a library type work without building the project.
+(`target/generated-sources` is indexed now, see FINDINGS.)
