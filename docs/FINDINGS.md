@@ -2230,6 +2230,31 @@ the same cost and correctness, on tasks grep already solves. It does not
 show that the graph helps on these tasks; it shows that it does not get in
 the way. Three runs per arm.
 
+## Post-edit hook: off by default, 10x faster (2026-12-07)
+
+Why the steer arm was slower on QS1 in the trial above: after the agent's
+one `sed` over 26 files, the hook ran 28 to 30 s, Claude Code's hook
+timeout, and in 4 of 6 runs was killed with nothing said. The graph calls
+themselves took about 5 s per run. The model time of the steer runs was
+lower than baseline's (27 to 34 s against 37 to 47 s).
+
+- Cause: the callers query, `(c)-[r:INVOKES]->(t)-[:OVERRIDES]->*(m {fqn})`,
+  is planned from the callers side: 1.4 s per method. Written outward from
+  the method, `(m {fqn})<-[:OVERRIDES]-*(t)<-[r:INVOKES]-(c)`, it takes
+  76 ms with the same rows. The same for the anonymous-subclass query. On
+  the QS1 edit the hook went from 33 s to 3.5 s with byte-identical output.
+  `usages` in the MCP server had the same pattern (5.2 s in the trial) and
+  got the same rewrite.
+- A time budget (`CODEGRAPH_HOOK_BUDGET_S`, default 10 s): past it the hook
+  names the changed files it did not check and points to `usages`, instead
+  of being killed.
+- Off by default for trials: `install` writes it only with `--hook` (as
+  before); the docs no longer present it as part of the setup. Kept because
+  it is the one thing seen to change an edit's outcome unprompted (FINDINGS,
+  "Post-edit hook").
+
+The trial's timing comparison is not rerun with the fix.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens

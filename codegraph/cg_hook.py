@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 EXT = ('.java', '.scala', '.kt')
 NOT_DECL = {'if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'throw', 'else', 'do',
@@ -148,7 +149,7 @@ def report(tools, rel, names, seen=None, arities=None, header=True):
             if key in seen:                   # already shown in this session
                 continue
             _, rows, _ = q('''
-                MATCH (c)-[r:INVOKES]->(t:Method)-[:OVERRIDES]->*(m:Method {fqn:$f})
+                MATCH (m:Method {fqn:$f})<-[:OVERRIDES]-*(t:Method)<-[r:INVOKES]-(c)
                 WHERE t = m OR r.confidence >= 0.8
                 RETURN c.path AS path, coalesce(r.lines, [r.line]) AS ls, r.argcs AS ac,
                        r.confidence AS conf,
@@ -272,8 +273,19 @@ def run(repo, p, relate_bin, ev):
         with open(seen_file) as f:
             seen = set(f.read().split())
     tools = cg_mcp.Tools(repo, p, db)
-    parts = [report(tools, rel, sorted(names), seen, arities, header=False)
-             for rel, (names, arities) in sorted(changed.items())]
+    # stay well inside Claude Code's hook timeout (30 s): past the budget, name the files
+    # not checked instead of being killed with nothing said
+    budget = float(os.environ.get('CODEGRAPH_HOOK_BUDGET_S', '10'))
+    t0, parts, skipped = time.time(), [], []
+    for rel, (names, arities) in sorted(changed.items()):
+        if time.time() - t0 > budget:
+            skipped.append(rel)
+            continue
+        parts.append(report(tools, rel, sorted(names), seen, arities, header=False))
+    if skipped:
+        parts.append(f'(not checked, out of time: {len(skipped)} more changed file(s), '
+                     + ', '.join(skipped[:10]) + (', ...' if len(skipped) > 10 else '')
+                     + '. Ask `usages` for the methods changed there.)')
     text = '\n'.join(x for x in parts if x)
     if text:
         text = HEADER + text

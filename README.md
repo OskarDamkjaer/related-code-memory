@@ -94,6 +94,10 @@ Kotlin's and Scala's. See [Bytecode](#bytecode).
 
 Other MCP clients: command `codegraph`, arguments `["mcp", "/path/to/repo"]`.
 
+Optional: `codegraph install --hook` also adds a Claude Code hook that, after
+an edit changes a method's declaration, shows the agent that method's callers
+and overrides. Off by default; see FINDINGS, "Post-edit hook".
+
 `install` writes two files into the repository you run it in, `.mcp.json`
 and `CLAUDE.md` (created if missing). Both show up as untracked files; commit
 them or not as you prefer. With codegraph on your `PATH`, `.mcp.json` holds no

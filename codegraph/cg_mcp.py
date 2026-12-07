@@ -796,9 +796,9 @@ class Tools:
         them. Rows: (enclosing method fqn, path, line, created type fqn)."""
         name = fqn.rsplit('.', 1)[-1]
         _, rows, _ = self.db.query('''
-            MATCH (t:Type)-[:DECLARES]->(:Method {fqn:$f})
-            MATCH (s:Type)-[:EXTENDS|IMPLEMENTS]->*(t)
-            MATCH (c)-[r:CREATES]->(s)
+            MATCH (:Method {fqn:$f})<-[:DECLARES]-(t:Type)
+            MATCH (t)<-[:EXTENDS|IMPLEMENTS]-*(s:Type)
+            MATCH (s)<-[r:CREATES]-(c)
             RETURN DISTINCT c.fqn, c.path, r.line, s.fqn ORDER BY c.path, r.line
             LIMIT 2000''', {'f': fqn})
         out, files = [], {}
@@ -1087,7 +1087,7 @@ class Tools:
 
         if 'Method' in labels:
             n = section('Callers', f'''
-                MATCH (c)-[r:INVOKES]->{'(:Method)-[:OVERRIDES]->*' if rf else ''}(m:Method {{fqn:$f}}) WHERE true {tf}{af}{rf}
+                MATCH (m:Method {{fqn:$f}}){'<-[:OVERRIDES]-*(:Method)' if rf else ''}<-[r:INVOKES]-(c) WHERE true {tf}{af}{rf}
                 WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
                      collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov,
                      reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls

@@ -13,8 +13,9 @@ types, methods, calls, inheritance, field access and module dependencies,
 taken from source and checked against the class files the compiler wrote,
 joined with git history. A second command gives a coding agent an MCP server
 on that graph: full read-only Cypher plus shortcut tools (`find`, `usages`,
-`hierarchy`, `path`, `impact`, `schema`, `cypher`, `refresh`), and a
-post-edit hook that shows the callers of a changed declaration. The same
+`hierarchy`, `path`, `impact`, `schema`, `cypher`, `refresh`), and, off by
+default (`install --hook`), a post-edit hook that shows the callers of a
+changed declaration. The same
 graph is open to a person at the same time, through a shell or Neo4j Browser.
 
 ## The stance for trials
@@ -46,8 +47,9 @@ The next step is onboarding and installation (TODO.md).
   synthetic "add a parameter" tasks at neo4j HEAD (callers that never name
   the type, 3 to 6 times more grep hits than real calls), agents solved them
   with grep in under 90 s, with or without the graph. One run each.
-- **Agents do not reach for it by themselves.** The post-edit hook gets its
-  answers read; the MCP tools are rarely called unprompted. With "Prefer
+- **Agents do not reach for it by themselves.** The MCP tools are rarely
+  called unprompted. The post-edit hook gets its answers read, but on the
+  tasks tried agents already had them from grep, so it is off by default. With "Prefer
   using codegraph over grep, awk, etc for code exploration." in the
   instructions they used it on one of two tasks every time, at about the
   same time, cost and correctness (three runs per arm).
