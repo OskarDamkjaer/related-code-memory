@@ -126,3 +126,44 @@ def changed_lines(repo, commit):
             a, n = int(a), int(n) if n else 1
             out.setdefault(path, []).append((max(a, 1), max(a, 1) + max(n, 1) - 1))
     return out
+
+
+def line_hunks(repo, commit, paths=None):
+    """{path: [(old_first, old_count, new_first, new_count), ...]} for tracked files that differ
+    from `commit` now. With it a line number of `commit` can be moved to where that line is
+    in the working tree (`map_line`). A deleted file maps to None."""
+    out, path = {}, None
+    args = ['diff', '-U0', '--no-color', '--no-ext-diff', commit, '--'] + list(paths or [])
+    for line in (git(repo, *args) or '').splitlines():
+        if line.startswith('--- '):
+            path = None if line[4:] == '/dev/null' else line[6:]
+        elif line.startswith('+++ ') and path:
+            if line[4:] == '/dev/null':
+                out[path] = None
+                path = None
+            else:
+                out.setdefault(path, [])
+        elif line.startswith('@@') and path:
+            old, new = line.split()[1][1:], line.split()[2][1:]
+            a, _, n = old.partition(',')
+            b, _, m = new.partition(',')
+            out[path].append((int(a), int(n) if n else 1, int(b), int(m) if m else 1))
+    return out
+
+
+def map_line(hunks, line):
+    """(line now, exact, span). `exact` is False when the line itself was changed or removed;
+    the line returned is then where the replacement text starts and `span` is how many lines
+    the replacement has (0: removed)."""
+    shift = 0
+    for a, n, b, m in hunks:
+        if n == 0:                       # pure insertion after old line a
+            if line > a:
+                shift = b + m - 1 - a
+            continue
+        if line < a:
+            break
+        if line < a + n:
+            return max(b, 1), False, m
+        shift = (b + m - 1 if m else b) - (a + n - 1)
+    return line + shift, True, 1

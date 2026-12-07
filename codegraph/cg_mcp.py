@@ -123,7 +123,8 @@ INSTRUCTIONS = (
     "A graph of this repository's code (types, methods, calls, inheritance, dependencies) "
     "joined with its git history, queryable with full Cypher. Use it INSTEAD of grep/file reads "
     "to find where things are and what a change affects: `find` to locate a symbol, `usages` "
-    "for callers/implementations/dependents, `cypher` for anything else (call `schema` once "
+    "for callers/implementations/dependents (it shows the source of each call site, so you "
+    "can edit the callers from its answer), `cypher` for anything else (call `schema` once "
     "first). Results give path:line so you can open exactly the right place. The graph is a "
     "snapshot from index time: when files changed since, each answer ends with a [stale graph] "
     "note naming them. Read those files directly, or call `refresh`. After editing, `impact` "
@@ -158,8 +159,8 @@ TOOLS = [
          'required': ['name']}},
     {'name': 'usages',
      'description': 'Everything that uses a symbol, i.e. what is affected if it changes. For a '
-                    'method: callers with call-site lines (including calls made through the '
-                    'supertype methods it overrides) and its overriders. For a type: subtypes/'
+                    'method: callers with the source of each call site (including calls made '
+                    'through the supertype methods it overrides) and its overriders. For a type: subtypes/'
                     'implementors, and the types that depend on it with how (extends, creates, '
                     'calls into, uses, imports). For a field: readers and writers. Give a fqn, '
                     'or Type.member, or a simple name if it is unambiguous.',
@@ -174,6 +175,14 @@ TOOLS = [
          'args': {'type': 'integer',
                   'description': 'For a method with overloads (they share one node): only '
                                  'calls with this many arguments, i.e. one overload.'},
+         'context': {'type': ['string', 'integer'],
+                     'description': 'Source shown with each call site, so the answer is enough '
+                                    'to edit the callers without opening the files. '
+                                    '`statement` (default): the statement the call is in. '
+                                    '`line`: only its line. A number N: N lines before and '
+                                    'after. `block`: the enclosing { } block. `method`: the '
+                                    'whole enclosing method. `none`: a table of file:line '
+                                    'only.'},
          'limit': {'type': 'integer', 'description': 'Max rows per section (default 60).'}},
          'required': ['symbol']}},
     {'name': 'hierarchy',
@@ -546,6 +555,61 @@ def table(cols, rows, cap=200, total_note=True):
     elif total_note:
         out.append(f'({len(rows)} row{"s" if len(rows) != 1 else ""})')
     return '\n'.join(out)
+
+
+CONTEXT_CHARS = 24000        # source shown per `usages` answer; sites after that are listed bare
+CONTEXT_SNIPPET_LINES = 80   # one block/method snippet; longer ones are cut around the call
+
+
+def find_indexer():
+    here = os.path.dirname(os.path.realpath(__file__))
+    for c in (os.environ.get('CODEGRAPH_INDEXER'),
+              os.path.join(here, '..', 'build', 'c', 'codebase-memory-mcp')):
+        if c and os.path.exists(c):
+            return os.path.abspath(c)
+    import shutil
+    return shutil.which('codebase-memory-mcp')
+
+
+def source_extents(indexer, requests):
+    """requests: [(absolute path, line, callee name, window, is constructor)]. One dict per
+    request from the indexer's `extents` command (tree-sitter, parsed now, nothing stored):
+    status call|moved|line|none, line, stmt/block/method (first, last) or None, calls.
+    None when the indexer is missing or fails."""
+    if not indexer or not requests:
+        return None
+    text = ''.join(f'{p}\t{ln}\t{name}\t{win}\t{1 if ctor else 0}\n'
+                   for p, ln, name, win, ctor in requests)
+    try:
+        r = subprocess.run([indexer, 'extents'], input=text, capture_output=True, text=True,
+                           timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = [l.split('\t') for l in r.stdout.splitlines()]
+    if r.returncode != 0 or len(rows) != len(requests) or any(len(x) != 9 for x in rows):
+        return None
+    out = []
+    for x in rows:
+        n = [int(v) for v in x[1:]]
+        pair = lambda a, b: (a, b) if a else None  # noqa: E731
+        out.append({'status': x[0], 'line': n[0], 'statement': pair(n[1], n[2]),
+                    'block': pair(n[3], n[4]), 'method': pair(n[5], n[6]), 'calls': n[7]})
+    return out
+
+
+def parse_context(v):
+    """-> 'none' | 'line' | 'statement' | 'block' | 'method' | int (lines around)."""
+    if v is None or v == '':
+        return 'statement'
+    if isinstance(v, bool):
+        return 'statement' if v else 'none'
+    if isinstance(v, int) or str(v).strip().lstrip('+').isdigit():
+        return max(0, min(int(str(v).strip().lstrip('+')), 50)) or 'line'
+    v = str(v).strip().lower()
+    if v in ('none', 'line', 'statement', 'block', 'method'):
+        return v
+    raise ValueError(f'context: {v!r} is not one of statement, line, a number of lines, '
+                     'block, method, none')
 
 
 class Tools:
@@ -1019,10 +1083,153 @@ class Tools:
                            '  (the call above may land here at run time)')
         return '\n'.join(out)
 
+
+    def site_context(self, rows, name, ctor, mode, budget):
+        """Source for call sites. rows: [(head, path, [lines])], one per caller, in the order
+        to show. Returns text; `budget` is a one-element list of characters left, shared by
+        the sections of one answer."""
+        meta = self.meta()
+        try:
+            stale = set(self.stale_state()['files'])
+        except Exception:  # noqa: BLE001 - context must not fail over the staleness check
+            stale = set()
+        paths = sorted({p for _, p, _ in rows if p})
+        hunks = {}
+        if meta.get('commit') and stale & set(paths):
+            hunks = cg_stale.line_hunks(self.repo, meta['commit'], sorted(stale & set(paths)))
+        reqs, where = [], []
+        for i, (_, path, lines) in enumerate(rows):
+            for ln in lines:
+                now, exact, win = ln, True, 0
+                if path in stale:
+                    h = hunks.get(path, [])
+                    if h is None:
+                        continue                      # file deleted since indexing
+                    now, exact, span = cg_stale.map_line(h, ln)
+                    # an unchanged line is where the diff says; a changed one: look for the
+                    # call in the lines that replaced it, not further
+                    win = 0 if exact else max(span - 1, 0)
+                    if not exact and span == 0:
+                        now = 0                       # removed: nothing to show
+                reqs.append((os.path.join(self.repo, path), now, name, win, ctor))
+                where.append((i, ln, exact))
+        ext = source_extents(getattr(self, 'indexer', None) or find_indexer(), reqs)
+        files = {}
+
+        def src(path):
+            if path not in files:
+                try:
+                    with open(os.path.join(self.repo, path), errors='replace') as f:
+                        files[path] = f.read().split('\n')
+                except OSError:
+                    files[path] = None
+            return files[path]
+
+        # per caller: ranges to print, the call lines in them, notes
+        per = {i: {'ranges': [], 'marks': set(), 'notes': []} for i in range(len(rows))}
+        for k, (i, ln, exact) in enumerate(where):
+            path, d = rows[i][1], per[i]
+            e = ext[k] if ext else None
+            text = src(path)
+            if text is None:
+                continue
+            if e is None:                             # no indexer: the stored line as it is
+                at = reqs[k][1]
+                rng = (at, at) if mode in ('line', 'statement', 'block', 'method') \
+                    else (at - mode, at + mode)
+            elif e['status'] == 'none' or (not exact and e['status'] != 'moved'
+                                           and e['status'] != 'call'):
+                d['notes'].append(f'line {ln} of the indexed version: edited since, the call '
+                                  'was not found near it')
+                continue
+            else:
+                at = e['line']
+                if mode == 'line':
+                    rng = (at, at)
+                elif isinstance(mode, int):
+                    rng = (at - mode, at + mode)
+                else:
+                    # a field initializer has no method, a field no block: the next smaller
+                    order = ('method', 'block', 'statement')
+                    rng = next((e[m] for m in order[order.index(mode):] if e.get(m)), (at, at))
+                if not exact:
+                    d['notes'].append(f'line {ln} when indexed was edited since; the call '
+                                      f'is on line {at} now')
+                elif at != ln and path in stale:
+                    d['notes'].append(f'line {ln} when indexed is line {at} now')
+                if e['status'] == 'line' and name:
+                    d['notes'].append(f'no call of {name} parsed on line {at}; showing what '
+                                      'is there')
+                if e['calls'] > 1 and mode in ('statement', 'line'):
+                    d['notes'].append(f'{e["calls"]} calls of {name} in the statement at '
+                                      f'line {e["statement"][0]}')
+            rng = (max(1, rng[0]), min(len(text), rng[1]))
+            d['marks'].add(at)
+            d['ranges'].append(rng)
+        out, bare = [], 0
+        for i, (head, path, lines) in enumerate(rows):
+            d = per[i]
+            merged = []
+            for a, b in sorted(d['ranges']):
+                if merged and a <= merged[-1][1] + 1:
+                    merged[-1][1] = max(merged[-1][1], b)
+                else:
+                    merged.append([a, b])
+            text = src(path) if path else None
+            block = []
+            for j, (a, b) in enumerate(merged):
+                if j and a > merged[j - 1][1] + 1 and mode not in ('line', 'statement'):
+                    block.append('       ...')
+                keep = range(a, b + 1)
+                if b - a + 1 > CONTEXT_SNIPPET_LINES:  # long method: the lines around each call
+                    near = set()
+                    for m in d['marks']:
+                        if a <= m <= b:
+                            near.update(range(max(a, m - 15), min(b, m + 15) + 1))
+                    near.update(range(a, min(b, a + 2) + 1))
+                    keep = sorted(near)
+                prev = None
+                for n in keep:
+                    if prev is not None and n != prev + 1:
+                        block.append(f'       ... lines {prev + 1}-{n - 1} not shown')
+                    mark = '>' if n in d['marks'] and b > a else ' '
+                    block.append(f'{mark}{n:5} | {text[n - 1]}')
+                    prev = n
+                if keep and prev != b:
+                    block.append(f'       ... lines {prev + 1}-{b} not shown')
+            notes = [f'  ({x})' for x in dict.fromkeys(d['notes'])]
+            size = sum(len(x) + 1 for x in block)
+            if block and size > budget[0]:
+                bare += 1
+                at = ','.join(str(x) for x in lines)
+                out.append(f'{head}  {path}:{at}  [source not shown]')
+                continue
+            budget[0] -= size
+            if not block:
+                at = ','.join(str(x) for x in lines)
+                out.append(f'{head}  {self.at(path, at) if path else ""}'.rstrip())
+            else:
+                out.append(f'{head}  {path}')
+                out.extend(block)
+            out.extend(notes)
+        if bare:
+            out.append(f'[{bare} caller(s) listed without source: the answer was getting long. '
+                       'Ask again with a narrower `context` (statement or line), with '
+                       '`include_tests: false`, or read those lines.]')
+        if ext is None and reqs and mode not in ('line',) and not isinstance(mode, int):
+            out.append('[the indexer binary was not found, so the statement around a call '
+                       'could not be looked up: the stored line is shown as it is]')
+        return '\n'.join(out)
+
     def usages(self, a):
         sym = a.get('symbol') or a.get('name') or ''
         limit = int(a.get('limit') or 60)
         tests = a.get('include_tests', True)
+        try:
+            mode = parse_context(a.get('context'))
+        except ValueError as e:
+            return str(e)
+        budget = [CONTEXT_CHARS]
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
         recv, inherited = (a.get('receiver') or '').strip(), ''
         if err and '.' in sym and not sym.rstrip(')').endswith('('):
@@ -1077,12 +1284,31 @@ class Tools:
                 over = True
                 out.append(f'{orow[0][0]} overloads share this node: {orow[0][1]}')
 
+        simple = fqn.rsplit('.', 1)[-1]
+        ctor = 'Method' in labels and fqn.rsplit('.', 2)[-2:-1] == [simple]
+
         def section(title, q, cols_note=''):
             cols, rows, _ = self.db.query(q, P)
             if rows:
                 out.append(f'\n{title} ({len(rows) if len(rows) <= limit else str(limit) + "+"})'
                            f'{cols_note}:')
-                out.append(table(cols, rows, limit, total_note=False))
+                if mode != 'none' and 'site' in cols:
+                    # the call sites with their source: one entry per caller
+                    si, sites = cols.index('site'), []
+                    for r in rows[:limit]:
+                        path, _, ls = (r[si] or '').rpartition(':')
+                        rest = [f'{c}: {v}' if c not in ('how', 'via') else
+                                (f'via {v}' if c == 'via' else str(v))
+                                for c, v in zip(cols, r)
+                                if c not in ('caller', 'by', 'site') and v not in (None, '')
+                                and not (c == 'calls' and v == 1)]
+                        head = str(r[0]) + (f'  [{", ".join(rest)}]' if rest else '')
+                        sites.append((head, path, [int(x) for x in ls.split(',') if x.isdigit()]))
+                    out.append(self.site_context(sites, simple, ctor, mode, budget))
+                    if len(rows) > limit:
+                        out.append(f'... more than {limit}; raise `limit` for the rest')
+                else:
+                    out.append(table(cols, rows, limit, total_note=False))
             return len(rows)
 
         if 'Method' in labels:
