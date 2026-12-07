@@ -1741,6 +1741,13 @@ rules:
 There the bare-member rule gave 93 edges (100% confirmed), declared
 receivers 51 (96%), calls without a receiver 13 (77%).
 
+Tried and reverted: dropping a name guess when every `.name` in the
+method has a receiver of a known type unrelated to the guessed owner. On
+neo4j it dropped 408 edges and calls went from 53.5% found / 78.1%
+confirmed to 53.3% / 78.1%: as many right guesses as wrong ones (the
+receiver's written type is often a trait and the method comes from
+elsewhere).
+
 Typing a val by its right-hand side is local inference in its simplest
 form, and it gave 0.3 points on neo4j. That is the measure of what is left
 for text rules.
