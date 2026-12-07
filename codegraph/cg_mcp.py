@@ -583,7 +583,13 @@ class SharedRelate:
                         'variable-length paths: -[:T]->{1,6}, and filter the start node.')
                 self.state = None
         if doc.get('errors'):
-            raise RuntimeError('; '.join(x.get('message', '') for x in doc['errors']))
+            msg = '; '.join(x.get('message', '') for x in doc['errors'])
+            if msg.strip() == 'internal error':
+                # the server says no more; its log does (seen: no memory left for a
+                # worker thread under the address-space cap)
+                msg = (f"the graph server failed (see {os.path.join(self.p['base'], 'server.log')}). "
+                       f'If it ran out of memory, raise CODEGRAPH_QUERY_MEM_GB (now {_mem_gb():g}).')
+            raise RuntimeError(msg)
         data = doc.get('data') or {}
         cols = data.get('fields', [])
         return cols, data.get('values', []), (doc.get('timings') or {}).get('elapsed_ms', 0)
@@ -918,24 +924,24 @@ class Tools:
         ret = ('RETURN labels(n) AS labels, n.fqn AS fqn, n.path AS path, n.startLine AS line, '
                'coalesce(n.signature, "") AS signature, coalesce(n.isTest, false) AS isTest, '
                'n.params AS params ')
-        order = 'ORDER BY isTest, size(fqn), line LIMIT $limit'
-        steps = [f'MATCH (n:{lab}) WHERE n.fqn = $s {ret}{order}']
+        # the repository's own code before JDK and library members of the same name
+        order = 'ORDER BY isTest, path IS NULL, size(fqn), line LIMIT $limit'
+        steps = ['n.fqn = $s']
         if '.' not in sym:
-            steps.append(f'MATCH (n:{lab}) WHERE n.name = $s {ret}{order}')
+            steps.append('n.name = $s')
         else:
-            steps.append(f'MATCH (n:{lab}) WHERE n.name = $last AND n.fqn ENDS WITH $dots '
-                         f'{ret}{order}')
+            steps.append('n.name = $last AND n.fqn ENDS WITH $dots')
             # Kotlin: Foo.bar written for a companion member, Foo.Companion.bar in the graph
-            steps.append(f'MATCH (n:{lab}) WHERE n.name = $last AND n.fqn ENDS WITH $comp '
-                         f'{ret}{order}')
-        for st in steps:
-            cols, rows, _ = self.db.query(st, {'s': sym, 'last': sym.rsplit('.', 1)[-1],
-                                               'dots': '.' + sym, 'limit': limit,
-                                               'comp': '.' + '.Companion.'.join(sym.rsplit('.', 1))})
-            if rows:
-                # `name(Type, ...)`: that overload, when the graph has it
-                exact = [r for r in rows if want is not None and r[6] == want]
-                return exact or rows
+            steps.append('n.name = $last AND n.fqn ENDS WITH $comp')
+        P = {'s': sym, 'last': sym.rsplit('.', 1)[-1], 'dots': '.' + sym, 'limit': limit,
+             'comp': '.' + '.Companion.'.join(sym.rsplit('.', 1)), 'want': want}
+        for cond in steps:
+            # `name(Type, ...)`: that overload, when the graph has it. Asked for in the
+            # statement: filtered afterwards, the row limit would cut the matches off.
+            for w in (('AND n.params = $want ',) if want is not None else ()) + ('',):
+                cols, rows, _ = self.db.query(f'MATCH (n:{lab}) WHERE {cond} {w}{ret}{order}', P)
+                if rows:
+                    return rows
         return []
 
     def anonymous_subclasses(self, fqn, limit=60):
@@ -1063,23 +1069,29 @@ class Tools:
         limit = int(a.get('limit') or 20)
         kinds = {'type': ('Type',), 'method': ('Method',), 'field': ('Field',)}.get(
             kind, ('Type', 'Method', 'Field'))
-        rows = self.resolve(name, kinds, limit) if ' ' not in name else []
+        words = ' ' in name.split('(')[0]          # free text; `a.B.c(int, String)` is a symbol
+        rows = self.resolve(name, kinds, limit) if not words else []
         how = 'exact'
-        if not rows and ' ' not in name:
+        if not rows and not words:
             lab = '|'.join(kinds)
             cols, rows, _ = self.db.query(
                 f'MATCH (n:{lab}) WHERE toLower(n.name) CONTAINS toLower($s) '
                 'RETURN labels(n), n.fqn, n.path, n.startLine, coalesce(n.signature, ""), '
-                'coalesce(n.isTest, false) AS t ORDER BY t, size(n.name), n.fqn LIMIT $limit',
-                {'s': name.rsplit('.', 1)[-1], 'limit': limit})
+                'coalesce(n.isTest, false) AS t, n.params ORDER BY t, n.path IS NULL, size(n.name), n.fqn '
+                'LIMIT $limit',
+                {'s': name.split('(')[0].rsplit('.', 1)[-1], 'limit': limit})
             how = 'name contains'
         if not rows:
-            q = ' '.join(w for w in name.replace('.', ' ').split())
+            # words only: the full-text syntax gives meaning to ( ) : " * and the like
+            q = ' '.join(re.findall(r'[\w$]+', name))
+            if not q:
+                return f'Nothing found for {name!r}.'
             cols, rows, _ = self.db.query(
                 "CALL db.index.fulltext.queryNodes('code_names', $q) YIELD node, score "
                 'WHERE any(l IN labels(node) WHERE l IN $kinds) '
                 'RETURN labels(node), node.fqn, node.path, node.startLine, '
-                'coalesce(node.signature, ""), coalesce(node.isTest, false) LIMIT $limit',
+                'coalesce(node.signature, ""), coalesce(node.isTest, false), node.params '
+                'LIMIT $limit',
                 {'q': q, 'kinds': list(kinds), 'limit': limit})
             how = 'full-text'
         if not rows:
@@ -1697,6 +1709,15 @@ def serve(repo, p, relate_bin):
                 text, is_err = fn(args), False
             except Exception as e:  # noqa: BLE001 - report every failure to the agent
                 text, is_err = f'Error: {e}', True
+                if not isinstance(e, RuntimeError):     # not a query error: a bug here
+                    try:        # where to look when an answer says "Error": the arguments stay local
+                        import traceback
+                        with open(os.path.join(p['base'], 'errors.log'), 'a') as f:
+                            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {name} "
+                                    f"{json.dumps(args, ensure_ascii=False)[:500]}\n"
+                                    f"{traceback.format_exc()}\n")
+                    except (OSError, KeyError):
+                        pass
             note = ''
             if name not in ('refresh', 'impact'):
                 note = tools.stale_note(text)
