@@ -2783,6 +2783,17 @@ Wrong or missing edges:
 - A call between overloads made from inside a Scala lambda was dropped by
   the merge.
 
+Slow:
+
+- `usages` on a method took about 3 s on Gatling, the smallest of the
+  graphs, and the smoke run there looked stuck. One statement,
+  `(m)-[:OVERRIDES]->+(s)<-[:INVOKES]-(c)`, is planned badly by Relate as
+  one pattern and is immediate as two `MATCH` clauses. After the change
+  the 398 calls take 13 s on Gatling, 25 s on jackson-databind and 73 s on
+  Pekko. On neo4j they take about 4 minutes with a 2 GB cap on the graph
+  process, where 3 broad `find` calls died of the cap; with the default
+  cap those answer.
+
 Answers that sent the agent to grep:
 
 - `(Class, String)` did not match `(Class[T], String)`; `Outer.Inner.X`

@@ -199,6 +199,7 @@ All optional.
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
 | `CODEGRAPH_HOOK_BUDGET_S` | `10` | seconds the post-edit hook (`install --hook`) may take before it names the files it did not check |
 | `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository |
+| `CODEGRAPH_TRACE_MS` | unset | `N`: the MCP server prints each graph statement that took N ms or more on stderr |
 
 ## Limits
 

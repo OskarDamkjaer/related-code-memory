@@ -350,6 +350,14 @@ def _limit_memory():
         pass
 
 
+def trace(statement, t0):
+    """CODEGRAPH_TRACE_MS=N: statements that took N ms or more, on stderr."""
+    ms = os.environ.get('CODEGRAPH_TRACE_MS')
+    if ms and (time.time() - t0) * 1000 >= float(ms):
+        print(f'[trace] {time.time() - t0:.2f}s {" ".join(statement.split())[:400]}',
+              file=sys.stderr, flush=True)
+
+
 class Relate:
     """One warm read-only relate process, restarted when the store is replaced."""
 
@@ -422,9 +430,11 @@ class Relate:
                     if self.proc is None or self.proc.poll() is not None or \
                             self._stamp() != self.stamp:
                         self._start()
+                    t0 = time.time()
                     msg = self._rpc('tools/call', {'name': 'read_cypher', 'arguments': {
                         'statement': statement, 'parameters': params or {},
                         'timeout_seconds': timeout}})
+                    trace(statement, t0)
                     break
                 except (OSError, RuntimeError) as e:
                     self.proc = None
@@ -594,7 +604,9 @@ class SharedRelate:
         for attempt in (0, 1):
             try:
                 self._ensure()
+                t0 = time.time()
                 doc = self._post(statement, params or {}, timeout)
+                trace(statement, t0)
                 break
             except (OSError, ValueError) as e:
                 if attempt:
@@ -1578,7 +1590,7 @@ class Tools:
                         'from source; name-match = guess; unconfirmed = compiled caller without '
                         'this call: a macro, an inlined call, or wrong]')
             n += section('Callers through an overridden supertype method (dynamic dispatch may land here)',
-                    f'''MATCH {M}-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
+                    f'''MATCH {M}-[:OVERRIDES]->+(s:Method) MATCH (s)<-[r:INVOKES]-(c)
                 WHERE r.confidence >= 0.8 {tf}{af}
                 WITH c, s, min(r.line) AS line
                 RETURN coalesce(c.sig, c.fqn) AS caller, c.path + ':' + toString(line) AS site,
