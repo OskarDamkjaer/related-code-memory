@@ -1,7 +1,7 @@
 # codegraph: where it stands
 
 Short status, written 2026-12-04. What could come next, with first steps:
-[IDEAS.md](IDEAS.md). Details and numbers: [FINDINGS.md](FINDINGS.md).
+[TODO.md](TODO.md). Details and numbers: [FINDINGS.md](FINDINGS.md).
 Goals: [VISION.md](VISION.md).
 How to install and use: the [README](../README.md). What differs from the
 upstream indexer: [INDEXER_PATCHES.md](INDEXER_PATCHES.md).
@@ -45,7 +45,7 @@ is open to a person at the same time, through a shell or Neo4j Browser.
 - **Usefulness** is shown only on questions. On code changes agents did not
   use the graph; harder, exploring changes are untested.
 
-Each of these is an entry in [IDEAS.md](IDEAS.md).
+Each of these is an entry in [TODO.md](TODO.md) or [PARKED.md](PARKED.md).
 
 ## Housekeeping
 

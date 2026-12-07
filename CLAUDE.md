@@ -2,7 +2,8 @@
 
 A research prototype: a code graph of JVM repositories in Relate, for coding
 agents and people. Read [docs/OVERVIEW.md](docs/OVERVIEW.md) for where it
-stands and [docs/IDEAS.md](docs/IDEAS.md) for open directions.
+stands, [docs/TODO.md](docs/TODO.md) for open work and
+[docs/PARKED.md](docs/PARKED.md) for ideas set aside.
 
 ## What to look for
 
@@ -15,9 +16,9 @@ Scala from source on small projects, memory and query speed. README and
 install polish only when asked.
 
 Try things rather than reason from the docs: build, index a small project or
-neo4j, query it, read what comes out. Write each idea into docs/IDEAS.md in
+neo4j, query it, read what comes out. Write each idea into docs/TODO.md in
 its shape (what we know, a first step). When an idea is done or dropped,
-move the conclusion to docs/FINDINGS.md and delete it from IDEAS.md.
+move the conclusion to docs/FINDINGS.md and delete it from TODO.md.
 
 Keep rigor light: one run and a look at the transcripts or numbers is enough
 to decide whether an idea is worth more. Say when a result is from one run.

@@ -411,7 +411,7 @@ are read (`java_fix_local_returns` in `internal/cbm/lsp/java_lsp.c`).
 neo4j with bytecode, merge counters, before and after: Java calls found
 88.8% -> 89.7%, confirmed 97.2% -> 97.6%; `lsp_type_dispatch` +3,071 edges,
 `suffix_match` -1,148, `unique_name` -294. Source only: missing pairs 11.1%
--> 10.2%. What remains in those buckets is in NEW_IDEAS.
+-> 10.2%. What remains in those buckets is in TODO.
 
 Second step, same day: library generics that return their argument
 (Mockito `verify`/`spy` from a static import or `Mockito.`, `InOrder.verify`,
@@ -1627,7 +1627,7 @@ run still had the workaround compiled in):
 A second index without the workaround gave the same nodes and edges in
 the indexer database and the same Scala numbers. Its Java numbers moved
 (calls without a caller node 126 to 668, calls confirmed 99.45% to 99.41%):
-that is the duplicate-FQN bug (IDEAS, "Two classes with the same FQN"),
+that is the duplicate-FQN bug (TODO, "Two classes with the same FQN"),
 which flips between full indexes; re-exporting each database reproduces
 its own number.
 
@@ -1799,7 +1799,7 @@ calls) and it would replace the synthetic-name rules in `cg_bytecode.py`
 for Scala. Against it: Scala 3 only (Scala 2.13 has no TASTy), a reader
 has to run on the JVM with compiler jars that match the project's Scala
 version, and the class-file merge already finds these edges. Not pursued.
-Worth another look if a JVM front end is built (NEW_IDEAS): for Scala 3
+Worth another look if a JVM front end is built (PARKED): for Scala 3
 that front end could read TASTy instead of running the compiler.
 
 ### Kotlin: looked at, not changed (round three)
@@ -1811,6 +1811,10 @@ through the same package or a wildcard import (ktor has no explicit imports
 of functions). Neither has a cheap fix: both are type inference the Kotlin
 resolver would have to do. With class files the graph has all of them, so
 the advice stays: for Kotlin and Scala, give it the class files.
+
+Dropped on 2026-12-07: improving Kotlin from source is no longer an open
+item. Kotlin stays supported through class files. Not tried: whether the
+Scala rules for declared receivers and call chains (above) carry over.
 
 ### Class files older than the source
 

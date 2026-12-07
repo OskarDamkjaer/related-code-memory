@@ -10,7 +10,7 @@ overrides, type hierarchies, what reaches a JDK method, what changes together.
 It is a prototype with one user so far. Where it stands and what was learned:
 [docs/OVERVIEW.md](docs/OVERVIEW.md). The measurements behind that:
 [docs/FINDINGS.md](docs/FINDINGS.md). What could come next:
-[docs/IDEAS.md](docs/IDEAS.md). The original goals:
+[docs/TODO.md](docs/TODO.md). The original goals:
 [docs/VISION.md](docs/VISION.md).
 
 The source parser is a fork of

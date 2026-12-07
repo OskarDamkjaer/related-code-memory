@@ -159,4 +159,4 @@ The results are in [FINDINGS.md](FINDINGS.md), the current state in
   instructions into CLAUDE.md; two indexer bugs fixed (Java calls 88% → 94%),
   field reads and writes improved, `path` added. One-run smoke tests only.
 - **Open:** delta refresh, accuracy from source, harder tasks, memory. See
-  [IDEAS.md](IDEAS.md).
+  [TODO.md](TODO.md).
