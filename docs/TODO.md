@@ -66,9 +66,9 @@ nested types, own field types, records, Mockito `inOrder`, and dropping
 `suffix_match` guesses under confidence 0.2. What is left is spread thin.
 Expect tenths of a point per item.
 
-- JDK seed gaps: `java.net.http.HttpResponse` is missing (`body()`, 132
-  misses). First step: list the callee classes of misses that are JDK
-  types and not in the seed.
+- JDK seed gaps: `java.net.http` added (see FINDINGS). First step for
+  the rest: list the callee classes of misses that are JDK types and not
+  in the seed.
 - `unique_name` is 89% confirmed (196 wrong on neo4j). First step: read
   the wrong ones.
 - Logger overloads: calls resolve to `InternalLog` where the compiler says

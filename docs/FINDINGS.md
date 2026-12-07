@@ -2037,6 +2037,14 @@ Not done: skipping node_vectors, token_vectors and nodes_fts in the indexer.
 `src/pipeline/pipeline_delta.c` reads the vector tables, so dropping them
 would need a change to delta indexing, not a flag.
 
+## JDK seed: java.net.http (2026-12-07)
+
+`HttpClient`, its builder, `HttpRequest`, its builder and `HttpResponse`
+are now in the indexer's JDK seed (`java_stdlib_data.c`). On neo4j,
+`HttpResponse.body()` alone was 132 missed calls. Checked on a fixture with
+a project method also named `body()`: the old indexer drew a source call
+from `r.body()` to it, the new one draws none. Not measured on neo4j.
+
 ## Relate
 
 Works well: bulk import (20 s for 2.7M relationships), read-only opens
