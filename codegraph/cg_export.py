@@ -33,7 +33,8 @@ RE_PKG = re.compile(r'^\s*package\s+(?:object\s+)?([\w.]+)', re.M)
 RE_PKG_OBJECT = re.compile(r'^\s*package\s+object\s+(\w+)', re.M)
 RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re.M)
 RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
-RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
+# one clause, with a selector list that may run over several lines
+RE_SCALA_IMPORT = re.compile(r'^\s*import\s+((?:[^\n{]|\{[^}]*\})+?)\s*$', re.M)
 RE_SCALA_NOISE = re.compile(r'/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"', re.S)
 RE_WS = re.compile(r'\s+')
 # an unqualified or this-qualified call: group 1 the `this.`, group 2 the name
@@ -156,10 +157,20 @@ def _java_declares(body, name):
 
 
 def parse_scala_imports(text, fi):
+    def absolute(name):
+        # `import org.apache.pekko` and then `import pekko.dispatch.X`
+        name = name.removeprefix('_root_.')
+        head, dot, rest = name.partition('.')
+        full = fi.imports.get(head)
+        if dot and full and head[:1].islower() and not name.startswith(full):
+            return full + '.' + rest
+        return name
+
     for m in RE_SCALA_IMPORT.finditer(text):
-        clause = m.group(1).split('//')[0].strip()
+        clause = re.sub(r'//[^\n]*', '', m.group(1))
+        clause = ' '.join(clause.split())
         for part in split_top(clause):
-            part = part.strip()
+            part = absolute(part.strip())
             if '{' in part:
                 base, _, sel = part.partition('{')
                 base = base.rstrip('.').strip()

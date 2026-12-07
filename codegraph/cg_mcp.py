@@ -1165,7 +1165,24 @@ class Tools:
     def cypher(self, a):
         q = a.get('query') or a.get('statement') or ''
         cols, rows, ms = self.db.query(q, a.get('params') or a.get('parameters') or {})
-        return table(cols, rows, int(a.get('max_rows') or 200))
+        out = table(cols, rows, int(a.get('max_rows') or 200))
+        if not rows:
+            # a relationship type the graph does not have matches nothing, silently
+            used = {t for m in re.finditer(r'\[\s*\w*\s*:\s*([A-Za-z_|:\s]+?)\s*[\]*{]', q)
+                    for t in re.split(r'[|:\s]+', m.group(1)) if t}
+            if used:
+                if getattr(self, 'rel_types', None) is None:
+                    try:
+                        _, tr, _ = self.db.query('MATCH ()-[r]->() RETURN DISTINCT type(r)')
+                        self.rel_types = {r[0] for r in tr}
+                    except RuntimeError:
+                        self.rel_types = set()
+                unknown = sorted(used - self.rel_types) if self.rel_types else []
+                if unknown:
+                    out += ('\n\n[no such relationship type] ' + ', '.join(unknown)
+                            + '. Calls are INVOKES; the graph has: '
+                            + ', '.join(sorted(self.rel_types)) + '.')
+        return out
 
     def find(self, a):
         name = arg(a, 'name')
