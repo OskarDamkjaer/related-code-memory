@@ -93,10 +93,6 @@ per overload"), on the assumption that class files are there. Left:
   answers. First step: the a296e00e8be task (`PageSwapper.write` loses a
   parameter; three overloads) with the hook, two runs, against the numbers
   in FINDINGS "Grep-hard tasks".
-- **The eval scripts go by name.** `codegraph/eval/bytecode.py` and
-  `truth3.py` compare by name and have not been run against a split graph.
-  First step: one `eval/bytecode.py` run on neo4j to see that the found and
-  confirmed numbers do not move.
 - **Kotlin on a real project.** Checked on a fixture only. First step:
   index ktor with class files and read `split_*` and
   `overload_declarations_unread` in `meta.json`.

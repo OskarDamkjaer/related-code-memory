@@ -588,6 +588,11 @@ already. 83 `OVERRIDES` edges made by name were dropped, 8 that the
 compiler has were paired by parameter count. `usages` on `PageSwapper.write`
 lists its three overloads with their own callers and overriding methods.
 
+`codegraph/eval/bytecode.py`, which compares by name, still runs on the
+split graph because overloads share `fqn`: on this graph (with class files
+merged, so the comparison is partly circular) every one of the compiler's
+74,512 Java call pairs is there, one run. The split loses no call.
+
 Kotlin was checked on a Maven fixture only (class methods, a default
 argument, extension functions): every call bound to one declaration.
 
