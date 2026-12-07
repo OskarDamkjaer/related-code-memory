@@ -912,29 +912,38 @@ static dir_verdict_t directory_verdict(const char *entry_name, const char *rel_p
                                        const cbm_gitignore_t *global_gi,
                                        const cbm_gitignore_t *cbmignore, bool *config_only) {
     *config_only = false;
-    /* Maven build output: sources generated at build time (annotation processors,
-     * protobuf, parsers) are part of the code, the rest of target/ is not. Walk a
-     * target/ that holds generated sources, and in it only those. */
+    /* Build output: sources generated at build time (annotation processors,
+     * protobuf, parsers) are part of the code, the rest is not. Walk a Maven
+     * target/ that holds generated-sources or generated-test-sources, or a Gradle
+     * build/ that holds generated, and in it only those. */
     {
+        static const char *const outs[2] = {"target", "build"};
+        static const char *const gens[2][3] = {
+            {"generated-sources", "generated-test-sources", NULL}, {"generated", NULL, NULL}};
         size_t rl = rel_path ? strlen(rel_path) : 0;
         size_t el = strlen(entry_name);
-        bool under_target = rl >= el + 7 && strncmp(rel_path + rl - el - 7, "target/", 7) == 0 &&
-                            (rl == el + 7 || rel_path[rl - el - 8] == '/');
-        if (under_target && !cbm_discover_path_in_jvm_package(rel_path)) {
-            return (strcmp(entry_name, "generated-sources") == 0 ||
-                    strcmp(entry_name, "generated-test-sources") == 0)
-                       ? DIR_KEEP
-                       : DIR_SKIP;
-        }
-        if (strcmp(entry_name, "target") == 0 && abs_path &&
-            !cbm_discover_path_in_jvm_package(rel_path)) {
-            char gen[4096];
-            struct stat gst;
-            for (int g = 0; g < 2; g++) {
-                snprintf(gen, sizeof(gen), "%s/%s", abs_path,
-                         g ? "generated-test-sources" : "generated-sources");
-                if (stat(gen, &gst) == 0 && S_ISDIR(gst.st_mode)) {
-                    return DIR_KEEP;
+        bool in_pkg = cbm_discover_path_in_jvm_package(rel_path);
+        for (int o = 0; o < 2 && !in_pkg; o++) {
+            size_t ol = strlen(outs[o]);
+            bool under = rl >= el + ol + 1 && strncmp(rel_path + rl - el - ol - 1, outs[o], ol) == 0 &&
+                         rel_path[rl - el - 1] == '/' &&
+                         (rl == el + ol + 1 || rel_path[rl - el - ol - 2] == '/');
+            if (under) {
+                for (int g = 0; gens[o][g]; g++) {
+                    if (strcmp(entry_name, gens[o][g]) == 0) {
+                        return DIR_KEEP;
+                    }
+                }
+                return DIR_SKIP;
+            }
+            if (strcmp(entry_name, outs[o]) == 0 && abs_path) {
+                char gen[4096];
+                struct stat gst;
+                for (int g = 0; gens[o][g]; g++) {
+                    snprintf(gen, sizeof(gen), "%s/%s", abs_path, gens[o][g]);
+                    if (stat(gen, &gst) == 0 && S_ISDIR(gst.st_mode)) {
+                        return DIR_KEEP;
+                    }
                 }
             }
         }

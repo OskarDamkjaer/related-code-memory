@@ -57,8 +57,8 @@ The next step is onboarding and installation (TODO.md).
   is 96.1% of calls found and 99.5% right on neo4j, 98.6% and 97.0% on
   commons-lang. Kotlin and Scala from source have about half the calls
   (Scala 54% found, 78% right), which is why a build is required.
-- **Library types come from the build too.** With `--libs` on a Maven
-  build, the dependency jars' types and supertypes are in the graph.
+- **Library types come from the build too.** With `--libs` on a Maven or
+  Gradle build, the dependency jars' types and supertypes are in the graph.
 
 ## Where it is weak
 
@@ -66,8 +66,7 @@ The next step is onboarding and installation (TODO.md).
   Answers come from the old graph, with a note, until it is swapped in.
 - **Memory:** the graph process holds the whole graph, about 2 GB for neo4j;
   agent sessions share one.
-- **Overloads** share one node. **Gradle** gets neither library types nor
-  `build/generated`.
+- **Overloads** share one node.
 - **Usefulness** is shown on questions, not on code changes.
 
 ## Housekeeping
