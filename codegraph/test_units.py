@@ -52,6 +52,72 @@ def test_scala_package_object_names():
     assert not bc.SYNTHETIC.match('proxy1')
 
 
+SCALA_TYPED = """package p
+
+trait Base {
+  def position: Int = 1
+}
+
+class Repo {
+  def find(id: Int): Item = new Item(id)
+}
+
+class Item(val id: Int) {
+  def render(prefix: String): String = prefix
+  def size: Int = 1
+}
+
+class Other {
+  def render(prefix: String): String = prefix
+  def size: Int = 2
+}
+
+class Service(repo: Repo) extends Base {
+  // other.render is only a comment
+  def run(item: Item, other: Other): String = {
+    val a = item.render("x")
+    val b = repo.find(1).size
+    a + b + position
+  }
+  def pattern(v: Int): Int = v match {
+    case position => position
+  }
+}
+"""
+
+
+def test_scala_typed_calls():
+    """Scala calls from source: declared receiver, call chain, bare parameterless member;
+    nothing from a comment or a pattern binding (needs the indexer and relate)."""
+    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph')
+    try:
+        cli.find_cbm(), cli.find_relate()
+    except SystemExit:
+        print('skip test_scala_typed_calls: no indexer or relate')
+        return
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'src', 'p'))
+        with open(os.path.join(d, 'src', 'p', 'A.scala'), 'w') as f:
+            f.write(SCALA_TYPED)
+        env = dict(os.environ, CODEGRAPH_HOME=os.path.join(d, '.home'))
+        run = lambda *c: subprocess.run(c, cwd=d, capture_output=True, text=True, env=env)
+        run('git', 'init', '-q')
+        run('git', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a',
+            '--allow-empty')
+        run(me, 'index', d, '--no-bytecode')
+        out = run(me, 'query', d, "MATCH (a:Method)-[r:INVOKES]->(b:Method) "
+                  "RETURN a.fqn, b.fqn, r.strategy").stdout
+        edges = {tuple(l.strip().split(',')[:2]): l.strip().split(',')[2]
+                 for l in out.splitlines() if l.startswith('  p.')}
+        # the indexer's own name guess may already have this one
+        assert ('p.Service.run', 'p.Item.render') in edges, out
+        assert edges.get(('p.Service.run', 'p.Item.size')) == 'scala_call_chain', out
+        assert edges.get(('p.Service.run', 'p.Base.position')) == 'scala_bare_member', out
+        assert ('p.Service.run', 'p.Other.render') not in edges, out
+        assert ('p.Service.run', 'p.Other.size') not in edges, out
+        assert not [e for e in edges if e[0] == 'p.Service.pattern'], out
+
+
 def test_staleness():
     with tempfile.TemporaryDirectory() as d:
         def git(*a):

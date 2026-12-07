@@ -34,6 +34,7 @@ RE_PKG_OBJECT = re.compile(r'^\s*package\s+object\s+(\w+)', re.M)
 RE_JAVA_IMPORT = re.compile(r'^\s*import\s+(static\s+)?([\w.]+?)(\.\*)?\s*;', re.M)
 RE_KT_IMPORT = re.compile(r'^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$', re.M)
 RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
+RE_SCALA_NOISE = re.compile(r'/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"', re.S)
 RE_WS = re.compile(r'\s+')
 # an unqualified or this-qualified call: group 1 the `this.`, group 2 the name
 RE_SELF_CALL = re.compile(r'(?<![\w$:.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(')
@@ -496,6 +497,15 @@ class Exporter:
                 lines = []
             self._lines[n[3]] = lines
         return '\n'.join(lines[max(0, (n[4] or 0) - 1):n[5] or 0])
+
+    def scala_code(self, nid):
+        """node_text with comments and string contents blanked (same length and lines),
+        so that text rules do not read names out of prose."""
+        text = self.node_text(nid)
+
+        def blank(m):
+            return re.sub(r'[^\n]', ' ', m.group(0))
+        return RE_SCALA_NOISE.sub(blank, text)
 
     def enclosing_type(self, nid):
         k = self.kind.get(nid)
@@ -1520,11 +1530,16 @@ class Exporter:
         self.stats['scala_apply_calls'] = added
 
     def scala_declared_receiver_calls(self):
-        """Scala `x.name(...)` where the text declares the receiver's type: `x: Owner`
-        (a parameter, a val with a type, a constructor parameter of the enclosing type)
-        or `x = new Owner(`. The indexer has no types for Scala, so such a call is
-        missing or a name guess. Add the call when Owner, or a supertype of it, has a
-        method `name` in source."""
+        """Scala `x.name(...)` where the receiver's type is written down. The indexer
+        has no types for Scala, so such a call is missing or a name guess. Three
+        sources of a type, each its own strategy:
+        - `x: Owner` or `x = new Owner(` in the method's text or the enclosing type's
+          (parameters, typed vals, constructor parameters): scala_declared_receiver
+        - `x` is a member of the enclosing types or their supertypes with a declared
+          result type: scala_member_receiver
+        - the receiver is a call resolved by one of these rules, and that method
+          declares its result type (`x.f(a).g`): scala_call_chain
+        The call is added when the type, or a supertype, has a method `name`."""
         N = self.nodes
         methods = {}                     # type node -> {name: method node}
         for nid, k in self.kind.items():
@@ -1532,21 +1547,67 @@ class Exporter:
                 p = self.parent.get(nid)
                 if p is not None:
                     methods.setdefault(p, {}).setdefault(N[nid][1], nid)
-        re_use = re.compile(r'(?<![\w.$)\]}])([a-z_][\w$]*)\s*\.\s*([A-Za-z_][\w$]*)')
+
+        def lookup(t, name):
+            got = methods.get(t, {}).get(name)
+            if got is None:
+                for sup in self.super_closure(t):
+                    got = methods.get(sup, {}).get(name)
+                    if got is not None:
+                        break
+            return got
+
+        ret_cache = {}
+
+        def result_type(m):
+            """Type node of a method's declared result type, None for generics' outer
+            types we do not have (Option[X], Seq[X]) and for types outside the project."""
+            if m not in ret_cache:
+                rt = (N[m][6].get('return_type') or '').strip()
+                t = None
+                if re.fullmatch(r'[A-Z][\w.]*', rt):
+                    fi = self.files.get(N[m][3])
+                    if fi is not None:
+                        t = self.resolve_type_name(fi, rt, self.enclosing_type(m))[0]
+                ret_cache[m] = t
+            return ret_cache[m]
+
+        def after_args(body, i):
+            """Index after optional `[...]` and `(...)` groups starting at i, or -1 when
+            a group does not close."""
+            n = len(body)
+            while i < n and body[i] in '[(':
+                depth, j = 0, i
+                while j < n:
+                    c = body[j]
+                    if c in '[(':
+                        depth += 1
+                    elif c in '])':
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    j += 1
+                if j >= n:
+                    return -1
+                i = j + 1
+            return i
+
+        re_use = re.compile(r'(?<![\w.$)\]}`])([a-z_][\w$]*)\s*\.\s*([A-Za-z_][\w$]*)')
+        re_next = re.compile(r'\s*\.\s*([A-Za-z_][\w$]*)')
         have = {(s, t) for s, t, _ in self.rel_rows['INVOKES']}
-        added = 0
+        st = self.stats
         for s, k in list(self.kind.items()):
             if k != 'method' or not N[s][3].endswith('.scala'):
                 continue
             fi = self.files.get(N[s][3])
             if fi is None:
                 continue
-            body = self.node_text(s)
+            body = self.scala_code(s)
             if '.' not in body:
                 continue
             enc = self.enclosing_type(s)
             outer = None                 # text of the enclosing type, read when needed
-            typed = {}                   # receiver name -> type node | None
+            typed = {}                   # receiver name -> (type node | None, strategy)
             for m in re_use.finditer(body):
                 recv, name = m.group(1), m.group(2)
                 if recv in ('this', 'super'):
@@ -1559,24 +1620,41 @@ class Exporter:
                         if outer is None:
                             outer = self.node_text(enc)
                         d = re.search(decl, outer)
-                    typed[recv] = self.resolve_type_name(fi, d.group(1), enc)[0] if d else None
-                t = typed[recv]
-                if t is None:
-                    continue
-                callee = methods.get(t, {}).get(name)
-                if callee is None:
-                    for sup in self.super_closure(t):
-                        callee = methods.get(sup, {}).get(name)
-                        if callee is not None:
-                            break
-                if callee is None or (s, callee) in have:
-                    continue
-                self.add_rel('INVOKES', s, callee,
-                             line=(N[s][4] or 0) + body[:m.start()].count('\n'),
-                             confidence=0.7, strategy='scala_declared_receiver')
-                have.add((s, callee))
-                added += 1
-        self.stats['scala_declared_receiver_calls'] = added
+                    if d is not None:
+                        typed[recv] = (self.resolve_type_name(fi, d.group(1), enc)[0],
+                                       'scala_declared_receiver')
+                    else:
+                        t = None
+                        local = re.search(r'\b(?:val|var|def|case)\s+' + re.escape(recv)
+                                          + r'\b|(?<![\w.$])' + re.escape(recv)
+                                          + r'\s*(?:=>|<-|@)', body)
+                        if local is None:
+                            e, hops = enc, 0
+                            while t is None and e is not None and hops < 20:
+                                mem = lookup(e, recv)
+                                if mem is not None:
+                                    t = result_type(mem)
+                                    break
+                                e, hops = self.parent.get(e), hops + 1
+                        typed[recv] = (t, 'scala_member_receiver')
+                t, strategy = typed[recv]
+                pos = m.end()
+                while t is not None:
+                    callee = lookup(t, name)
+                    if callee is None:
+                        break
+                    if (s, callee) not in have:
+                        self.add_rel('INVOKES', s, callee,
+                                     line=(N[s][4] or 0) + body[:pos].count('\n'),
+                                     confidence=0.7, strategy=strategy)
+                        have.add((s, callee))
+                        st[strategy + '_calls'] += 1
+                    pos = after_args(body, pos)
+                    nx = re_next.match(body, pos) if pos >= 0 else None
+                    if nx is None:
+                        break
+                    t, name, pos, strategy = result_type(callee), nx.group(1), nx.end(), \
+                        'scala_call_chain'
 
     def scala_unqualified_calls(self):
         """Scala `name(...)` without a receiver: a method of the enclosing types, their
@@ -1589,6 +1667,10 @@ class Exporter:
                 p = self.parent.get(nid)
                 if p is not None:
                     methods.setdefault(p, {}).setdefault(N[nid][1], nid)
+        vals = {}                        # type node -> names of its vals
+        for nid, k in self.kind.items():
+            if k == 'field' and nid in self.parent:
+                vals.setdefault(self.parent[nid], set()).add(N[nid][1])
         named = {}                       # caller -> names it already calls
         for s, t, _ in self.rel_rows['INVOKES']:
             named.setdefault(s, set()).add(N[t][1])
@@ -1611,16 +1693,47 @@ class Exporter:
                         return got
             return None
 
-        added = 0
+        re_bare = re.compile(r'(?<![\w.$`"])([a-z_][\w$]*)(?![\w$`"]|\s*[\[(=:])')
+        added = bare = 0
         for s, k in list(self.kind.items()):
             if k != 'method' or not N[s][3].endswith('.scala'):
                 continue
             fi = self.files.get(N[s][3])
             if fi is None:
                 continue
-            body = self.node_text(s)
+            body = self.scala_code(s)
             head_end = body.find('=')    # skip the def's own name and parameter list
             seen = named.setdefault(s, set())
+            for m in re_bare.finditer(body, max(head_end, 0)):
+                name = m.group(1)
+                if name in skip or name in seen:
+                    continue
+                e, hops, callee = self.enclosing_type(s), 0, None
+                while callee is None and e is not None and hops < 20:
+                    callee = in_type(e, name)
+                    e, hops = self.parent.get(e), hops + 1
+                if callee is None or callee == s or \
+                        (N[callee][6].get('param_count') or 0) != 0:
+                    continue
+                seen.add(name)
+                e, hops, is_val = self.enclosing_type(s), 0, False
+                while not is_val and e is not None and hops < 20:
+                    is_val = name in vals.get(e, ()) or any(
+                        name in vals.get(sup, ()) for sup in self.super_closure(e))
+                    e, hops = self.parent.get(e), hops + 1
+                if is_val:
+                    continue             # the nearest member may be the val: a read
+                ls = body.rfind('\n', 0, m.start()) + 1
+                if body[ls:m.start()].lstrip().startswith('case ') and \
+                        '=>' not in body[ls:m.start()]:
+                    continue             # a name bound by a pattern
+                if re.search(r'\b(?:val|var|def|case)\s+' + re.escape(name) + r'\b|(?<![\w.$])'
+                             + re.escape(name) + r'\s*(?:=>|<-|@|:)', body[1:]):
+                    continue             # a local name
+                self.add_rel('INVOKES', s, callee,
+                             line=(N[s][4] or 0) + body[:m.start()].count('\n'),
+                             confidence=0.6, strategy='scala_bare_member')
+                bare += 1
             for m in re_call.finditer(body, max(head_end, 0)):
                 name = m.group(1)
                 if name in skip or name in seen:
@@ -1649,6 +1762,30 @@ class Exporter:
                              confidence=0.7, strategy='scala_unqualified')
                 added += 1
         self.stats['scala_unqualified_calls'] = added
+        self.stats['scala_bare_member_calls'] = bare
+
+    def scala_drop_superseded_guesses(self):
+        """A Scala name guess (suffix_match, unique_name) from a method to `name` is
+        dropped when a typed rule above resolved a call to `name` from the same method
+        to another callee: the guess picked a method that only shares the name."""
+        N = self.nodes
+        typed = ('scala_declared_receiver', 'scala_member_receiver', 'scala_call_chain',
+                 'scala_unqualified', 'scala_bare_member')
+        resolved = {}
+        for s, t, p in self.rel_rows['INVOKES']:
+            if p.get('strategy') in typed:
+                resolved.setdefault((s, N[t][1]), set()).add(t)
+        keep, dropped = [], 0
+        for row in self.rel_rows['INVOKES']:
+            s, t, p = row
+            got = resolved.get((s, N[t][1])) if p.get('strategy') in ('suffix_match', 'unique_name') \
+                else None
+            if got is not None and t not in got:
+                dropped += 1
+            else:
+                keep.append(row)
+        self.rel_rows['INVOKES'] = keep
+        self.stats['dropped_scala_guess_superseded'] = dropped
 
     def service_providers(self):
         """(:Type)-[:PROVIDED_BY {file}]->(:Type) from META-INF/services/<interface> files
@@ -2200,6 +2337,7 @@ class Exporter:
         self.scala_apply_calls()
         self.scala_declared_receiver_calls()
         self.scala_unqualified_calls()
+        self.scala_drop_superseded_guesses()
         self.service_providers()
         if self.bytecode_paths:
             import cg_bytecode

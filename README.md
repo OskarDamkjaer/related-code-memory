@@ -266,7 +266,7 @@ All optional.
 - Overloaded methods are one `:Method` node; calls to any overload point at it
   (with bytecode, `overloads` tells them apart).
 - Kotlin and Scala need bytecode. From source alone the graph has about half
-  of the Kotlin calls (ktor: 52% found, 71% right) and about 50% of the Scala
+  of the Kotlin calls (ktor: 52% found, 71% right) and about 53% of the Scala
   calls (neo4j's Cypher code; matched by name or a declared receiver type,
   plus `apply`/`unapply` for `Foo(...)`); Scala supertypes are 68% found, the rest mostly traits the
   compiler adds. With class files, 94 to 99% of the compiler's

@@ -1686,36 +1686,56 @@ written in the caller's text (one run, regex classification):
 | 8% | `apply` / `unapply` |
 | 3% | `Owner.name` on an object or type |
 
-Two export rules for the first two rows (`cg_export.py`):
+Export rules for the rows a declared type reaches (`cg_export.py`,
+`scala_declared_receiver_calls`, `scala_unqualified_calls`,
+`scala_drop_superseded_guesses`). They read the method's text with comments
+and string contents blanked. Edges and the share the compiler confirmed, on
+neo4j, one run:
 
-- `scala_declared_receiver_calls`: for `x.name` in a Scala method, look for
-  `x: Type` or `x = new Type(` in the method's text, then in the text of
-  the enclosing type (constructor parameters, typed vals). Resolve the type
-  name through the file's imports and package; if the type or a supertype
-  has a method `name` in source, add the call. 11,057 edges, 90.7%
-  confirmed by the compiler.
-- `scala_unqualified_calls`: for `name(` or `name[` without a receiver,
-  when the method has no call of that name yet and no local def or val of
-  that name: a method of the enclosing types, their supertypes or
-  companions, or of an object imported by name or by wildcard. 981 edges,
-  93.1% confirmed.
+| strategy | what it reads | edges | confirmed |
+| --- | --- | --- | --- |
+| `scala_declared_receiver` | `x.name` with `x: Type` or `x = new Type(` in the method's text, else in the enclosing type's (constructor parameters, typed vals); the type or a supertype has a method `name` | 10,780 | 90.8% |
+| `scala_call_chain` | `x.f(a).g`: `f` was resolved by a rule here and declares its result type (the indexer stores it for 96% of Scala methods) | 850 | 95.6% |
+| `scala_member_receiver` | `x.name` where `x` is a method of the enclosing types with a declared result type | 35 | 100% |
+| `scala_unqualified` | `name(` or `name[` without a receiver: a method of the enclosing types, their supertypes or companions, or of an object imported by name or wildcard | 938 | 96.5% |
+| `scala_bare_member` | a bare name that is a parameterless method of the enclosing types or their supertypes, with no val of that name there, not bound locally or by a `case` pattern | 2,379 | 98.0% |
 
-Scala calls on neo4j, one run each (re-export of the same indexer database):
+A name guess of the indexer (`suffix_match`, `unique_name`) is dropped when
+one of these rules resolved the same name from the same method to another
+callee: 509 edges.
+
+The first version of the bare-member rule had 3,887 edges at 62% confirmed.
+The wrong ones were names in comments, names bound by a pattern
+(`case With(distinct, ...)`) and members that a subclass declares as a val
+(`position`, `properties`: a read, not a call). Blanking comments, skipping
+pattern lines and skipping names that are a val in the enclosing types
+left 2,379 at 98%.
+
+Scala calls on neo4j, one run each (re-exports of the same indexer database):
 
 | | found | confirmed |
 | --- | --- | --- |
 | before | 38.1% | 72.2% |
 | declared receivers | 49.3% | 76.0% |
-| and bare calls | 50.2% | 76.3% |
+| and calls without a receiver | 50.2% | 76.3% |
+| and call chains, bare members, comments blanked | 53.3% | 77.5% |
+| and superseded guesses dropped | 53.2% | 78.0% |
 
-Java numbers did not move. What the source graph still misses (14,663
-method-to-method calls after the first rule): 25% without a receiver or
-infix (mostly parameterless members such as `position`, which read like a
-value), 20% a receiver with no declared type, 13% names not in the text,
-12% a receiver that is a call, 12% `apply`/`unapply`. These need the type
-of an expression, which is inference; no further text rule with a share
-worth the code was found. The existing name guesses stay the weak part of
-the confirmed figure: `suffix_match` 16,312 edges at 58% confirmed.
+Java numbers did not move. `test_scala_typed_calls` in
+`codegraph/test_units.py` indexes a small Scala file from source and checks
+a declared receiver, a call chain, a bare member, and that a comment and a
+pattern binding give no call.
+
+Limits: one project (neo4j's Cypher code, Scala 3), one run per row. What
+the source graph still misses, 11,850 method-to-method calls, same
+classification: 23% a receiver with no declared type in the file (a val
+with an inferred type, a lambda parameter), 16% names not in the caller's
+text (implicits, generated code), 13% a receiver that is a call or
+expression, 15% `apply`/`unapply`, 11% without a receiver or infix, 9% a
+receiver declared with another type. Most of these need the type of an
+expression, which is inference. The weak part of the confirmed figure is
+still the indexer's name guesses: `suffix_match` 15,804 edges at 59%
+confirmed, `unique_name` 14,222 at 77%.
 
 ### TASTy: a first look, not pursued (2026-12-07)
 
