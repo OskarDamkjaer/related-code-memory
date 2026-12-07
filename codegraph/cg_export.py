@@ -2268,7 +2268,7 @@ class Exporter:
         """The declarations behind each method node that has several. The indexer
         keeps one Method node per qualified name and records the declarations as
         `variants` (spans). self.decls: node -> [(signature text, parameter types,
-        varargs, start line, end line)], only when every declaration could be read,
+        varargs, start line, end line, parameter types as shown)], only when every declaration could be read,
         all are in the node's file and no two take the same parameter types."""
         N, st = self.nodes, self.stats
         self.decls = {}
@@ -2285,13 +2285,23 @@ class Exporter:
             got = []
             for v in var:
                 a, b = v.get('start_line') or 0, v.get('end_line') or 0
-                d = (java_decl_params if ext == '.java' else colon_decl_params)(src, a, name) \
+                d = (java_decl_params if ext == '.java' else colon_decl_params)(
+                    src, a, name, end=b) \
                     if (v.get('file_path') or fp) == fp and 0 < a <= b else None
+                if d is None and ext == '.java' and (v.get('file_path') or fp) == fp \
+                        and re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*[,)]',
+                                      _span(src, a, b)):
+                    d = ('()', (), False)       # a record component: its accessor
                 if d is not None:
                     got.append(d + (a, b))
-            keys = {tuple(norm_type(t) for t in d[1]) for d in got}
-            if len(got) == len(var) and len(keys) == len(got):
-                self.decls[nid] = sorted(got, key=lambda d: d[3])
+            shown = [tuple(norm_type(t) for t in d[1]) for d in got]
+            twice = {k for k, n in Counter(shown).items() if n > 1}
+            if twice:    # IndexCommand.Create and ConstraintCommand.Create: keep the outer name
+                shown = [tuple(norm_type(t, True) for t in d[1]) if k in twice else k
+                         for d, k in zip(got, shown)]
+            if len(got) == len(var) and len(set(shown)) == len(got):
+                self.decls[nid] = sorted((d + (k,) for d, k in zip(got, shown)),
+                                         key=lambda d: d[3])
             else:
                 st['overload_declarations_unread'] += 1
         st['overloaded_methods'] = len(self.decls)
@@ -2354,23 +2364,25 @@ class Exporter:
             src = self.lines_of(fp)
             java = fp.endswith('.java')
             ids = []
-            for sig, types, varargs, a, b in ds:
+            for sig, types, varargs, a, b, shown in ds:
                 q = {k: v for k, v in p.items() if k != 'variants'}
                 q['signature'] = sig
                 q['lines'] = b - a + 1
                 if a != sl:          # the indexer described one declaration only
                     q.pop('complexity', None)
                     q['docstring'] = doc_comment_above(src, a)
-                    q['return_type'] = java_decl_return(src, a, name) if java else ''
+                if a != sl or not q.get('return_type'):
+                    q['return_type'] = (java_decl_return if java else colon_decl_return)(
+                        src, a, name, b)
                 N[nxt] = [label, name, qn, fp, a, b, q]
                 self.kind[nxt] = 'method'
                 self.fqn[nxt] = self.fqn[old]
                 if old in self.parent:
                     self.parent[nxt] = self.parent[old]
-                shown = tuple(norm_type(t) for t in types)
+                plain = tuple(norm_type(t) for t in types)
                 # as written, and as the compiler names the types (Kotlin Int is int)
                 info[nxt] = (shown, varargs, a, b,
-                             shown if java else tuple(jvm_type(t) for t in shown))
+                             plain if java else tuple(jvm_type(t) for t in plain))
                 ids.append(nxt)
                 nxt += 1
             split[old] = ids
@@ -2558,9 +2570,44 @@ class Exporter:
                         q['argcs'] = [argc_of.get(x, -1) for x in q.get('lines') or [q.get('line')]]
                     out.append((a, b, q))
             self.rel_rows[typ] = out
+        self.source_this_calls(split, info, takes)
         st['split_methods'] = len(split)
         st['split_declarations'] = len(info)
         st['split_ms'] = int((time.time() - t0) * 1000)
+
+    def source_this_calls(self, split, info, takes):
+        """`this(...)` from one Java constructor to another, read from the source for
+        the constructors the bytecode merge gave no such edge (no class file): an
+        edge to each constructor that takes the number of arguments written."""
+        N, st = self.nodes, self.stats
+        rows = self.rel_rows['INVOKES']
+        of = {i: old for old, ids in split.items() for i in ids}
+        has = {s for s, t, p in rows if s in of and of.get(t) == of[s]}
+        for old, ids in split.items():
+            fp = N[ids[0]][3]
+            par = self.parent.get(ids[0])
+            if not fp.endswith('.java') or par is None \
+                    or N[par][1] != N[ids[0]][1]:
+                continue
+            src = self.lines_of(fp)
+            for i in ids:
+                if i in has:
+                    continue
+                for ln in range(info[i][2], min(info[i][3], len(src)) + 1):
+                    if not re.match(r'\s*(?:\{\s*)?this\s*\(', src[ln - 1]) and not re.search(
+                            r'\)\s*\{\s*this\s*\(', src[ln - 1]):
+                        continue
+                    ns = java_call_argcs(src, ln, 'this')
+                    tt = [j for j in ids if j != i and any(takes(j, n) for n in ns)]
+                    for j in tt:
+                        q = {'line': ln, 'confidence': 0.9, 'strategy': 'this_call'}
+                        if self.bytecode:
+                            q['origin'] = 'source'
+                        if len(tt) > 1:
+                            q['candidates'] = len(tt)
+                        rows.append((i, j, q))
+                    st['split_this_calls_source'] += bool(tt)
+                    break
 
     def source_overloads(self):
         """Java overloads from source, for the method nodes that still stand for several
@@ -2782,12 +2829,17 @@ def _java_no_comments(text):
     return RE_JAVA_COMMENT.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else ' ', text)
 
 
-def java_decl_params(src, line, name, before=r'(?<![\w$.])'):
+def _span(src, line, end=None):
+    """Lines `line`..`end` of `src` without comments; 60 lines when no end is given."""
+    return _java_no_comments('\n'.join(src[line - 1:max(end, line) if end else line + 60]))
+
+
+def java_decl_params(src, line, name, before=r'(?<![\w$.])', end=None):
     """(signature text, parameter types, varargs) of the declaration of `name` that
-    starts at 1-based `line` of `src` (a list of lines), or None."""
+    starts at 1-based `line` of `src` (a list of lines) and ends at `end`, or None."""
     if not line or line > len(src):
         return None
-    text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
+    text = _span(src, line, end)
     m = re.search(before + re.escape(name) + r'\s*\(', text)
     if not m:
         return None
@@ -2848,28 +2900,84 @@ def jvm_type(t):
     return JVM_TYPES.get(t, t.rstrip('?')) + dims
 
 
-def colon_decl_params(src, line, name):
-    """java_decl_params for Kotlin and Scala, where a parameter is `name: Type`. None
-    for what it does not read: a second parameter list, a parameter without a type."""
-    before = r'(?<![\w$])'               # `fun Type.name(`: a Kotlin extension
-    d = java_decl_params(src, line, name, before)
+def _colon_decl(src, line, name, end=None):
+    """The Kotlin or Scala declaration of `name` in lines `line`..`end`: (text, the
+    inside of each parameter list, index after the last one), or None. Type parameters
+    (`name[A](`) are stepped over; a Scala `def name: T` has no parameter list."""
+    if not line or line > len(src):
+        return None
+    text = _span(src, line, end)
+    n = len(text)
+
+    def ws(i):
+        while i < n and text[i].isspace():
+            i += 1
+        return i
+    for m in re.finditer(r'(?<![\w$])`?' + re.escape(name) + r'`?(?![\w$])', text):
+        i = ws(m.end())
+        if text[i:i + 1] == '[':
+            j = _java_balanced(text, i)
+            if j < 0:
+                continue
+            i = ws(j)
+        lists = []
+        while text[i:i + 1] == '(':
+            j = _java_balanced(text, i)
+            if j < 0:
+                return None
+            lists.append(text[i + 1:j - 1])
+            i = j
+            k = ws(i)
+            if text[k:k + 1] == '(':
+                i = k
+        if lists or (text[i:i + 1] in (':', '=', '{', '')
+                     and re.search(r'\bdef\s+$', text[:m.start()])):
+            return text, lists, i
+    return None
+
+
+def colon_decl_params(src, line, name, end=None):
+    """java_decl_params for Kotlin and Scala, where a parameter is `name: Type`. All
+    parameter lists of a Scala method count, as in the compiled method. None for
+    what it does not read: a parameter without a type."""
+    d = _colon_decl(src, line, name, end)
     if d is None:
         return None
-    text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
-    m = re.search(before + re.escape(name) + r'\s*\(', text)
-    end = _java_balanced(text, m.end() - 1)
-    if text[end:end + 40].lstrip().startswith('('):
-        return None
-    types = []
-    for prm in _java_split_top(d[0][1:-1]):
-        pm = RE_COLON_PARAM.match(prm.strip())
-        if not pm:
-            return None
-        t = re.split(r'\s=(?!>)', pm.group(1))[0].strip()
-        if prm.lstrip().startswith('vararg ') or t.endswith('*'):
-            t = t.rstrip('*').strip() + '...'
-        types.append(t)
-    return d[0], tuple(types), bool(types) and types[-1].endswith('...')
+    types, shown = [], []
+    for inner in d[1]:
+        inner = re.sub(r'@\w+(?:\([^)]*\))?\s*', '', inner)
+        prms = [x for x in (RE_WS.sub(' ', x).strip() for x in _java_split_top(inner)) if x]
+        shown.append('(' + ', '.join(prms) + ')')
+        for prm in prms:
+            pm = RE_COLON_PARAM.match(prm)
+            if not pm:
+                return None
+            t = re.split(r'\s=(?!>)', pm.group(1))[0].strip()
+            if prm.startswith('vararg ') or t.endswith('*'):
+                t = t.rstrip('*').strip() + '...'
+            types.append(t)
+    return ''.join(shown) or '()', tuple(types), bool(types) and types[-1].endswith('...')
+
+
+def colon_decl_return(src, line, name, end=None):
+    """Return type a Kotlin or Scala declaration states (`): Type =`), '' when it
+    leaves it to the compiler."""
+    d = _colon_decl(src, line, name, end)
+    if d is None or d[0][d[2]:d[2] + 1] != ':':
+        return ''
+    text, i, depth, out = d[0], d[2] + 1, 0, []
+    while i < len(text):
+        c = text[i]
+        if c in '([':
+            depth += 1
+        elif c in ')]':
+            depth -= 1
+        elif depth == 0 and (c == '{' or (c == '=' and text[i + 1:i + 2] != '>')
+                             or (c == '\n' and ''.join(out).strip())):
+            break
+        out.append(c)
+        i += 1
+    return re.split(r'\swhere\s', RE_WS.sub(' ', ''.join(out)).strip())[0]
 
 
 RE_TYPEVAR = re.compile(r'[A-Z][A-Z0-9_]*')    # T, K2, KEY: a type variable by convention
@@ -2877,7 +2985,7 @@ JAVA_MODIFIERS = set('public protected private static final abstract synchronize
                      'default strictfp'.split())
 
 
-def norm_type(t):
+def norm_type(t, outer=False):
     """A parameter type as written in source (`final java.util.Map<K, V>... xs`) or by
     the compiler (`Map.Entry[]`) in one comparable form: no generics, no package or
     outer type, varargs as an array."""
@@ -2888,16 +2996,16 @@ def norm_type(t):
     dims = ''
     while t.endswith('[]'):
         t, dims = t[:-2], dims + '[]'
-    return t.rsplit('.', 1)[-1] + dims
+    return (t if outer else t.rsplit('.', 1)[-1]) + dims
 
 
-def java_decl_return(src, line, name):
+def java_decl_return(src, line, name, end=None):
     """Return type of the declaration of `name` that starts at 1-based `line`; '' for a
     constructor or when it cannot be read."""
     if not line or line > len(src):
         return ''
-    text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
-    m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*\(', text)
+    text = _span(src, line, end)
+    m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*[(,)]', text)
     if not m:
         return ''
     head, i, depth = text[:m.start()].rstrip(), 0, 0

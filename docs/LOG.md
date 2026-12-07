@@ -407,4 +407,8 @@ Read this first after a context compaction.
   taken out (class files assumed); impact by sig; Kotlin and Scala split by
   the compiled method's first line; neo4j indexed: 97% of 148,793 call
   sites into overloads point at one declaration, split 3.5 s. No agent run.
+- Overloads: the 138 unsplit methods on neo4j now split (Scala type
+  parameters and second parameter lists, record components, nested types
+  with one simple name); `this(...)` from Java source; stated return types
+  for Kotlin and Scala declarations. Branch merged to main.
 

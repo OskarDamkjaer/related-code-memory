@@ -397,6 +397,22 @@ def test_java_declarations():
     assert e.doc_comment_above(doc, 6) == 'Pads it. @param v what' and e.doc_comment_above(doc, 5) \
         == 'Pads it. @param v what' and e.doc_comment_above(doc, 8) == ''
     assert e.java_decl_return(['  Map<String, List<X>> get() {'], 1, 'get') == 'Map<String, List<X>>'
+    assert e.norm_type('a.Index.Create[]', True) == 'a.Index.Create[]'
+    sc = ['  def field[T](name: String)(implicit typ: Manifest[T]): Field = Field(typeRef(typ), name)(None)',
+          '  def field(typ: Ref, name: String): Field = Field(typ, name)(None)',
+          '  def size: Int = 3',
+          '  def size(x: Int) = x',
+          '  fun <T> List<T>.pick(n: Int = 3, vararg xs: String): (Int) -> String where T : Any {',
+          '  def f(g: Int => String): Map[String, Int] = {']
+    assert e.colon_decl_params(sc, 1, 'field', 1)[:2] == (
+        '(name: String)(implicit typ: Manifest[T])', ('String', 'Manifest[T]'))
+    assert e.colon_decl_params(sc, 2, 'field', 2)[1] == ('Ref', 'String')
+    assert e.colon_decl_params(sc, 3, 'size', 3)[1] == ()
+    assert e.colon_decl_params(sc, 3, 'field', 3) is None     # not in these lines
+    assert e.colon_decl_params(sc, 5, 'pick', 5)[1:] == (('Int', 'String...'), True)
+    assert [e.colon_decl_return(sc, i, n, i) for i, n in
+            ((1, 'field'), (3, 'size'), (4, 'size'), (5, 'pick'), (6, 'f'))] == [
+        'Field', 'Int', '', '(Int) -> String', 'Map[String, Int]']
 
 
 def test_split_overloads():

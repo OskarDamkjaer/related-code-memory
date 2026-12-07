@@ -96,16 +96,18 @@ per overload"), on the assumption that class files are there. Left:
 - **Kotlin on a real project.** Checked on a fixture only. First step:
   index ktor with class files and read `split_*` and
   `overload_declarations_unread` in `meta.json`.
-- **138 methods on neo4j stay one node**, mostly Scala: a second parameter
-  list, or declarations that read the same (a qualified name two nested
-  objects share). First step: read 20 of them and see whether the
-  compiled method's first line alone could place each declaration.
+- **Compiled signatures with no declaration** (a case class's own `apply`
+  next to hand-written ones, a record's canonical constructor): a call to
+  one points at every declaration, 433 call sites on neo4j. First step:
+  drop the edge when no declaration takes that number of parameters, and
+  read 20 of the rest.
 - **Calls the compiler does not have** point at every overload that fits
-  (3,771 call sites on neo4j, all `origin` `source` or empty). Fine while
+  (3,906 call sites on neo4j, all `origin` `source` or empty). Fine while
   class files are the rule. If files edited since the build turn out to
   matter in agent runs, the indexer's resolver knows the argument types
   and could report the declaration it picked.
-- **Small:** `this(...)` is an edge only with class files; return types of
-  the declarations the indexer did not describe are read for Java only; a
+- **Small:** `this(...)` in Kotlin and Scala is an edge only with class
+  files; a Scala parameter list of implicits counts in `params` and
+  `arity`, so `args` on `usages` counts more than the call writes; a
   graph indexed before the split has no `sig`, and `path` and `impact`
   find nothing in it until it is re-indexed.

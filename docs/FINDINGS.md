@@ -570,34 +570,46 @@ The split takes 0.1 s with class files. Three methods stay one node (generic
 overloads whose parameter types read the same, e.g. `Validate.notEmpty`).
 
 neo4j at 2994b43b (Java and Scala, class files from `mvn install
--DskipTests`), one run: 5,828 methods with several declarations become
-13,827 nodes; 138 stay one node (mostly Scala: a second parameter list, or
-two declarations that read the same). The split takes 3.5 s of a 127 s
-export. Call sites into the split methods:
+-DskipTests`), one run: 5,966 methods with several declarations become
+14,242 nodes, and none stays one node. The split takes 4.1 s. Call sites
+into the split methods:
 
 | how the declaration was chosen | call sites | of them with several candidates |
 |---|---|---|
-| the compiler's descriptor at the line | 143,633 | 113 |
-| the descriptors of the enclosing class (Scala closures) | 1,389 | 428 |
+| the compiler's descriptor at the line | 152,610 | 433 |
+| the descriptors of the enclosing class (Scala closures) | 1,637 | 545 |
 | argument count, Java caller without that call in its class file | 240 | 75 |
-| nothing to go by (Scala caller without that call in its class file) | 3,531 | 3,531 |
+| nothing to go by (Scala caller without that call in its class file) | 3,666 | 3,666 |
 
-144,646 of 148,793 (97%) point at one declaration. The last two rows are
+153,434 of 158,153 (97%) point at one declaration. The last two rows are
 edges the compiler does not have: `origin` is `source` or empty on them
-already. 83 `OVERRIDES` edges made by name were dropped, 8 that the
+already. The 433 in the first row come from 50 compiled signatures that no
+declaration in the source has: the `apply` the compiler writes for a case
+class next to hand-written ones, the canonical constructor of a record,
+constructors of anonymous subclasses.
+
+A first version of that run left 138 methods as one node. All four causes
+were in reading the declaration text and are fixed: a Scala type parameter
+list (`def field[T](`), a second parameter list (all lists now count, as
+in the compiled method), a Java record component that shares its name with
+a method (its accessor, no parameters), and two nested types with the same
+simple name (`IndexCommand.Create`, `ConstraintCommand.Create`; `params`
+keeps the outer name for those). 83 `OVERRIDES` edges made by name were dropped, 8 that the
 compiler has were paired by parameter count. `usages` on `PageSwapper.write`
 lists its three overloads with their own callers and overriding methods.
 
 `codegraph/eval/bytecode.py`, which compares by name, still runs on the
-split graph because overloads share `fqn`: on this graph (with class files
+split graph because overloads share `fqn`: on the first version of this graph (with class files
 merged, so the comparison is partly circular) every one of the compiler's
 74,512 Java call pairs is there, one run. The split loses no call.
 
 Kotlin was checked on a Maven fixture only (class methods, a default
 argument, extension functions): every call bound to one declaration.
 
-Every declaration has its own doc comment, lines and return type (return
-type for Java only).
+Every declaration has its own doc comment, lines and return type (for
+Kotlin and Scala the one the declaration states, empty when it is left to
+the compiler). Without class files `this(...)` between Java constructors is
+read from the source, by argument count; checked on the fixture.
 
 Tools: `usages` takes `Type.name(int, String)` for one overload and lists
 all of them with an `overload` column otherwise; `args` selects by parameter
