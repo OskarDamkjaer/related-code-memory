@@ -2356,3 +2356,50 @@ compiler, a file in `build/tmp` is not; 6 jars, 1,913 library types, the
 Gradle call took 1 s with a warm daemon. Not run on a real Gradle project.
 Open: a `build/generated` in a non-JVM repository is now walked too; older
 Gradle versions with other configuration names are untested.
+
+## Semantic entry points, first try (2026-12-07)
+
+Question: does an embedding model find the right symbol for a vague question
+where name search does not? commons-lang at HEAD, source only, 3,474 Method
+and Type nodes under `src/main`. Each is embedded as its split name, its
+class name and the first 400 characters of its doc comment summary (no
+bodies). 18 questions with one known answer each, worded without the
+answer's name words ("glue array elements together with a delimiter
+between them" for `StringUtils.join`). One run; the questions are mine, so
+they lean towards what javadoc says. Script: `codegraph/eval/graphrag.py`.
+
+| method | hit@1 | hit@10 | hit@50 | MRR |
+|---|---|---|---|---|
+| full-text `code_names` (what agents get now) | 1 | 8 | 12 | 0.13 |
+| BM25 over the same text | 2 | 7 | 12 | 0.23 |
+| averaged word vectors (spaCy md) | 0 | 1 | 3 | 0.02 |
+| BGE-small-en-v1.5 (33M parameters) | 5 | 12 | 17 | 0.39 |
+| BM25 and BGE fused (RRF) | 3 | 10 | 17 | 0.34 |
+| jina-embeddings-v2-base-code (137M) | 7 | 16 | 17 | 0.53 |
+| BM25 and Jina fused (RRF) | 6 | 13 | 17 | 0.46 |
+
+- A sentence model helps, a code model more: Jina has 16 of 18 in the top
+  10, BGE 12, full-text 8. Both have 17 of 18 in the top 50 against 12. Of the 6 questions full-text missed
+  entirely, Jina put 5 in its top 7; `abbreviate` was not in any method's
+  top 50.
+- Word vectors are useless here: they match "long" and "short" to the
+  numeric conversion methods.
+- Fusing with BM25 made both models worse than vectors alone on this set.
+- Graph expansion: from the top 5 of the fused list (BGE / Jina), the
+  answer was in the 5 seeds for 9 / 10 questions and within one INVOKES,
+  DECLARES or OVERRIDES hop for 12 / 12; the median context was 18 / 19
+  nodes. Not measured from the vector list alone, which would be better. The hop mostly helps by going
+  from a class to its methods.
+- Cost: embedding the 3,474 symbols took 523 s with BGE and 253 s with
+  Jina on 4 CPU cores (one run each; why the larger model was faster is not
+  checked). neo4j has
+  far more symbols, so a full embed would be hours on this machine; it would
+  need caching by content hash and a delta on refresh.
+- The `SEMANTICALLY_RELATED` and `SIMILAR_TO` edges the indexer already
+  makes are token similarity between symbols (`byteToBinary` and
+  `shortToBinary`), not something a question can be matched against.
+- Network: the model downloads need `huggingface.co`, `us.aws.cdn.hf.co`
+  and `cas-bridge.xethub-eu.hf.co` allowed (now in the environment) and `HF_HUB_DISABLE_XET=1`.
+
+Not tested: whether an agent would use it, or whether it beats an agent
+that just reformulates its grep a few times.
