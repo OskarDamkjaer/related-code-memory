@@ -14,6 +14,25 @@ import threading
 import time
 import cg_stale
 
+
+def symbol_params(sym):
+    """'(Path, String)' for `Type.name(java.nio.file.Path p, String s)`: the parameter
+    types as (:Method).params has them. None when the symbol names no parameters."""
+    m = re.search(r'\((.*)\)\s*$', sym, re.S)
+    if not m:
+        return None
+    import cg_export
+    types = []
+    for prm in cg_export._java_split_top(m.group(1)):
+        prm = re.sub(r'\s+', ' ', re.sub(r'\bfinal\s+|@\w+\s*', '', prm)).strip()
+        if not prm:
+            continue
+        # `Type name` -> Type; `Map<K, V>` has no name
+        head, _, last = prm.rpartition(' ')
+        types.append(cg_export.norm_type(head if head and re.fullmatch(r'[\w$]+', last)
+                                         and not head.endswith(',') else prm))
+    return '(' + ', '.join(types) + ')'
+
 SCHEMA = """\
 Code graph schema (Relate, full Cypher; read-only).
 
@@ -74,16 +93,23 @@ With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says wheth
                    import or a type and is often a macro or an inlined call
         null       no class file for the source side (e.g. tests when only main classes were given)
   INVOKES.lines       (bytecode) every call site line of this caller/callee pair; `line` is the first
-  INVOKES.overloads   which overload(s) the call site binds to, e.g. "map(Path, String)"
+  INVOKES.overloads   for a callee that is not one node per overload (JDK and library methods,
+        Kotlin, Scala): which overload(s) the call site binds to, e.g. "map(Path, String)"
+  INVOKES.candidates  the call fits this many overloads and has an edge to each; the graph could
+        not tell which one it is (source without class files). Absent when the edge is certain.
   INVOKES.receiver    static type(s) the method is called on, " | " separated. The edge points at the
         method's declaration, which may sit in a supertype: `node.id()` and `rel.id()` can both point at
-        Entity.id, and receiver tells them apart. A method calling another overload of itself is a
-        self-edge with `overloads`.
-  (:Method).overloads, overloadCount   all overloads behind this one node, " | " separated
+        Entity.id, and receiver tells them apart.
 
-Known gaps: overloaded methods are one :Method node (signature of one overload; see `overloads`
-with bytecode); calls through reflection, DI or generated code are missing; without bytecode,
-types from libraries/JDK are not nodes.
+Overloads (Java): one (:Method) node per declaration. They share `fqn` and `name`, so a match on
+  fqn returns every overload, each with its own callers, callees and lines.
+  (:Method).params     parameter types, e.g. "(Path, String)"; arity is their number
+  (:Method).sig        names one node: the fqn, followed by params when the name has overloads.
+  (:Method).overloads, overloadCount   all overloads of this name, " | " separated
+  Kotlin, Scala and JDK/library methods are still one node per name (params is null).
+
+Known gaps: calls through reflection, DI or generated code are missing; without bytecode,
+types from libraries/JDK are not nodes and a call may point at several overloads (`candidates`).
 
 Examples
   // who calls a method (type-resolved only), with call sites
@@ -111,9 +137,9 @@ Examples
   WITH collect(t.fqn) AS family
   MATCH (c)-[r:INVOKES]->(:Method {name:'id'})
   WHERE any(x IN split(r.receiver, ' | ') WHERE x IN family) RETURN DISTINCT c.fqn, c.path, r.line
-  // (bytecode) callers of one specific overload
-  MATCH (c)-[r:INVOKES]->(:Method {fqn:'org.neo4j.io.pagecache.PageCache.map'})
-  WHERE r.overloads CONTAINS 'map(Path, String)' RETURN c.fqn, r.line
+  // callers of one overload, and what that overload calls
+  MATCH (c)-[r:INVOKES]->(:Method {sig:'org.neo4j.io.pagecache.PageCache.map(Path, String)'})
+  RETURN c.fqn, r.line
   // full-text over names and docs
   CALL db.index.fulltext.queryNodes('code_names', 'checkpoint AND lock') YIELD node, score
   RETURN labels(node), node.fqn, score LIMIT 20
@@ -173,8 +199,9 @@ TOOLS = [
                                      'unrelated types.'},
          'include_tests': {'type': 'boolean', 'description': 'Include test code (default true).'},
          'args': {'type': 'integer',
-                  'description': 'For a method with overloads (they share one node): only '
-                                 'calls with this many arguments, i.e. one overload.'},
+                  'description': 'For a method with overloads: only the overloads with '
+                                 'this many parameters. For exactly one, write the symbol '
+                                 'with its parameter types: Type.name(int, String).'},
          'context': {'type': ['string', 'integer'],
                      'description': 'Source shown with each call site, so the answer is enough '
                                     'to edit the callers without opening the files. '
@@ -831,11 +858,13 @@ class Tools:
         """Find candidate nodes for a user-given symbol. Returns rows
         [labels, fqn, path, startLine, signature, isTest]."""
         sym = sym.strip().replace('#', '.')
+        want = symbol_params(sym)
         sym = sym.split('(')[0]
         lab = '|'.join(kinds)
         ret = ('RETURN labels(n) AS labels, n.fqn AS fqn, n.path AS path, n.startLine AS line, '
-               'coalesce(n.signature, "") AS signature, coalesce(n.isTest, false) AS isTest ')
-        order = 'ORDER BY isTest, size(fqn) LIMIT $limit'
+               'coalesce(n.signature, "") AS signature, coalesce(n.isTest, false) AS isTest, '
+               'n.params AS params ')
+        order = 'ORDER BY isTest, size(fqn), line LIMIT $limit'
         steps = [f'MATCH (n:{lab}) WHERE n.fqn = $s {ret}{order}']
         if '.' not in sym:
             steps.append(f'MATCH (n:{lab}) WHERE n.name = $s {ret}{order}')
@@ -850,7 +879,9 @@ class Tools:
                                                'dots': '.' + sym, 'limit': limit,
                                                'comp': '.' + '.Companion.'.join(sym.rsplit('.', 1))})
             if rows:
-                return rows
+                # `name(Type, ...)`: that overload, when the graph has it
+                exact = [r for r in rows if want is not None and r[6] == want]
+                return exact or rows
         return []
 
     def anonymous_subclasses(self, fqn, limit=60):
@@ -913,23 +944,37 @@ class Tools:
         return f'{path}:{line}' if path else '(external: JDK/library, no source in this repo)'
 
     def fmt_candidates(self, rows):
-        return '\n'.join(f'{self.kind_of(r[0])} {r[1]}{r[4] if "Method" in r[0] else ""}  '
+        return '\n'.join(f'{self.kind_of(r[0])} {r[1]}{(r[6] or r[4]) if "Method" in r[0] else ""}  '
                          f'{self.at(r[2], r[3])}' for r in rows)
 
     def pick(self, sym, kinds):
         rows = self.resolve(sym, kinds)
         if not rows:
             return None, f'No symbol matches {sym!r}. Try `find` with part of the name.'
+        want = symbol_params(sym)
+        if want is not None and any(r[6] is not None for r in rows) \
+                and not any(r[6] == want for r in rows):
+            return None, (f'No overload of {sym.split("(")[0]} takes {want}. The graph has:\n'
+                          + self.fmt_candidates(rows))
         if len(rows) > 1:
-            exact = [r for r in rows if r[1] == sym]
-            nontest = [r for r in rows if not r[5]]
-            if len(exact) == 1:
-                rows = exact
-            elif len(nontest) == 1:
-                rows = nontest
-            else:
+            name = sym.split('(')[0].replace('#', '.')
+            groups = {}                    # overloads of one method are one answer
+            for r in rows:
+                groups.setdefault((r[1], 'Method' in r[0]), []).append(r)
+            exact = [k for k in groups if k[0] == name]
+            nontest = [k for k, g in groups.items() if not g[0][5]]
+            if len(groups) > 1 and len(exact) == 1:
+                groups = {exact[0]: groups[exact[0]]}
+            elif len(groups) > 1 and len(nontest) == 1:
+                groups = {nontest[0]: groups[nontest[0]]}
+            if len(groups) > 1:
                 return None, (f'{sym!r} is ambiguous ({len(rows)} matches). Call again with '
                               f'one of these fqns:\n' + self.fmt_candidates(rows))
+            rows = next(iter(groups.values()))
+            if len(rows) > 1:              # every overload: no single signature or params
+                r = list(rows[0])
+                r[4], r[6] = '', None
+                return r, None
         return rows[0], None
 
     # -- tools
@@ -988,17 +1033,22 @@ class Tools:
         return f'{len(rows)} match(es) ({how}):\n' + self.fmt_candidates(rows)
 
     def _endpoints(self, sym):
-        """A method, or every method of a type: ({fqn: (path, line)}, description, error)."""
+        """A method (each of its overloads, or the one the symbol names), or every method
+        of a type: ({sig: (path, line)}, description, error)."""
         row, err = self.pick(sym, ('Type',))       # a type name also names its constructor
         if err:
             row, err = self.pick(sym, ('Method',))
         if err:
             return None, None, err
-        labels, fqn, path, line, sig, _ = row
+        labels, fqn, path, line, sig, _ = row[:6]
         if 'Method' in labels:
-            return {fqn: (path, line)}, fqn, None
+            _, rows, _ = self.db.query(
+                'MATCH (m:Method {fqn:$f}) WHERE $p IS NULL OR m.params = $p '
+                'RETURN m.sig, m.path, m.startLine', {'f': fqn, 'p': row[6]})
+            return ({r[0]: (r[1], r[2]) for r in rows if r[0]},
+                    rows[0][0] if len(rows) == 1 and rows[0][0] else fqn, None)
         _, rows, _ = self.db.query(
-            'MATCH (t:Type {fqn:$t})-[:DECLARES]->(m:Method) RETURN m.fqn, m.path, m.startLine',
+            'MATCH (t:Type {fqn:$t})-[:DECLARES]->(m:Method) RETURN m.sig, m.path, m.startLine',
             {'t': fqn})
         if not rows:
             return None, None, f'{fqn} declares no methods in the graph.'
@@ -1015,8 +1065,9 @@ class Tools:
             return 'to: ' + err
         tf = '' if tests else ('AND NOT coalesce(b.isTest, false) '
                                'AND NOT coalesce(b.path, "") CONTAINS "/test/" ')
-        step = ('MATCH (a:Method)-[r:INVOKES|OVERRIDDEN_BY]->(b:Method) WHERE a.fqn IN $f ' + tf +
-                'RETURN a.fqn, type(r), b.fqn, a.path, min(r.line), b.path, b.startLine')
+        # by sig, not fqn: a chain may not enter one overload and leave by another
+        step = ('MATCH (a:Method)-[r:INVOKES|OVERRIDDEN_BY]->(b:Method) WHERE a.sig IN $f ' + tf +
+                'RETURN a.sig, type(r), b.sig, a.path, min(r.line), b.path, b.startLine')
         head = f'From {src_desc}\nto   {dst_desc}'
         hit = next((f for f in src if f in dst), None)
         prev, where, frontier, d = {f: None for f in src}, dict(src), list(src), 0
@@ -1039,13 +1090,13 @@ class Tools:
                    f'of callees after {d} calls')
             # callers of the target, and of what it overrides (a call through the interface)
             _, sups, _ = self.db.query(
-                'MATCH (m:Method)-[:OVERRIDES]->+(s:Method) WHERE m.fqn IN $t '
-                'RETURN DISTINCT s.fqn', {'t': list(dst)[:500]})
+                'MATCH (m:Method)-[:OVERRIDES]->+(s:Method) WHERE m.sig IN $t '
+                'RETURN DISTINCT s.sig', {'t': list(dst)[:500]})
             _, callers, _ = self.db.query(
-                'MATCH (c:Method)-[r:INVOKES]->(m:Method) WHERE m.fqn IN $t '
+                'MATCH (c:Method)-[r:INVOKES]->(m:Method) WHERE m.sig IN $t '
                 'WITH c, m, min(r.line) AS line, '
                 '     coalesce(c.isTest, false) OR c.path CONTAINS "/test/" AS test '
-                'RETURN c.fqn, c.path + ":" + toString(line), m.fqn ORDER BY test, c.fqn LIMIT 15',
+                'RETURN c.sig, c.path + ":" + toString(line), m.sig ORDER BY test, c.sig LIMIT 15',
                 {'t': (list(dst) + [r[0] for r in sups])[:500]})
             bc = self.meta().get('options', {}).get('bytecode')
             msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
@@ -1249,13 +1300,18 @@ class Tools:
                                  f'{rows[0][0]}.')
         if err:
             return err
-        labels, fqn, path, line, sig, _ = row
+        labels, fqn, path, line, sig, _ = row[:6]
+        params = row[6] if len(row) > 6 else None
         tf = '' if tests else 'AND NOT coalesce(c.isTest, false) AND NOT c.path CONTAINS "/test/" '
-        # one overload: argument counts per call line (export, from source)
-        af = 'AND (r.argcs IS NULL OR $args IN r.argcs) ' if a.get('args') is not None else ''
+        # the overloads with this many parameters; where overloads still share a node
+        # (not Java, or not readable), the call lines with this many arguments
+        af = ('AND (m.arity = $args OR m.arity IS NULL AND (r.argcs IS NULL OR $args IN r.argcs)) '
+              if a.get('args') is not None else '')
+        # one overload when the symbol named its parameter types, else all of them
+        M = '(m:Method {fqn:$f, params:$params})' if params is not None else '(m:Method {fqn:$f})'
         out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
-        P = {'f': fqn, 'limit': limit + 1, 'args': int(a['args']) if a.get('args') is not None
-             else -1}
+        P = {'f': fqn, 'limit': limit + 1, 'params': params,
+             'args': int(a['args']) if a.get('args') is not None else -1}
         over = False
         rf = ''
         if recv and 'Method' in labels:
@@ -1280,10 +1336,18 @@ class Tools:
                            'for that); all callers of the declaration are listed.'.strip())
         if 'Method' in labels:
             _, orow, _ = self.db.query(
-                'MATCH (m:Method {fqn:$f}) RETURN m.overloadCount, m.overloads', {'f': fqn})
-            if orow and (orow[0][0] or 0) > 1:
-                over = True
-                out.append(f'{orow[0][0]} overloads share this node: {orow[0][1]}')
+                'MATCH (m:Method {fqn:$f}) RETURN m.params, m.signature, m.path, m.startLine, '
+                'm.overloadCount, m.overloads ORDER BY m.startLine', {'f': fqn})
+            if len(orow) > 1 and params is None:
+                over = True                # one node per overload
+                out[0] = f'{self.kind_of(labels)} {fqn}: {len(orow)} overloads'
+                out += [f'  {fqn}{r[0] or r[1] or ""}  {self.at(r[2], r[3])}' for r in orow]
+                out.append('Everything below is for all of them; `overload` says which one a '
+                           'caller binds to. For one, give the symbol with its parameter types: '
+                           f'{fqn}{orow[0][0] or "(...)"}.')
+            elif len(orow) == 1 and (orow[0][4] or 0) > 1:
+                over = True                # one node for several declarations
+                out.append(f'{orow[0][4]} overloads share this node: {orow[0][5]}')
 
         simple = fqn.rsplit('.', 1)[-1]
         ctor = 'Method' in labels and fqn.rsplit('.', 2)[-2:-1] == [simple]
@@ -1315,11 +1379,12 @@ class Tools:
 
         if 'Method' in labels:
             n = section('Callers', f'''
-                MATCH (m:Method {{fqn:$f}}){'<-[:OVERRIDES]-*(:Method)' if rf else ''}<-[r:INVOKES]-(c) WHERE true {tf}{af}{rf}
+                MATCH {M}{'<-[:OVERRIDES]-*(:Method)' if rf else ''}<-[r:INVOKES]-(c) WHERE true {tf}{af}{rf}
                 WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
-                     collect(DISTINCT r.origin) AS origins, collect(DISTINCT r.overloads) AS ov,
+                     collect(DISTINCT r.origin) AS origins,
+                     collect(DISTINCT coalesce(m.params, r.overloads)) AS ov,
                      reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
-                RETURN c.fqn AS caller, c.path + ':' + CASE WHEN size(ls) > 1
+                RETURN coalesce(c.sig, c.fqn) AS caller, c.path + ':' + CASE WHEN size(ls) > 1
                          THEN reduce(t = '', x IN ls | t + CASE WHEN t = '' THEN '' ELSE ',' END
                                                          + toString(x))
                          ELSE toString(line) END AS site,
@@ -1333,13 +1398,14 @@ class Tools:
                         'from source; name-match = guess; unconfirmed = compiled caller without '
                         'this call: a macro, an inlined call, or wrong]')
             n += section('Callers through an overridden supertype method (dynamic dispatch may land here)',
-                    f'''MATCH (m:Method {{fqn:$f}})-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
+                    f'''MATCH {M}-[:OVERRIDES]->+(s:Method)<-[r:INVOKES]-(c)
                 WHERE r.confidence >= 0.8 {tf}{af}
                 WITH c, s, min(r.line) AS line
-                RETURN c.fqn AS caller, c.path + ':' + toString(line) AS site, s.fqn AS via
+                RETURN coalesce(c.sig, c.fqn) AS caller, c.path + ':' + toString(line) AS site,
+                       s.sig AS via
                 ORDER BY caller LIMIT $limit''')
-            section('Overridden by', '''MATCH (o:Method)-[:OVERRIDES]->+(m:Method {fqn:$f})
-                RETURN o.fqn AS method, o.path + ':' + toString(o.startLine) AS at
+            section('Overridden by', f'''MATCH (o:Method)-[:OVERRIDES]->+{M}
+                RETURN DISTINCT o.sig AS method, o.path + ':' + toString(o.startLine) AS at
                 ORDER BY method LIMIT $limit''')
             anon = self.anonymous_subclasses(fqn, limit)
             if anon:
@@ -1351,25 +1417,25 @@ class Tools:
             if not rf:
                 n += section('Callers of the overriding methods (they break too if the signature '
                         'changes)', f'''
-                    MATCH (o:Method)-[:OVERRIDES]->+(m:Method {{fqn:$f}})
+                    MATCH (o:Method)-[:OVERRIDES]->+{M}
                     MATCH (c)-[r:INVOKES]->(o) WHERE r.confidence >= 0.8 {tf}{af}
                     WITH c, o, min(r.line) AS line,
                          reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
-                    RETURN DISTINCT c.fqn AS caller, c.path + ':' + CASE WHEN size(ls) > 1
+                    RETURN DISTINCT coalesce(c.sig, c.fqn) AS caller, c.path + ':' + CASE WHEN size(ls) > 1
                              THEN reduce(t = '', x IN ls | t + CASE WHEN t = '' THEN '' ELSE ',' END
                                                              + toString(x))
-                             ELSE toString(line) END AS site, o.fqn AS calls
+                             ELSE toString(line) END AS site, o.sig AS calls
                     ORDER BY caller LIMIT $limit''')
-            section('Overrides', '''MATCH (m:Method {fqn:$f})-[:OVERRIDES]->(s:Method)
-                RETURN s.fqn AS method, s.path + ':' + toString(s.startLine) AS at LIMIT $limit''')
+            section('Overrides', f'''MATCH {M}-[:OVERRIDES]->(s:Method)
+                RETURN DISTINCT s.sig AS method, s.path + ':' + toString(s.startLine) AS at LIMIT $limit''')
             section('Referenced (method reference / not a direct call) by', f'''
-                MATCH (c)-[:REFERENCES]->(m:Method {{fqn:$f}}) WHERE true {tf}
+                MATCH (c)-[:REFERENCES]->{M} WHERE true {tf}
                 RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at LIMIT $limit''')
-            section('Tested by', '''MATCH (t:Method)-[:TESTS]->(m:Method {fqn:$f})
-                RETURN t.fqn AS test, t.path + ':' + toString(t.startLine) AS at LIMIT $limit''')
+            section('Tested by', f'''MATCH (t:Method)-[:TESTS]->{M}
+                RETURN DISTINCT t.fqn AS test, t.path + ':' + toString(t.startLine) AS at LIMIT $limit''')
             if n == 0:
-                out.append('\nNo callers found in the graph (reflection/DI/generated code and '
-                           'overload-specific calls are not visible).')
+                out.append('\nNo callers found in the graph (calls through reflection, DI or '
+                           'generated code are not visible).')
         elif 'Type' in labels:
             section('Subtypes / implementations (transitive)', '''
                 MATCH (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-+(s:Type)
@@ -1401,7 +1467,7 @@ class Tools:
         row, err = self.pick(a.get('type') or a.get('symbol') or a.get('name') or '', ('Type',))
         if err:
             return err
-        labels, fqn, path, line, _, _ = row
+        labels, fqn, path, line, _, _ = row[:6]
         out = [f'{self.kind_of(labels)} {fqn}  {self.at(path, line)}']
         cols, rows, _ = self.db.query('MATCH (t:Type {fqn:$f}) RETURN t.superTypes', {'f': fqn})
         if rows and rows[0][0]:

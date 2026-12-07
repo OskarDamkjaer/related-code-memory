@@ -56,16 +56,6 @@ or more.
 Back when: delta refresh comes back (it would be easier to build into new
 code than into the Python), or rebuild time or memory blocks a user.
 
-## One node per overload
-
-Overloads share one `Method` node, but source graphs carry which overload
-each call takes (FINDINGS, "Overloads from source"). Left: calls whose
-argument count fits several overloads (same count, different types), and
-Scala and Kotlin. Splitting the node changes node identity across the
-export, the merge, the queries and the MCP tools: two to three sessions.
-
-Back when: a task gives a wrong answer because two overloads are one node.
-
 ## A JVM-based front end
 
 Tree-sitter plus a hand-written resolver is near its ceiling for Java

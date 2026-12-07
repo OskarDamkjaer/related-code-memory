@@ -7,6 +7,7 @@ they decide the change is done. Silent when nothing relevant changed or the grap
 callers outside the edited file. Never fails the tool call: any error means no output.
 """
 import json
+from collections import Counter
 import os
 import re
 import subprocess
@@ -83,6 +84,21 @@ def changed_arities(old, new, path):
     return out
 
 
+def changed_params(old, new, path):
+    """name -> parameter types, as (:Method).params writes them, of its declarations in
+    `old` that are gone or different in `new`. Java only."""
+    if not path.endswith('.java'):
+        return {}
+    import cg_mcp
+    o, n = decls(old, path), decls(new, path)
+    out = {}
+    for name, texts in o.items():
+        gone = texts - n.get(name, set())
+        if gone:
+            out[name] = {cg_mcp.symbol_params(t[t.find('('):]) for t in gone}
+    return out
+
+
 def edits_of(ev, repo, commit):
     """[(file_before, file_after)] for the tool call. A PostToolUse hook runs after the
     edit, so `after` is the file on disk and `before` is it with the edit undone.
@@ -133,36 +149,47 @@ HEADER = ('codegraph: this edit changed the declaration of methods that code els
           'signature or meaning changed, check these:\n')
 
 
-def report(tools, rel, names, seen=None, arities=None, header=True):
+def report(tools, rel, names, seen=None, arities=None, header=True, params=None):
     q = tools.db.query
     out = []
     seen = set() if seen is None else seen
     arities = arities or {}
+    params = params or {}
     for name in names:
         _, ms, _ = q('MATCH (m:Method {name:$n}) WHERE m.path = $p '
-                     'RETURN m.fqn, coalesce(m.signature, ""), coalesce(m.overloadCount, 0) '
-                     'ORDER BY m.fqn LIMIT 5',
+                     'RETURN m.fqn, coalesce(m.signature, ""), coalesce(m.overloadCount, 0), '
+                     'm.sig, m.arity, m.params ORDER BY m.fqn, m.startLine LIMIT 40',
                      {'n': name, 'p': rel})
-        for fqn, sig, nover in ms:
+        shared = Counter(m[0] for m in ms)    # an fqn several nodes have: one per overload
+        for fqn, sig, nover, msig, arity, mparams in ms:
             want = arities.get(name) if nover > 1 else None
-            key = fqn + ('/' + ','.join(map(str, sorted(want))) if want else '')
+            if shared[fqn] > 1:
+                # one node per overload: only the ones whose declaration changed
+                if params.get(name) and mparams is not None:
+                    if mparams not in params[name]:
+                        continue
+                elif want and arity is not None and arity not in want:
+                    continue
+                want = None
+            key = (msig or fqn) + ('/' + ','.join(map(str, sorted(want))) if want else '')
             if key in seen:                   # already shown in this session
                 continue
             _, rows, _ = q('''
                 MATCH (m:Method {fqn:$f})<-[:OVERRIDES]-*(t:Method)<-[r:INVOKES]-(c)
-                WHERE t = m OR r.confidence >= 0.8
+                WHERE coalesce(m.sig, m.fqn) = $s AND (t = m OR r.confidence >= 0.8)
                 RETURN c.path AS path, coalesce(r.lines, [r.line]) AS ls, r.argcs AS ac,
                        r.confidence AS conf,
                        coalesce(c.isTest, false) OR c.path CONTAINS '/test/' AS test
-                LIMIT 2000''', {'f': fqn, 'p': rel})
+                LIMIT 2000''', {'f': fqn, 'p': rel, 's': msig or fqn})
             callers = keep_arity(rows, want)
             here = [c for c in callers if c[0] == rel]
             callers = [c for c in callers if c[0] != rel]
             _, rel_m, _ = q('''
                 MATCH (m:Method {fqn:$f})-[x:OVERRIDES]-(o:Method)
+                WHERE coalesce(m.sig, m.fqn) = $s
                 RETURN CASE WHEN startNode(x) = m THEN 'overrides' ELSE 'overridden by' END,
                        o.fqn, o.path + ':' + toString(o.startLine) ORDER BY o.fqn LIMIT $lim''',
-                            {'f': fqn, 'lim': MAX_ROWS})
+                            {'f': fqn, 'lim': MAX_ROWS, 's': msig or fqn})
             anon = tools.anonymous_subclasses(fqn, MAX_ROWS)
             if not callers and not rel_m and not anon and not here:
                 continue
@@ -250,15 +277,17 @@ def run(repo, p, relate_bin, ev):
         if rel.startswith('..'):
             return ''
         files = {rel: None}
-    changed = {}                              # rel -> (names, arities)
+    changed = {}                              # rel -> (names, arities, parameter types)
     for rel, pair in files.items():
-        names, arities = set(), {}
+        names, arities, ptypes = set(), {}, {}
         for old, new in ([pair] if pair else edits_of(ev, repo, commit)):
             names.update(changed_names(old, new, rel))
             for k, v in changed_arities(old, new, rel).items():
                 arities.setdefault(k, set()).update(v)
+            for k, v in changed_params(old, new, rel).items():
+                ptypes.setdefault(k, set()).update(v)
         if names:
-            changed[rel] = (names, arities)
+            changed[rel] = (names, arities, ptypes)
     if not changed:
         return ''
     import cg_mcp
@@ -277,11 +306,12 @@ def run(repo, p, relate_bin, ev):
     # not checked instead of being killed with nothing said
     budget = float(os.environ.get('CODEGRAPH_HOOK_BUDGET_S', '10'))
     t0, parts, skipped = time.time(), [], []
-    for rel, (names, arities) in sorted(changed.items()):
+    for rel, (names, arities, ptypes) in sorted(changed.items()):
         if time.time() - t0 > budget:
             skipped.append(rel)
             continue
-        parts.append(report(tools, rel, sorted(names), seen, arities, header=False))
+        parts.append(report(tools, rel, sorted(names), seen, arities, header=False,
+                            params=ptypes))
     if skipped:
         parts.append(f'(not checked, out of time: {len(skipped)} more changed file(s), '
                      + ', '.join(skipped[:10]) + (', ...' if len(skipped) > 10 else '')

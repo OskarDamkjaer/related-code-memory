@@ -505,6 +505,70 @@ compiler calls found), confirmed 97.8% -> 98.1%. `lsp_inherited_dispatch`
 +839 edges at 100% confirmed; `lsp_type_dispatch` confirmed 99.2% -> 99.6%
 (wrong overloads gone).
 
+### One node per overload (2026-12-07)
+
+Overloads sharing one `Method` node gave wrong answers, seen on a fixture
+with four `fmt` overloads: the callees of all four were one list, so `path`
+found a chain from a caller of `fmt(int)` to what only `fmt(String)` calls;
+a subclass overriding `fmt(String)` got the callers of all four as "callers
+through the overridden method"; the node's lines were those of one
+declaration.
+
+The export now ends with a split (`Exporter.split_overloads`): a Java method
+with several declarations becomes one node per declaration. Everything
+before it (the indexer, the edge mapping, the bytecode merge) still works on
+one node per qualified name, so node identity changes in one place. The
+nodes share `fqn`; `params` (`(Path, String)`), `arity` and `sig` (fqn plus
+params) tell them apart. Edges move like this:
+
+- Out of an overloaded method: by line, to the declaration whose span holds
+  the call, read or write. Exact for source and compiler edges alike,
+  lambdas and anonymous classes included.
+- Calls into one, with class files: the merge keeps the descriptor the
+  compiler has at each call line, and a descriptor maps to a declaration by
+  the first code line of that method in the class file, else by parameter
+  types.
+- Calls into one, from source: the declarations that take the arguments
+  written at the call. Argument types are read from the text as far as it
+  shows them (literals, casts, `new`, parameters, locals and fields of the
+  caller, array elements). When several declarations still fit, each gets
+  the edge and `INVOKES.candidates` says how many.
+- `OVERRIDES` pairs declarations with the same parameter types.
+- `DECLARES`, `TESTS`, `REFERENCES` go to every declaration.
+
+The reason given earlier for not doing this ("two models, because code
+without class files only has names") does not hold: the declarations and
+their spans are in the source either way; only the choice at a call site is
+uncertain without the compiler, and that is now a property of the edge.
+
+commons-lang3 3.14.0 (246 files from the sources jar, compiled with `javac`),
+one run each:
+
+| | with class files | source only |
+|---|---|---|
+| methods with several declarations | 467 | 467 |
+| nodes after the split | 1,825 | 1,825 |
+| call sites into them | 1,878 | 1,871 |
+| bound to one declaration | 1,875 | 1,690 |
+| several candidates | 3 | 181 |
+
+Source only against the compiler's choice, on the caller and method name
+pairs both graphs have: 2,096 edges, 1,681 right (80%), and 1,681 of the
+compiler's 1,694 covered (99%). By argument count alone 1,287 sites had
+several candidates; reading argument types brought that to 181. The split
+takes 0.1 s with class files and 0.4 s without. Three methods stay one node
+(generic overloads whose parameter types read the same, e.g.
+`Validate.notEmpty`).
+
+Tools: `usages` takes `Type.name(int, String)` for one overload and lists
+all of them with an `overload` column otherwise; `args` selects by parameter
+count. `path` walks by `sig`, so a chain cannot enter one overload and leave
+by another. The hook lists the callers of the declaration that changed,
+matched by parameter types. `this(...)` between constructors is an edge
+(with class files). Checked on the fixture, over MCP stdio.
+
+Not done: see TODO, "Overloads: what the split left".
+
 ### Field access from source, and three resolver gaps (2026-12-05)
 
 neo4j with bytecode, one run each, Java, found / confirmed against the
@@ -1483,10 +1547,9 @@ Questions this answers that grep and the source graph cannot:
 
 Two deviations from what the vision sketched:
 
-- Overloads stay one `Method` node per name, with the signatures listed on
-  the node and the bound overload on each call edge. One node per overload
-  would have split the graph into two models, because code without class
-  files (tests, uncompiled edits) only has names.
+- Overloads stayed one `Method` node per name, with the signatures listed on
+  the node and the bound overload on each call edge. Changed on 2026-12-07
+  for Java, see "One node per overload".
 - Class files are trusted to belong to the indexed commit. codegraph does
   not check that.
 
@@ -2482,8 +2545,9 @@ indexer binary changed and starts from scratch.
 
 As of 2026-12-07. Numbers are in the sections named.
 
-- Overloads are one `Method` node; delegation between overloads shows as a
-  self-call ("Overloads from source").
+- Java overloads are one `Method` node per declaration; from source alone
+  about a tenth of the calls into them point at several candidates ("One
+  node per overload"). Kotlin, Scala and JDK methods are one node per name.
 - Java from source misses a few percent of calls: inherited type
   variables, `var` locals, JDK seed gaps and many small shapes ("Java
   misses, 2026-12-07"). With class files this does not matter, except for

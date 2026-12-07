@@ -36,6 +36,7 @@ INDEXES = [
     'CREATE INDEX type_name IF NOT EXISTS FOR (t:Type) ON (t.name)',
     'CREATE INDEX method_name IF NOT EXISTS FOR (m:Method) ON (m.name)',
     'CREATE INDEX method_fqn IF NOT EXISTS FOR (m:Method) ON (m.fqn)',
+    'CREATE INDEX method_sig IF NOT EXISTS FOR (m:Method) ON (m.sig)',
     'CREATE INDEX field_name IF NOT EXISTS FOR (f:Field) ON (f.name)',
     'CREATE INDEX field_fqn IF NOT EXISTS FOR (f:Field) ON (f.fqn)',
     'CREATE INDEX file_path IF NOT EXISTS FOR (f:File) ON (f.path)',

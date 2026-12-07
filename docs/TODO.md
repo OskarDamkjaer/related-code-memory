@@ -81,3 +81,44 @@ What we know: `usages` shows the source of each call site (REFERENCE,
 First step: index a small Kotlin project and scala/scala-xml, call `usages`
 on five methods each and read the snippets against the files. Then the
 neo4j fan-out check.
+
+## 4. Overloads: what the split left
+
+Cost: half a session each, the indexer item more.
+
+Java overloads are one node per declaration since 2026-12-07 (FINDINGS, "One
+node per overload"). Left, in the order they matter:
+
+- **`impact` and the eval scripts still go by `fqn`.** `impact` walks
+  callers by `fqn`, so it treats the overloads of a name as one method, as
+  before. `codegraph/eval/bytecode.py` and `truth3.py` compare by name and
+  have not been run against a split graph. First step: `impact` by `sig`
+  as `path` does, then one `eval/bytecode.py` run on neo4j to see that the
+  found and confirmed numbers do not move.
+- **neo4j has not been indexed with the split.** The numbers are from
+  commons-lang3 and a fixture. First step: index neo4j with class files,
+  read `split_*` in `meta.json`, and rerun the a296e00e8be task
+  (`PageSwapper.write`, three overloads) with the hook.
+- **Source only, the choice among overloads reads argument types from
+  text.** 181 of 1,871 call sites on commons-lang3 keep several candidates:
+  arguments that are method calls on other objects, fields of other
+  objects, lambdas. The indexer's resolver types these expressions already
+  but reports only the qualified name. First step: have `java_lsp.c` write
+  the argument types it evaluated (or the start line of the registered
+  method it picked) next to each call site, and use that in
+  `split_overloads` before the text.
+- **Calls whose argument count no declaration takes** (42 sites on
+  commons-lang3, mostly a JDK method bound to a repository method of the
+  same name) get an edge to every declaration. Earlier finding: 88% of such
+  lines are wrong edges. First step: drop them when the strategy is a name
+  guess and count what the compiler says about the rest.
+- **Kotlin and Scala overloads share a node.** The split reads Java
+  declarations only. With class files the line of each compiled method
+  would place it in a declaration span without reading parameter types.
+  First step: check that the indexer writes `variants` for Kotlin and
+  Scala overloads, on ktor and scala-xml.
+- **Small:** generic overloads whose parameter types read the same stay
+  one node; `this(...)` is an edge only with class files; the declarations
+  the indexer did not describe have no `doc` and no `complexity`; a graph
+  indexed before the split has no `sig`, and `path` finds nothing in it
+  until it is re-indexed.

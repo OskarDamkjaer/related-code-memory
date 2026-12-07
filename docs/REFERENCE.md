@@ -30,9 +30,10 @@ What the class files give, read with `javap`:
   are left out.
 - **The JDK and libraries.** `(:Type:External)` and `(:Method:External)`
   nodes for what the code extends, implements, calls or instantiates.
-- **Overloads and receivers.** Overloads share one `:Method` node;
-  `INVOKES.overloads` says which overload a call binds to,
-  `INVOKES.receiver` the static type it is called on.
+- **Overloads and receivers.** A Java method with overloads is one
+  `:Method` node per declaration, each with its own callers and callees,
+  so a call edge points at the overload the compiler bound it to.
+  `INVOKES.receiver` is the static type it is called on.
 - **Lambdas and anonymous classes.** Their calls belong to the enclosing
   method.
 
@@ -176,7 +177,11 @@ All optional.
 - Tested on Java with Maven. Gradle builds work, including `--libs` and
   `build/generated`, but that is checked on a small fixture only. Kotlin
   and Scala rely on class files.
-- Overloaded methods are one `:Method` node.
+- Overloads of one Java method share `fqn`; `params` and `sig` tell them
+  apart, and tools take `Type.name(int, String)`. Without class files a
+  call that fits several overloads has an edge to each
+  (`INVOKES.candidates`). Kotlin, Scala and JDK or library methods are one
+  node per name, with `INVOKES.overloads` on the call.
 - No reflection and no dependency injection, apart from `ServiceLoader`
   (`PROVIDED_BY`).
 - `INVOKES.line` is the first call site per caller and callee;

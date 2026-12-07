@@ -946,6 +946,8 @@ def merge(ex, classes):
             ex.add_rel('DECLARES', ext_type(cls), key)
         return key
 
+    multi = getattr(ex, 'decls', None) or {}     # methods with several declarations
+
     def put(typ, s, t, line=0, desc=None, recv=None, loop=False):
         if s is None or t is None or (s == t and not loop):
             return
@@ -962,8 +964,14 @@ def merge(ex, classes):
             st[f'bytecode_confirmed_{typ}'] += 1
         if line and typ in ('INVOKES', 'CREATES'):
             p.setdefault('_lines', set()).add(line)
+        if line and s in multi:
+            # every line the compiler has for this edge, for Exporter.split_overloads:
+            # which declaration of an overloaded caller the code is in
+            p.setdefault('_at', set()).add(line)
         if desc is not None:
             p.setdefault('_descs', set()).add(desc)
+            if t in multi:   # which declaration of the callee each call line binds to
+                p.setdefault('_site_descs', {}).setdefault(line or 0, set()).add(desc)
         if recv is not None:
             p.setdefault('_recv', set()).add(recv.replace('$', '.'))
 
@@ -973,6 +981,7 @@ def merge(ex, classes):
             if isinstance(t0_, int):
                 out_calls[s0].append((t0_, p0))
     overloads = defaultdict(set)         # method node -> readable signatures
+    decl_lines = defaultdict(dict)       # method node -> readable signature -> first code line
     for n, c in classes.items():
         if is_stale(n):
             continue
@@ -998,6 +1007,8 @@ def merge(ex, classes):
                     for m in ms:
                         if 'ACC_SYNTHETIC' not in m['flags'] and 'ACC_BRIDGE' not in m['flags']:
                             overloads[mn].add(readable(m['desc'], N[mn][1]))
+                            decl_lines[mn].setdefault(readable(m['desc'], N[mn][1]),
+                                                      m.get('line') or 0)
         lang = lang_of(c)
         if t is not None:
             # what each method overrides: the nearest supertype declaring the same
@@ -1057,8 +1068,17 @@ def merge(ex, classes):
                             put('INVOKES', src, ext_method(rc, rn), line, readable(rd, rn), rc)
                         continue
                     if rn == '<init>':
-                        if name == '<init>' and (rc == n or rc in c['supers']):
-                            continue                              # this(...) / super(...)
+                        if name == '<init>' and rc == n:
+                            # this(...): one constructor delegating to another, a
+                            # self-call until split_overloads gives each its node
+                            ctor = methods_of[node_of[n]].get(simple(n).rstrip('$')) \
+                                if n in node_of else None
+                            if ctor is not None and ctor == src:
+                                put('INVOKES', src, ctor, line, readable(rd, simple(n)),
+                                    loop=True)
+                            continue
+                        if name == '<init>' and rc in c['supers']:
+                            continue                              # super(...)
                         tt = node_of.get(rc)
                         if tt is not None:
                             put('CREATES', src, tt, line)
@@ -1097,7 +1117,7 @@ def merge(ex, classes):
                             loop=rn == name)      # recursion too
                     elif op is not None:                          # property accessor
                         if kind.get(src) == 'method':
-                            put(op, src, callee)
+                            put(op, src, callee, line)
                         else:                     # class-body code and its closures
                             type_access.add((op, src, callee))
                     elif rn == 'apply' and d.endswith('$') and cls_by.get(canon(d)) is not None:
@@ -1132,7 +1152,7 @@ def merge(ex, classes):
                         # a default constructor (no source node: the type) writes the
                         # fields whose declarations initialise them; a static
                         # initializer reads and writes for the type
-                        put('READS' if op == 'get' else 'WRITES', src, f)
+                        put('READS' if op == 'get' else 'WRITES', src, f, line)
 
     # indexer edges out of compiled code that the compiler did not confirm
     def enc_of(s):
@@ -1282,6 +1302,7 @@ def merge(ex, classes):
                else 'bytecode_library_supertype_edges'] += 1
             todo.append(s)
     ex.bytecode = {'overloads': {k: sorted(v) for k, v in overloads.items()},
+                   'decl_lines': dict(decl_lines),
                    'props': props,
                    'compiled_types': compiled_nodes,
                    'ext_types': ext_types, 'ext_methods': ext_methods}
@@ -1310,8 +1331,9 @@ def write_nodes(ex, w):
                      'true'])
     f.close()
     ex.node_files.append(('Field', path))
-    f, wr, path = w('ext_methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'external:boolean'])
+    f, wr, path = w('ext_methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'external:boolean', 'sig'])
     for key, (cls, name) in bc['ext_methods'].items():
-        wr.writerow([key, 'External', name, f'{cls.replace("$", ".")}.{name}', 'true'])
+        fq = f'{cls.replace("$", ".")}.{name}'
+        wr.writerow([key, 'External', name, fq, 'true', fq])
     f.close()
     ex.node_files.append(('Method', path))

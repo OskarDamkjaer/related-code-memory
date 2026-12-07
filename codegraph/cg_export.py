@@ -37,6 +37,10 @@ RE_SCALA_IMPORT = re.compile(r'^\s*import\s+(.+?)\s*$', re.M)
 RE_SCALA_NOISE = re.compile(r'/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"', re.S)
 RE_WS = re.compile(r'\s+')
 # an unqualified or this-qualified call: group 1 the `this.`, group 2 the name
+# `Type name` followed by what follows a declared parameter or local
+RE_JAVA_LOCAL = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$.]*'
+                           r'(?:\s*<(?:[^;(){}=<>]|<(?:[^;(){}=<>]|<[^;(){}=<>]*>)*>)*>)?(?:\s*\[\s*\])*'
+                           r'(?:\s*\.\.\.)?)\s+([A-Za-z_$][\w$]*)\s*(?=[=;:,)])')
 RE_SELF_CALL = re.compile(r'(?<![\w$:.])(this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(')
 
 
@@ -1955,6 +1959,7 @@ class Exporter:
         compiled = self.bytecode['compiled_types'] if self.bytecode else ()
         over = self.bytecode['overloads'] if self.bytecode else {}
         src_over = getattr(self, 'src_overloads', {})
+        decl_info = getattr(self, 'decl_info', {})
         for nid, k in self.kind.items():
             if k != 'type':
                 continue
@@ -1979,7 +1984,8 @@ class Exporter:
         f, wr, path = w('methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'signature', 'returnType',
                                         'path', 'startLine:int', 'endLine:int', 'lines:int',
                                         'complexity:int', 'isTest:boolean', 'doc',
-                                        'overloadCount:int', 'overloads'])
+                                        'overloadCount:int', 'overloads', 'params',
+                                        'arity:int', 'sig'])
         for nid, k in self.kind.items():
             if k != 'method':
                 continue
@@ -1990,6 +1996,8 @@ class Exporter:
                 labels.append('Constructor')
             if label == 'Function':
                 labels.append('Function')
+            types = self.param_types(nid)
+            params = '(' + ', '.join(types) + ')' if types is not None else ''
             wr.writerow([nid, ';'.join(labels), name, self.fqn[nid], clean(p.get('signature'), 600),
                          clean(p.get('return_type'), 200), fp, sl, el, p.get('lines') or 0,
                          p.get('complexity') or 0,
@@ -1997,7 +2005,10 @@ class Exporter:
                          len(over[nid]) if nid in over else
                          (len(src_over[nid]) if nid in src_over else ''),
                          ' | '.join(over[nid])[:1500] if nid in over else
-                         (' | '.join(src_over[nid])[:1500] if nid in src_over else '')])
+                         (' | '.join(src_over[nid])[:1500] if nid in src_over else ''),
+                         params, len(types) if types is not None else '',
+                         # one node: the fqn, with the parameters where the name has several
+                         self.fqn[nid] + (params if nid in decl_info else '')])
         f.close()
         self.node_files.append(('Method', path))
         # --- fields
@@ -2257,27 +2268,15 @@ class Exporter:
                 wr.writerow([('n%d' % row[0]) if isinstance(row[0], int) else row[0]] + row[1:])
         self.node_files.append(('File', path))
 
-    def source_overloads(self):
-        """Java overloads from source. The indexer keeps one Method node per name and
-        records the other declarations as `variants` (spans). Read each declaration's
-        parameters from the source and, for calls into such a node, count the arguments
-        at each call line: Method.overloads/overloadCount and INVOKES.overloads/argcs,
-        as the bytecode merge gives them for compiled code (it wins where it answered)."""
+    def read_declarations(self):
+        """The declarations behind each Java method node that has several. The indexer
+        keeps one Method node per qualified name and records the declarations as
+        `variants` (spans). self.decls: node -> [(signature text, parameter types,
+        varargs, start line, end line)], only when every declaration could be read,
+        all are in the node's file and no two take the same parameter types."""
         N, st = self.nodes, self.stats
-        texts = {}
-        t0 = time.time()
-
-        def lines_of(path):
-            if path not in texts:
-                try:
-                    with open(os.path.join(self.repo, path), encoding='utf-8',
-                              errors='replace') as f:
-                        texts[path] = f.read().split('\n')
-                except OSError:
-                    texts[path] = []
-            return texts[path]
-
-        sigs = {}
+        self.decls = {}
+        self._texts = {}
         for nid, k in self.kind.items():
             if k != 'method':
                 continue
@@ -2285,16 +2284,314 @@ class Exporter:
             var = p.get('variants')
             if not var or len(var) < 2 or not (fp or '').endswith('.java'):
                 continue
+            src = self.lines_of(fp)
             got = []
             for v in var:
-                src = lines_of(v.get('file_path') or fp)
-                d = java_decl_params(src, v.get('start_line') or 0, name)
+                a, b = v.get('start_line') or 0, v.get('end_line') or 0
+                d = java_decl_params(src, a, name) \
+                    if (v.get('file_path') or fp) == fp and 0 < a <= b else None
                 if d is not None:
-                    got.append(d)
-            if len(got) == len(var):     # every declaration read, or none trusted
-                sigs[nid] = sorted(set(got), key=lambda d: (len(d[1]), d[0]))
+                    got.append(d + (a, b))
+            keys = {tuple(norm_type(t) for t in d[1]) for d in got}
+            if len(got) == len(var) and len(keys) == len(got):
+                self.decls[nid] = sorted(got, key=lambda d: d[3])
             else:
-                st['source_overload_unparsed'] += 1
+                st['overload_declarations_unread'] += 1
+        st['overloaded_methods'] = len(self.decls)
+
+    def lines_of(self, path):
+        texts = self._texts
+        if path not in texts:
+            try:
+                with open(os.path.join(self.repo, path), encoding='utf-8',
+                          errors='replace') as f:
+                    texts[path] = f.read().split('\n')
+            except OSError:
+                texts[path] = []
+        return texts[path]
+
+    def param_types(self, nid):
+        """Parameter types of a Java method node as norm_type writes them, None when
+        they cannot be read (another language, a node that stands for several
+        declarations)."""
+        info = getattr(self, 'decl_info', {})
+        if nid in info:
+            return info[nid][0]
+        N = self.nodes
+        if not isinstance(nid, int) or nid not in N or not (N[nid][3] or '').endswith('.java') \
+                or len(N[nid][6].get('variants') or ()) > 1:
+            return None
+        sig = N[nid][6].get('signature')
+        if not sig or not sig.startswith('('):
+            return None
+        d = java_decl_params(['x' + sig], 1, 'x')
+        return tuple(norm_type(t) for t in d[1]) if d else None
+
+    def split_overloads(self):
+        """One Method node per declaration. Everything before this works on the indexer's
+        nodes, one per qualified name; here each Java method with several declarations
+        (read_declarations) becomes one node per declaration, and its edges move to the
+        declaration they belong to:
+
+        - an edge out of it goes to the declaration whose lines hold the call, read or
+          write;
+        - a call into it goes to the declaration the compiler bound it to (the
+          descriptor at that line, from the bytecode merge), or without class files to
+          the declarations that take the number of arguments written at the call. When
+          several fit, each gets the edge, with `candidates` saying how many;
+        - OVERRIDES pairs declarations with the same parameter types;
+        - anything else (DECLARES, TESTS, REFERENCES) goes to every declaration.
+
+        The declarations share `fqn`; `params` tells them apart."""
+        N, st = self.nodes, self.stats
+        if not self.decls:
+            return
+        t0 = time.time()
+        bc = self.bytecode or {}
+        decl_lines = bc.get('decl_lines', {})
+        split, info = {}, {}
+        nxt = max(N) + 1
+        for old, ds in self.decls.items():
+            label, name, qn, fp, sl, el, p = N[old]
+            src = self.lines_of(fp)
+            ids = []
+            for sig, types, varargs, a, b in ds:
+                q = {k: v for k, v in p.items() if k != 'variants'}
+                q['signature'] = sig
+                q['lines'] = b - a + 1
+                if a != sl:          # the indexer described one declaration only
+                    for k in ('docstring', 'complexity'):
+                        q.pop(k, None)
+                    q['return_type'] = java_decl_return(src, a, name)
+                N[nxt] = [label, name, qn, fp, a, b, q]
+                self.kind[nxt] = 'method'
+                self.fqn[nxt] = self.fqn[old]
+                if old in self.parent:
+                    self.parent[nxt] = self.parent[old]
+                info[nxt] = (tuple(norm_type(t) for t in types), varargs, a, b)
+                ids.append(nxt)
+                nxt += 1
+            split[old] = ids
+            for m in (bc.get('overloads'), getattr(self, 'src_overloads', None)):
+                if m and old in m:
+                    for i in ids:
+                        m[i] = m[old]
+            del self.kind[old]
+            self.fqn.pop(old, None)
+            self.parent.pop(old, None)
+        self.split_of = split
+        self.decl_info = info
+
+        def decl_at(old, line):
+            for i in split[old]:
+                if info[i][2] <= line <= info[i][3]:
+                    return i
+            return None
+
+        def takes(i, n):
+            types, varargs = info[i][0], info[i][1]
+            return n == len(types) or (varargs and n >= len(types) - 1)
+
+        fields_of = defaultdict(dict)        # type -> field name -> declared type
+        for nid, k in self.kind.items():
+            if k == 'field' and nid in self.parent and N[nid][6].get('return_type'):
+                fields_of[self.parent[nid]][N[nid][1]] = norm_type(N[nid][6]['return_type'])
+        returns_of = defaultdict(dict)       # type -> method name -> return type, if one
+        for nid, k in self.kind.items():
+            if k == 'method' and nid in self.parent:
+                rt = N[nid][6].get('return_type')
+                r = returns_of[self.parent[nid]]
+                rt = norm_type(rt) if rt else ''
+                r[N[nid][1]] = rt if r.get(N[nid][1], rt) == rt else ''
+        env_memo = {}
+
+        def caller_env(s, ss):
+            """name -> declared type inside calling method `s`: its parameters, the
+            locals declared in its lines and the fields of its type."""
+            def scope(nid):
+                if nid not in env_memo:
+                    label, name, qn, fp, sl, el, p = N[nid]
+                    src = self.lines_of(fp) if (fp or '').endswith('.java') else []
+                    text = '\n'.join(src[(sl or 1) - 1:el or 0])
+                    names = {}
+                    for m in RE_JAVA_LOCAL.finditer(text):
+                        if m.group(1) not in JAVA_NOT_TYPE:
+                            names.setdefault(m.group(2), norm_type(m.group(1)))
+                    env_memo[nid] = names
+                return env_memo[nid]
+
+            def env(name, at=None):
+                nid = at if at is not None else s
+                if not isinstance(nid, int) or nid not in N or nid in split:
+                    return None
+                if name == 'this':
+                    e = self.parent.get(nid)
+                    return N[e][1] if e in N else None
+                if name.endswith('()'):
+                    return returns_of[self.parent.get(nid)].get(name[:-2]) or None
+                got = scope(nid).get(name)
+                if got is None:
+                    e = self.parent.get(nid)
+                    while e is not None and got is None:
+                        got = fields_of[e].get(name)
+                        e = self.parent.get(e)
+                return got
+            return env
+
+        memo = {}
+
+        def by_desc(old, desc):
+            """Declarations of `old` for a compiler signature `name(A, B[])`."""
+            k = (old, desc)
+            if k in memo:
+                return memo[k]
+            ln = decl_lines.get(old, {}).get(desc)
+            at = decl_at(old, ln) if ln else None
+            if at is not None:
+                r = [at]
+            else:
+                inner = desc[desc.index('(') + 1:-1]
+                types = tuple(norm_type(x) for x in inner.split(', ')) if inner else ()
+                cands = [i for i in split[old] if len(info[i][0]) == len(types)]
+                same = [i for i in cands if info[i][0] == types]
+                r = same if len(same) == 1 else cands or list(split[old])
+            memo[k] = r
+            return r
+
+        def mentions(old, t):
+            """Declarations of `old` whose text has the name of `t`: where an edge
+            without a line most likely comes from."""
+            if isinstance(t, int):
+                name = N[t][1] if t in N else ''
+            else:
+                name = re.split(r'[.:$]', str(t))[-1]
+            if not name or not re.fullmatch(r'[\w$]+', name):
+                return list(split[old])
+            src = self.lines_of(N[old][3])
+            pat = re.compile(r'(?<![\w$])' + re.escape(name) + r'(?![\w$])')
+            got = [i for i in split[old]
+                   if pat.search('\n'.join(src[info[i][2] - 1:info[i][3]]))]
+            return got or list(split[old])
+
+        sig_types = self.param_types
+
+        def fits(a, b):
+            return len(a) == len(b) and all(
+                x == y or RE_TYPEVAR.fullmatch(x.rstrip('[]')) or RE_TYPEVAR.fullmatch(y.rstrip('[]'))
+                for x, y in zip(a, b))
+
+        for typ in list(self.rel_rows):
+            rows, out = self.rel_rows[typ], []
+            for s, t, p in rows:
+                ss, ts = split.get(s), split.get(t)
+                if ss is None and ts is None:
+                    out.append((s, t, p))
+                    continue
+                at = p.pop('_at', None) or ()
+                sd = p.pop('_site_descs', None) or {}
+                if typ == 'OVERRIDES':
+                    pairs = []
+                    for a in ss or [s]:
+                        ta = sig_types(a)
+                        for b in ts or [t]:
+                            tb = sig_types(b)
+                            if ta is None or tb is None or fits(ta, tb):
+                                pairs.append((a, b))
+                    if not pairs:
+                        st['split_overrides_unpaired'] += 1
+                    for a, b in pairs:
+                        out.append((a, b, dict(p)))
+                    continue
+                had_lines = 'lines' in p
+                lines = set(p.get('lines') or ()) | set(at)
+                if p.get('line'):
+                    lines.add(p['line'])
+                argc_of = dict(zip(p.get('lines') or [p.get('line')], p.get('argcs') or ()))
+                groups = defaultdict(set)        # (s', t') -> lines
+                cands = 0
+                if ts is not None and typ == 'INVOKES':
+                    if sd:
+                        sites = sd
+                    else:
+                        cpath = N[s][3] if isinstance(s, int) and s in N else ''
+                        csrc = self.lines_of(cpath) if cpath.endswith('.java') else None
+                        sites = {ln: None for ln in lines} or {0: None}
+                        env = caller_env(s, ss)
+                    for ln, ds in sites.items():
+                        # `picks`: per call on the line, the declarations it may bind to.
+                        # Two calls on one line that each bind to one are not a doubt.
+                        if ds is not None:
+                            picks = [by_desc(t, d) for d in ds]
+                            how = 'compiler'
+                        else:
+                            calls = java_call_args(csrc, ln, N[t][1]) if csrc and ln else ()
+                            a0 = decl_at(s, ln) if ss is not None and ln else None
+                            picks = [java_pick_overloads(
+                                [(i, info[i][0], info[i][1]) for i in ts], args,
+                                lambda nm: env(nm, a0)) for args in calls]
+                            picks = [x for x in picks if x]
+                            if not picks:   # no call there that the types allow: by count
+                                picks = [x for x in ([i for i in ts if takes(i, len(a))]
+                                                     for a in calls) if x]
+                            how = 'arguments' if picks else 'unknown'
+                            picks = picks or [list(ts)]
+                        tt = sorted({i for x in picks for i in x})
+                        st[f'split_call_sites_{how}'] += 1
+                        if max(len(x) for x in picks) > 1:
+                            st[f'split_call_sites_{how}_several'] += 1
+                            cands = max(cands, max(len(x) for x in picks))
+                        if ss is None:
+                            froms = [s]
+                        else:
+                            a = decl_at(s, ln) if ln else None
+                            froms = [a] if a is not None else list(ss)
+                        for a in froms:
+                            for b in tt:
+                                groups[(a, b)].add(ln)
+                else:
+                    tts = ts or [t]
+                    placed = False
+                    for ln in lines:
+                        a = decl_at(s, ln) if ss is not None else s
+                        if a is not None:
+                            placed = True
+                            for b in tts:
+                                groups[(a, b)].add(ln)
+                    if not placed:
+                        for a in (mentions(s, t) if ss is not None else [s]):
+                            for b in tts:
+                                groups[(a, b)].update(lines)
+                for (a, b), ls in groups.items():
+                    q = dict(p)
+                    ls = sorted(x for x in ls if x)
+                    if ls:
+                        q['line'] = ls[0]
+                        if had_lines or len(ls) > 1:
+                            q['lines'] = ls[:200]
+                    if ts is not None:
+                        q.pop('argcs', None)
+                        q.pop('overloads', None)
+                        if cands > 1 and typ == 'INVOKES':
+                            q['candidates'] = cands
+                    elif 'argcs' in q:
+                        q['argcs'] = [argc_of.get(x, -1) for x in q.get('lines') or [q.get('line')]]
+                    out.append((a, b, q))
+            self.rel_rows[typ] = out
+        st['split_methods'] = len(split)
+        st['split_declarations'] = len(info)
+        st['split_ms'] = int((time.time() - t0) * 1000)
+
+    def source_overloads(self):
+        """Java overloads from source, for the method nodes that still stand for several
+        declarations (split_overloads has not taken them apart) and for the list of
+        overloads on every node: Method.overloads/overloadCount, and INVOKES.overloads/
+        argcs from the number of arguments at each call line, as the bytecode merge
+        gives them for compiled code (it wins where it answered)."""
+        N, st = self.nodes, self.stats
+        t0 = time.time()
+        lines_of = self.lines_of
+        sigs = {nid: sorted({d[:3] for d in ds}, key=lambda d: (len(d[1]), d[0]))
+                for nid, ds in self.decls.items()}
         if not sigs:
             return
         self.src_overloads = {nid: [d[0] for d in ds] for nid, ds in sigs.items()}
@@ -2335,6 +2632,7 @@ class Exporter:
                     if k not in keys:
                         keys.append(k)
             header = [':START_ID', ':END_ID']
+            keys = [k for k in keys if not k.startswith('_')]
             for k in keys:
                 sample = next((p[k] for _, _, p in rows if p.get(k) is not None), '')
                 if isinstance(sample, list):
@@ -2396,6 +2694,7 @@ class Exporter:
         self.scala_unqualified_calls()
         self.scala_drop_superseded_guesses()
         self.service_providers()
+        self.read_declarations()
         if self.bytecode_paths:
             import cg_bytecode
             classes = cg_bytecode.read(self.bytecode_paths, self.bytecode_cache)
@@ -2405,6 +2704,7 @@ class Exporter:
             # cmd_index) only emptying it frees it.
             classes.clear()
         self.source_overloads()
+        self.split_overloads()
         # the same edge the other way round, so one path pattern can follow a call into
         # whatever implements the called method: -[:INVOKES|OVERRIDDEN_BY]->+
         for sub, sup, _ in list(self.rel_rows['OVERRIDES']):
@@ -2494,12 +2794,19 @@ def _java_split_top(inner):
     return parts
 
 
+RE_JAVA_COMMENT = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
+
+
+def _java_no_comments(text):
+    return RE_JAVA_COMMENT.sub(lambda m: m.group(0) if m.group(0)[0] == '"' else ' ', text)
+
+
 def java_decl_params(src, line, name):
     """(signature text, parameter types, varargs) of the declaration of `name` that
     starts at 1-based `line` of `src` (a list of lines), or None."""
     if not line or line > len(src):
         return None
-    text = '\n'.join(src[line - 1:line + 60])
+    text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
     m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*\(', text)
     if not m:
         return None
@@ -2516,6 +2823,190 @@ def java_decl_params(src, line, name):
     types = [prm.rsplit(' ', 1)[0] if ' ' in prm else prm for prm in params]
     varargs = bool(types) and types[-1].endswith('...')
     return '(' + ', '.join(params) + ')', tuple(types), varargs
+
+
+def java_call_args(src, line, name):
+    """Argument texts of each call to `name` that starts on 1-based `line` of `src`."""
+    if not src or not line or line > len(src):
+        return []
+    first = src[line - 1]
+    text = '\n'.join(src[line - 1:line + 60])
+    out = []
+    for m in re.finditer(r'(?<![\w$])' + re.escape(name) + r'\s*\(', first):
+        end = _java_balanced(text, m.end() - 1)
+        if end >= 0:
+            out.append(_java_split_top(text[m.end():end - 1]))
+    return out
+
+
+JAVA_PRIMS = {'int', 'long', 'char', 'boolean', 'double', 'float', 'byte', 'short'}
+JAVA_BOX = {'int': 'Integer', 'long': 'Long', 'char': 'Character', 'boolean': 'Boolean',
+            'double': 'Double', 'float': 'Float', 'byte': 'Byte', 'short': 'Short'}
+JAVA_WIDENS = {'byte': 'short int long float double', 'short': 'int long float double',
+               'char': 'int long float double', 'int': 'long float double',
+               'long': 'float double', 'float': 'double'}
+# what any value may be passed as, whatever its type
+JAVA_ANY = {'Object', 'Serializable', 'Comparable'}
+RE_JAVA_NUM = re.compile(r'-?(?:0[xX][\da-fA-F_]+|[\d_]+)([lL]?)')
+RE_JAVA_FLOAT = re.compile(r'-?(?:[\d_]*\.[\d_]+|[\d_]+\.?)(?:[eE][-+]?\d+)?([fFdD]?)')
+RE_JAVA_NEW = re.compile(r'new\s+([\w.$]+)\s*(?:<[^()]*>)?\s*([\[({])')
+RE_JAVA_CAST = re.compile(r'\(\s*([\w.$]+(?:\s*\[\s*\])*)\s*\)\s*[\w("\'(]')
+
+
+def java_arg_type(arg, env):
+    """The static type of an argument as far as its text shows it (normalised as
+    norm_type does), 'null' for the null literal, None when it does not show. `env`
+    gives the declared type of a name: parameters, locals and fields of the caller."""
+    a = re.sub(r'^this\s*\.\s*(?=[\w$]+$)', '', arg.strip())
+    if not a:
+        return None
+    if a[0] == '"' or a[-1] == '"':
+        return 'String'
+    if a[0] == "'" and a[-1] == "'" and len(a) <= 8:
+        return 'char'
+    if a in ('true', 'false'):
+        return 'boolean'
+    if a == 'null':
+        return 'null'
+    m = RE_JAVA_NUM.fullmatch(a)
+    if m:
+        return 'long' if m.group(1) else 'int'
+    m = RE_JAVA_FLOAT.fullmatch(a)
+    if m:
+        return 'float' if m.group(1) in ('f', 'F') else 'double'
+    m = RE_JAVA_NEW.match(a)
+    if m:
+        end = _java_balanced(a, m.end() - 1)
+        if m.group(2) == '[':
+            return norm_type(m.group(1)) + '[]' * a.split('{')[0].count('[')
+        if end == len(a) or (end > 0 and a[end:].lstrip().startswith('{')):
+            return norm_type(m.group(1))
+        return None
+    m = RE_JAVA_CAST.match(a)
+    if m and (norm_type(m.group(1)).rstrip('[]') in JAVA_PRIMS or m.group(1)[:1].isupper()
+              or '.' in m.group(1)):
+        return norm_type(m.group(1))
+    if re.fullmatch(r'[\w.$]+\.class', a):
+        return 'Class'
+    if re.fullmatch(r'[A-Za-z_$][\w$]*', a):
+        return env(a)
+    m = re.fullmatch(r'([A-Za-z_$][\w$]*)\s*\[[^\[\]]*\]', a)
+    if m:                                # an element of an array
+        t = env(m.group(1))
+        return t[:-2] if t and t.endswith('[]') else None
+    m = re.fullmatch(r'(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(.*\)', a, re.S)
+    if m and _java_balanced(a, a.index('(')) == len(a):
+        return env(m.group(1) + '()')    # a method of the caller's own type
+    if re.fullmatch(r'[\w.$]+\.length', a) or re.fullmatch(r'[\w.$]+\.(length|size)\(\)', a):
+        return 'int'
+    if re.fullmatch(r'[\w.$]+\.toString\(\)', a) or a.startswith(('String.valueOf(', 'String.format(')) \
+            and _java_balanced(a, a.index('(')) == len(a):
+        return 'String'
+    return None
+
+
+def java_arg_fit(a, p):
+    """How an argument of type `a` fits a parameter of type `p`: 2 the same type, 1 by
+    primitive widening, 0 possible or unknown, -1 cannot be passed."""
+    if a is None or RE_TYPEVAR.fullmatch(p):
+        return 0
+    if a == p:
+        return 2
+    if a == 'null':
+        return -1 if p in JAVA_PRIMS else 0
+    if a in JAVA_PRIMS:
+        if p in JAVA_PRIMS:
+            return 1 if p in JAVA_WIDENS.get(a, '').split() else -1
+        return 0 if p in JAVA_ANY or p == JAVA_BOX[a] or (p == 'Number' and a != 'boolean'
+                                                         and a != 'char') else -1
+    if p in JAVA_PRIMS:
+        return 0 if JAVA_BOX[p] == a else -1
+    if a.endswith('[]') != p.endswith('[]'):
+        return 0 if p in JAVA_ANY or p == 'Cloneable' else -1
+    if a.endswith('[]'):                 # arrays: no widening or boxing of elements
+        ea, ep = a[:-2], p[:-2]
+        if RE_TYPEVAR.fullmatch(ep):
+            return -1 if ea in JAVA_PRIMS else 0
+        if ea in JAVA_PRIMS or ep in JAVA_PRIMS:
+            return -1
+        return 0 if java_arg_fit(ea, ep) >= 0 else -1
+    if a == 'String':
+        return 0 if p in JAVA_ANY or p == 'CharSequence' else -1
+    if a in JAVA_BOX.values():
+        return 0 if p in JAVA_ANY or p == 'Number' else -1
+    return 0
+
+
+def java_pick_overloads(decls, args, env):
+    """Of `decls` [(key, parameter types, varargs)], the ones a call with the argument
+    texts `args` can bind to: those that take the count, without the ones an argument's
+    type rules out, and of those the best fit when one stands out. Empty when the
+    argument types rule out every declaration: a call to another method of the name."""
+    n = len(args)
+    types = [java_arg_type(a, env) for a in args]
+    scored = []
+    for key, params, varargs in decls:
+        if not (n == len(params) or (varargs and n >= len(params) - 1)):
+            continue
+        best = None
+        # a varargs declaration takes its last parameter as an array or spread out
+        forms = [params] if not varargs else \
+            [params[:-1] + (params[-1][:-2],) * (n - len(params) + 1)] + \
+            ([params] if n == len(params) else [])
+        for form in forms:
+            fits = [java_arg_fit(a, p) for a, p in zip(types, form)]
+            if -1 not in fits:
+                best = max(best or 0, sum(fits))
+        if best is not None:
+            scored.append((best - (1 if varargs else 0), key))
+    if not scored:
+        return []
+    top = max(s for s, _ in scored)
+    return [k for s, k in scored if s == top]
+
+
+RE_TYPEVAR = re.compile(r'[A-Z][A-Z0-9]?')
+JAVA_MODIFIERS = set('public protected private static final abstract synchronized native '
+                     'default strictfp'.split())
+
+
+def norm_type(t):
+    """A parameter type as written in source (`final java.util.Map<K, V>... xs`) or by
+    the compiler (`Map.Entry[]`) in one comparable form: no generics, no package or
+    outer type, varargs as an array."""
+    t = RE_GENERIC_ARGS.sub('', t)
+    for _ in range(3):
+        t = RE_GENERIC_ARGS.sub('', t)
+    t = RE_WS.sub('', t).replace('...', '[]')
+    dims = ''
+    while t.endswith('[]'):
+        t, dims = t[:-2], dims + '[]'
+    return t.rsplit('.', 1)[-1] + dims
+
+
+def java_decl_return(src, line, name):
+    """Return type of the declaration of `name` that starts at 1-based `line`; '' for a
+    constructor or when it cannot be read."""
+    if not line or line > len(src):
+        return ''
+    text = _java_no_comments('\n'.join(src[line - 1:line + 60]))
+    m = re.search(r'(?<![\w$.])' + re.escape(name) + r'\s*\(', text)
+    if not m:
+        return ''
+    head, i, depth = text[:m.start()].rstrip(), 0, 0
+    for i in range(len(head) - 1, -1, -1):
+        c = head[i]
+        if c == '>':
+            depth += 1
+        elif c == '<':
+            depth -= 1
+        elif depth == 0 and c.isspace():
+            i += 1
+            break
+    else:
+        i = 0
+    t = RE_WS.sub(' ', head[i:]).strip()
+    return '' if t in JAVA_MODIFIERS or not re.match(r'[\w$]', t) else t
 
 
 def java_call_argcs(src, line, name):

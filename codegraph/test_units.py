@@ -221,9 +221,9 @@ def test_path_tool():
         os.makedirs(p['base'])
         subprocess.run([relate, '-d', p['graph'],
                         "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1})"
-                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', path:'A.java', startLine:3}),"
-                        "(b:Method {name:'step', fqn:'p.B.step', path:'B.java', startLine:5}),"
-                        "(c:Method {name:'done', fqn:'p.C.done', path:'C.java', startLine:7}),"
+                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', sig:'p.A.run', path:'A.java', startLine:3}),"
+                        "(b:Method {name:'step', fqn:'p.B.step', sig:'p.B.step', path:'B.java', startLine:5}),"
+                        "(c:Method {name:'done', fqn:'p.C.done', sig:'p.C.done', path:'C.java', startLine:7}),"
                         "(a)-[:INVOKES {line:4}]->(b), (b)-[:INVOKES {line:6}]->(c)"],
                        check=True, capture_output=True, env=cli.ENV)
         with open(p['meta'], 'w') as f:
@@ -381,6 +381,112 @@ def test_java_overload_parsing():
     assert e.java_call_argcs(src, 8, 'write') == {0}
     assert e.java_call_argcs(['c.m(p ->', '  p.add(A.B, "x", t));'], 1, 'm') == {1}
     assert e.java_call_argcs(['f(a < b, c > d, x -> x)'], 1, 'f') == {3}
+
+
+def test_java_overload_choice():
+    import cg_export as e
+    assert e.norm_type('final java.util.Map<K, List<V>>') == 'finaljava.util.Map'.rsplit('.', 1)[-1]
+    assert e.norm_type('Map.Entry<K, V>[]') == 'Entry[]' and e.norm_type('String...') == 'String[]'
+    env = {'s': 'String', 'xs': 'long[]', 'n': 'int'}.get
+    t = lambda a: e.java_arg_type(a, env)
+    assert [t(x) for x in ('"a" + b', "'c'", '1', '2L', '1.5f', 'true', 'null', 'new Foo<>(a)',
+                           'new int[3]', '(short[]) lhs', 'A.class', 's', 'xs[i]', 'this.n',
+                           's.length()', 'f(x)')] == \
+        ['String', 'char', 'int', 'long', 'float', 'boolean', 'null', 'Foo', 'int[]', 'short[]',
+         'Class', 'String', 'long', 'int', 'int', None]
+    fmt = [(1, ('int',), False), (2, ('String',), False), (3, ('List',), False),
+           (4, ('int', 'boolean'), False)]
+    pick = lambda decls, args: e.java_pick_overloads(decls, args, env)
+    assert pick(fmt, ['1']) == [1] and pick(fmt, ['s']) == [2] and pick(fmt, ['n', 'true']) == [4]
+    assert pick(fmt, ['List.of(s)']) == [1, 2, 3]            # the text does not show the type
+    assert pick([(1, ('Object',), False), (2, ('String',), False)], ['s']) == [2]
+    assert pick([(1, ('long',), False), (2, ('Integer',), False)], ['n']) == [1]
+    arr = [(1, ('boolean[]',), False), (2, ('long[]',), False), (3, ('Object[]',), False)]
+    assert pick(arr, ['xs']) == [2] and pick(arr, ['s']) == []
+    join = [(1, ('String[]',), True), (2, ('char', 'String', 'String'), False)]
+    assert pick(join, ['"a"', '"b"', '"c"']) == [1] and pick(join, ["';'", 's', 's']) == [2]
+    src = ['  /** remove() it */', '  @Ann("x") // remove() always', '  public static <T> T[] remove(',
+           '      final T[] array, int index) {']
+    assert e.java_decl_params(src, 1, 'remove')[1] == ('T[]', 'int')
+    assert e.java_decl_return(src, 1, 'remove') == 'T[]'
+    assert e.java_decl_return(['  public Fmt(int w) {'], 1, 'Fmt') == ''
+    assert e.java_decl_return(['  Map<String, List<X>> get() {'], 1, 'get') == 'Map<String, List<X>>'
+
+
+def test_split_overloads():
+    """One node per declaration: edges out by line, calls in by the compiler's descriptor
+    or by the arguments written, OVERRIDES by parameter types."""
+    import cg_export
+    from collections import Counter, defaultdict
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, 'A.java'), 'w') as f:
+            f.write('class A {\n'                       # 1
+                    '  String f(int v) {\n'             # 2
+                    '    return f(v, true);\n'          # 3
+                    '  }\n'                             # 4
+                    '  String f(int v, boolean p) {\n'  # 5
+                    '    return U.pad(v);\n'            # 6
+                    '  }\n'                             # 7
+                    '  String f(String s) {\n'          # 8
+                    '    return s;\n'                   # 9
+                    '  }\n'                             # 10
+                    '  void use(String s) {\n'          # 11
+                    '    f(1); f(s);\n'                 # 12
+                    '  }\n'                             # 13
+                    '}\n')
+        for bytecode in (False, True):
+            ex = cg_export.Exporter.__new__(cg_export.Exporter)
+            ex.repo, ex.stats, ex.rel_rows = d, Counter(), defaultdict(list)
+            var = [{'start_line': a, 'end_line': b} for a, b in ((2, 4), (5, 7), (8, 10))]
+            ex.nodes = {1: ['Class', 'A', 'A', 'A.java', 1, 14, {}],
+                        2: ['Method', 'f', 'A.f', 'A.java', 8, 10,
+                            {'variants': var, 'signature': '(String s)', 'docstring': 'doc'}],
+                        3: ['Method', 'use', 'A.use', 'A.java', 11, 13, {'signature': '(String s)'}],
+                        4: ['Method', 'pad', 'U.pad', 'U.java', 1, 1, {}],
+                        5: ['Method', 'f', 'B.f', 'A.java', 20, 22, {'signature': '(String x)'}]}
+            ex.kind = {1: 'type', 2: 'method', 3: 'method', 4: 'method', 5: 'method'}
+            ex.parent, ex.fqn = {2: 1, 3: 1}, {1: 'A', 2: 'A.f', 3: 'A.use', 4: 'U.pad', 5: 'B.f'}
+            ex.bytecode = None
+            ex.read_declarations()
+            assert len(ex.decls[2]) == 3
+            ex.add_rel('DECLARES', 1, 2)
+            ex.add_rel('OVERRIDES', 5, 2)
+            if bytecode:
+                ex.bytecode = {'decl_lines': {2: {'f(int)': 3, 'f(int, boolean)': 6,
+                                                  'f(String)': 9}}, 'overloads': {}}
+                ex.add_rel('INVOKES', 2, 2, line=3, lines=[3], _at={3},
+                           _site_descs={3: {'f(int, boolean)'}})
+                ex.add_rel('INVOKES', 2, 4, line=6, lines=[6], _at={6})
+                ex.add_rel('INVOKES', 3, 2, line=12, lines=[12],
+                           _site_descs={12: {'f(int)', 'f(String)'}})
+            else:
+                ex.add_rel('INVOKES', 2, 2, line=3, lines=[3])
+                ex.add_rel('INVOKES', 2, 4, line=6)
+                ex.add_rel('INVOKES', 3, 2, line=12)
+            ex.split_overloads()
+            by = {ex.nodes[i][4]: i for i in ex.split_of[2]}       # start line -> node
+            assert 2 not in ex.kind and sorted(by) == [2, 5, 8]
+            assert ex.param_types(by[5]) == ('int', 'boolean')
+            assert ex.nodes[by[8]][6].get('docstring') == 'doc'
+            assert 'docstring' not in ex.nodes[by[2]][6]
+            assert ex.nodes[by[2]][6]['return_type'] == 'String'
+            calls = sorted((s, t) for s, t, _ in ex.rel_rows['INVOKES'])
+            assert calls == sorted([(by[2], by[5]), (by[5], 4), (3, by[2]), (3, by[8])]), calls
+            assert all('candidates' not in p and not any(k.startswith('_') for k in p)
+                       for _, _, p in ex.rel_rows['INVOKES'])
+            assert sorted(t for _, t, _ in ex.rel_rows['DECLARES']) == sorted(by.values())
+            assert [(s, t) for s, t, _ in ex.rel_rows['OVERRIDES']] == [(5, by[8])]
+
+
+def test_symbol_params():
+    import cg_mcp as m
+    import cg_hook as h
+    assert m.symbol_params('p.Fmt.fmt') is None and m.symbol_params('fmt()') == '()'
+    assert m.symbol_params('Fmt.fmt(int v, final boolean pad)') == '(int, boolean)'
+    assert m.symbol_params('x(java.util.Map<K, V> m, String... a)') == '(Map, String[])'
+    old = 'class A {\n  long w(long a) {}\n  long w(String a) {}\n}'
+    new = 'class A {\n  long w(long a) {}\n  long w(String a, int n) {}\n}'
+    assert h.changed_params(old, new, 'A.java') == {'w': {'(String)'}}
 
 
 def test_hook_arities():
