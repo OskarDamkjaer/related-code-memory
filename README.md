@@ -30,8 +30,10 @@ affects, what changes together.
   answers the question, agents do as well without it.
 - **Agents do not use it unless told to.** One line in the agent's
   instructions is needed; see [ONBOARDING.md](ONBOARDING.md), step 7.
-- **Not covered:** reflection and dependency injection. Maven is the
-  tested build tool; Gradle and sbt are much less so.
+- **Partly covered:** dependency injection and reflection, where the code
+  names the class or member in an annotation or as a constant; what it
+  half-names is listed as a guess. Maven is
+  the tested build tool; Gradle and sbt are much less so.
 
 Where it stands and what was learned: [docs/OVERVIEW.md](docs/OVERVIEW.md).
 Every measurement, with date and number of runs:

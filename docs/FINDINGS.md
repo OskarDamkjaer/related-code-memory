@@ -27,6 +27,14 @@ the section names for the measurements.
   codegraph").
 - Since 2026-12-07 a build is required, and answers say where they rest on
   stale or source-only files ("A build is required").
+- Dependency injection and reflection are edges of their own where the
+  code names the class or member in an annotation or as a constant, which
+  is most injection and about a third of the reflection calls
+  ("Dependency injection and reflection"). Half-known sites are kept as
+  labelled guesses. The injection edges are what a grep for the name
+  misses; on one question the graph had all seven sites and an agent
+  found five, with or without it, because it did not ask ("Guesses, and a
+  comparison with grep").
 
 ## What was built
 
@@ -2421,6 +2429,281 @@ overloads (a constructor with 36 callers), is the one-node-per-overload
 limit: the answer says "2 overloads share this node" and has an `overload`
 column per caller. Checked on commons-cli.
 
+## Dependency injection and reflection (2026-12-07)
+
+One run per repository, on the built checkouts named below. The numbers
+come from `codegraph/eval/wiring_report.py` (class files only) and from the
+`wiring:` line that `codegraph index` prints.
+
+### What the class files say
+
+`cg_bytecode.py` read calls, field access, supertypes and flags. It now
+also keeps, per class, field and method (parameters included), the
+annotations with their values, the generic signature where one matters,
+and for every call the class literals and name-like string constants that
+reach it as receiver or argument. The constants come from one linear pass
+over each method's instructions with a stack of values; the stack is
+forgotten at jumps, so a constant picked by a conditional is not seen. A
+string counts as name-like when it has no whitespace, which keeps messages
+out. For a handful of calls that hand an object to a container
+(`satisfyDependency`, `toInstance`, `registerSingleton` and the like) the
+static type of the argument is kept too: from a `new`, a field, a return
+type, a cast or the local variable table.
+
+Cost on neo4j's kernel module (1,465 classes, two runs each, one thread):
+4.9 s before, 5.0 s after; the cached result grew from 4.9 MB to 5.1 MB.
+The analysis of all of neo4j takes under 3 s on top of the merge.
+
+### Repositories
+
+| repository | commit | what it uses | classes |
+| --- | --- | --- | --- |
+| neo4j/neo4j | 2994b43b | its own `Dependencies` resolver, `@Context` in procedures, a test `@Inject`, `Services` over `ServiceLoader`, Guice in one Scala test module, Java and Scala | 30,279 |
+| spring-projects/spring-petclinic | 1a87d29 | Spring Boot, Spring Data | 53 |
+| spring-petclinic/spring-petclinic-rest | 476026a | Spring Boot, three repository implementations chosen by `@Profile` | 145 |
+| playframework/play-samples, `play-scala-starter-example` | 4d3b2a8 | Play with Guice, Scala | 28 |
+| the same, `play-java-starter-example` | 4d3b2a8 | Play with Guice, Java | 28 |
+| the same, `play-scala-rest-api-example` | 4d3b2a8 | Play with scala-guice (`bind[A].to[B]`), Scala 2 | 35 |
+| the same, `play-java-dagger2-example` | 4d3b2a8 | Play with Dagger 2, Java | 36 |
+
+The neo4j build needs `mvn install` (a shaded Lucene jar is made at
+package time) and `MAVEN_OPTS=-Xss64m` for the Scala 3 compiler. The Play
+samples build with the sbt launcher jar from Maven Central.
+
+### Injection points and their providers
+
+An injection point is an annotated field, constructor, method or
+parameter (`@Inject`, `@Autowired`, `@Resource`, `@Context`, ...), the only
+constructor of a Spring component, the parameters of a `@Bean` or
+`@Provides` method, or a call that asks a container by class literal
+(`getBean`, `getInstance`, `resolveDependency`, `ServiceLoader.load`, ...).
+A provider is a component class, a `@Bean`/`@Provides` method, the target
+of `bind(X.class).to(Y.class)` or `@ImplementedBy`, a registered instance
+whose static type is known, a `META-INF/services` entry, or, last, a class
+whose generic supertype names the type (`FooProvider implements
+Provider<Foo>`). A provider fits when its type is the requested type or a
+subtype of it.
+
+| repository | injection points | one provider | several | none |
+| --- | --- | --- | --- | --- |
+| neo4j | 2,588 | 1,871 | 449 | 268 |
+| spring-petclinic | 19 | 13 | 0 | 6 |
+| spring-petclinic-rest | 79 | 46 | 8 | 25 |
+| play-scala-starter-example | 15 | 5 | 0 | 10 |
+| play-java-starter-example | 12 | 5 | 0 | 7 |
+| play-scala-rest-api-example | 32 | 9 | 0 | 23 |
+| play-java-dagger2-example | 12 | 4 | 0 | 8 |
+
+In the Spring and Play repositories every injection point without a
+provider asks for a library type (`DataSource`, `EntityManager`,
+`ControllerComponents`, `MockMvc`): the framework's own configuration
+provides it, and library jars are not read for annotations. All requests
+for a project type have a provider. The 8 with several in
+spring-petclinic-rest are the repositories with a JDBC, a JPA and a Spring
+Data implementation; the edge carries each candidate's `@Profile`.
+
+neo4j, by how the code asks (main and test code apart):
+
+| how | where | points | one | several | none |
+| --- | --- | --- | --- | --- | --- |
+| `@Inject` field (JUnit extensions) | test | 1,534 | 1,183 | 255 | 96 |
+| `resolveDependency(X.class)` | test | 639 | 462 | 108 | 69 |
+| `resolveDependency(X.class)` | main | 159 | 121 | 31 | 7 |
+| `@Context` field (procedures) | main | 66 | 53 | 0 | 13 |
+| `@Context` parameter (JAX-RS) | main | 59 | 0 | 0 | 59 |
+| `@Context` field | test | 41 | 12 | 12 | 17 |
+| `Services.load*(X.class)` | main | 38 | 16 | 18 | 4 |
+| `@Inject` constructor (Guice) | main | 15 | 15 | 0 | 0 |
+
+(Eight smaller rows left out.) What made the difference on neo4j:
+
+- The resolver's providers are objects, not class literals:
+  `satisfyDependency(obj)`. Of 181 such call sites the argument's type was
+  known at 97 from `new`, fields and return types, and at 177 with the
+  local variable table.
+- The test `@Inject` fields are filled by JUnit extensions such as
+  `TestDirectorySupportExtension extends StatefulFieldExtension<TestDirectory>`.
+  Reading the type argument of such classes took the fields without a
+  provider from 778 to 88 of 1,526.
+- Main code is not wired to what tests register: with that rule the main
+  `resolveDependency` sites with several providers went from 44 to 31.
+- JAX-RS `@Context` parameters get their values from the server, nothing in
+  the repository declares them.
+
+Scala type arguments are not class literals at the call. `bind[A].to[B]`
+with a `ClassTag` (Scala 3 fixture) passes `A.class` to `ClassTag.apply`
+just before the call. With a Scala 2 `TypeTag` (scala-guice in
+play-scala-rest-api-example) the name is a string inside a generated
+`Module$$typecreator1$1` class; reading it there resolved the one binding
+of the sample (`PostRepository` to `PostRepositoryImpl`). Only plain
+classes are read this way, a tag of a generic type is skipped. The Dagger
+sample needed nothing new: its `@Provides` methods and `@Inject`
+constructors are in the class files as annotations. Dagger `@Binds`,
+Guice multibinders and Spring `getBean("name")` are covered by the unit
+fixture only, no sample repository uses them.
+
+"Several" is often the honest answer on neo4j: the same type is registered
+per database and globally, or under an interface and its implementation.
+
+### Reflection
+
+Call sites of the JDK's reflection API in neo4j, and those whose class and
+name arguments are constants:
+
+| API | sites | constant |
+| --- | --- | --- |
+| `Class.forName` | 25 | 15 |
+| `Class.getMethod`, `getDeclaredMethod` | 35 | 16 |
+| `Class.getField`, `getDeclaredField` | 17 | 2 |
+| `Class.getConstructor`, `getDeclaredConstructor` | 32 | 0 |
+| `ClassLoader.loadClass` | 5 | 1 |
+| `MethodHandles.Lookup.find*` | 6 | 2 |
+| `Atomic*FieldUpdater.newUpdater` | 6 | 6 |
+| all | 126 | 42 |
+
+Of the 42, 26 name a project class or member and 16 a JDK or library one.
+The other repositories have no such call. So the JDK API is the small
+part. Most reaching by name goes through something else:
+
+| kind | edges in neo4j | what it is |
+| --- | --- | --- |
+| `annotation` | 1,730 | an annotation names a class or a method a framework then uses: `@MethodSource("factory")` 1,027 facts, `@EnumSource(X.class)` 392, `@ExtendWith(X.class)` 143 |
+| `class and name` | 126 | a call passes `X.class` and the name of a member of `X`: neo4j's code generator (`methodReference(Owner.class, ..., "name")`), `getFieldOffset`, `getVarHandle` wrappers |
+| `class name` | 55 | the full name of a project class as a string argument |
+| JDK API | 25 | the table above, project targets, one edge per caller and target |
+| `config` | 16 | the full name of a project class in a pom, a launcher script or a configuration file |
+
+Two rules were needed to keep `class and name` honest, both found by
+reading the samples: a setting named after the field it is stored in
+(`static final boolean x = flag(X.class, "x", ...)`) is not a lookup, and
+with several class literals the first one that has the member is the
+owner. In spring-petclinic-rest the same rule finds
+`validator.validateValue(Person.class, "firstName", ...)`.
+
+### In the graph
+
+`cg_wiring.py` turns the facts into edges after the bytecode merge:
+`INJECTS` (injection point to requested type), `WIRED_TO` (injection point
+to provider, with the number of candidates), `PROVIDED_BY` (a declared
+binding) and `REFLECTS`. neo4j: 2,557 `INJECTS`, 3,017 `WIRED_TO`, 228 new
+`PROVIDED_BY`, 1,952 `REFLECTS`. None of them is an `INVOKES` edge, so
+`path` does not follow them. `usages` lists them for a method, type or
+field, and when a method has no callers it names its annotations
+(`@GetMapping`, `@Bean`) as the likely reason.
+
+### Guesses, and a comparison with grep (2026-12-07)
+
+The idea: a site that does not fully resolve still says something. Keep it
+as an edge with a `certainty`, and let `usages` list the narrow guesses and
+only count the wide ones. One run on neo4j (commit 2994b43b), samples read
+against the source.
+
+What was added, with the edges it gave on neo4j:
+
+| guess | rule | edges |
+| --- | --- | --- |
+| member name without a class | `x.getClass().getMethod("name")`: members of that name. `likely` if the declaring class is one the calling method touches, else `suspected` with `fanout` = how many members share the guess. Not kept above 30. | 52 (1 likely) |
+| class without a member name | `X.class.getMethod(dyn)`: an edge to `X`, kind `some member` | 2 |
+| handed to reflective code | `X.class` passed to a project method that takes a `Class` and looks members up on it. Not when a class passes itself. | 21 |
+| members listed | `X.class.getDeclaredFields()` and the like, on a constant class (not a guess) | 6 |
+| subtype for an injection point | no declared provider and the requested type is abstract: its concrete project subtypes, up to 10. `likely` when there is one. | 30 (18 likely) |
+
+Of the 19 JDK sites with a name and no class: 1 resolved near, 10 by name
+alone, 7 name nothing in the project, 1 fits more than 30 members. The
+fan-out is two-humped: 1 to 4 members or 6 and more. `usages` lists a
+guess shared by up to 5 members and prints one line with the count for the
+rest (`suspected=true` lists them); of the 52 edges 33 are behind that
+line. Without the rule against a class passing itself the third row was
+226 edges, 197 of them `shallowSizeOfInstance(Self.class)` in a static
+initialiser.
+
+Read against the source: `NeoBootstrapper` calls
+`bridge.getMethod("setInstantiationContext", ...)` on a class loaded by
+name; the one member of that name is the right one. `getDeclaredField(
+"globalPageCache")` fits two classes, one right, one wrong, both shown as
+suspected. `getDeclaredMethod("load")` in `HeapAllocation` fits 21 project
+methods and means none of them (the class is a JDK one): counted, not
+listed. The subtype guesses (14 sampled) are plausible by name, such as
+`ActorImpl` for `@Inject Actor` in tests and `CommunityNeoWebServer` for
+`AbstractNeoWebServer`; they were not read against the source.
+
+Would grep have found it? For each edge, whether the file of the using
+side contains the target's simple name as a word, and in how many source
+files that word occurs (`codegraph/eval/wiring_vs_grep.py`, over the
+`.java`, `.scala` and `.kt` files):
+
+| edges | count | name is in the using file | files with the name, median | 90th percentile |
+| --- | --- | --- | --- | --- |
+| `WIRED_TO`, one declared provider | 1,824 | 9% | 18 | 27 |
+| `WIRED_TO`, one of several declared | 1,193 | 8% | 7 | 115 |
+| `WIRED_TO`, subtype guess, one | 18 | 44% | 3 | 5 |
+| `WIRED_TO`, subtype guess, several | 12 | 0% | 4 | 31 |
+| `REFLECTS`, annotation | 1,730 | 100% | 11 | 484 |
+| `REFLECTS`, class and name | 126 | 98% | 53 | 1,494 |
+| `REFLECTS`, JDK API, constant | 25 | 100% | 9 | 246 |
+| `REFLECTS`, JDK API, guessed | 52 | 100% | 219 | 259 |
+| `REFLECTS`, handed to reflective code | 21 | 100% | 4 | 42 |
+
+So the two kinds differ. For injection the using file does not name the
+provider in nine cases of ten: a grep for the implementation's name cannot
+find who gets it, and that is 3,000 edges. For reflection the name is in
+the file by construction (it is a string constant there), so grep finds
+the site; what the graph adds is that it is one site and not one of the 11
+to 219 files where the word occurs. A grep for the quoted string would be
+narrower than the word count used here; that was not measured.
+
+Where it stands: the guesses are cheap and few on neo4j (107 edges next to
+5,000 named ones). The weight is in the edges that already resolved;
+labelling them (`wired`, `candidate`, `named`) in `usages` is the part an
+agent will meet most often. The cut-off of 5 comes from this one
+distribution.
+
+One question to an agent (Sonnet, headless Claude Code, one run per row):
+"I am about to change `CommunitySecurityLog`; list every non-test method
+that gets an instance from the resolver or by injection, possibly by
+asking for a supertype, and where it is registered." Seven methods ask
+`resolveDependency` for `AbstractSecurityLog`, five in Java and two in
+Scala (`classOf[AbstractSecurityLog]`). `usages` on the class lists all
+seven under "Wired in where a supertype is asked for".
+
+| setup | sites found | tools | time |
+| --- | --- | --- | --- |
+| search and file tools only | 5 of 7 | grep with `*.java`, read | 23 s |
+| graph available | 5 of 7 | grep, read; no graph call | 21 s |
+| graph available, the tool descriptions say `usages` covers this | 5 of 7 | grep, read; no graph call | 21 s |
+| graph available, prompt starts "Start with the codegraph usages tool." | 7 of 7 | `usages` twice | 14 s |
+
+The misses are the two Scala sites: the agent searched Java files only. In
+two further runs the graph tools failed (my setup: the shared graph
+server could not start in the container, then a half-finished rebuild);
+the agent fell back to grep without the file filter and found all seven.
+So grep can find them and the graph has them; what decided the answer was
+whether the agent asked the graph, which it did only when the prompt said
+so. That matches "Trial: prefer codegraph". The first hinted run gave the
+start line of each method instead of the call line; `WIRED_TO` carries the
+line of the injection point or lookup since then.
+
+Since the overload split (same day) an edge to or from a method with
+overloads is on every overload of that name: the wiring pass names
+methods, not descriptors.
+
+### What it does not see
+
+- A class or member name put together at run time: 84 of the 126 JDK
+  reflection sites in neo4j. Where half of it is constant there is a guess
+  (see above); a reflective call with nothing constant leaves nothing.
+- Providers inside libraries (Spring Boot auto-configuration). Library jars
+  are read for type headers only.
+- Which of several candidates wins where a profile, a condition or the
+  order of registration decides.
+- Bindings in Spring XML or in generated code that is not compiled into the
+  class directories; Play's generated router is seen only as class names in
+  strings.
+- Proxies and aspects.
+- Files edited since the build: these edges come from class files only.
+- Which overload: a constructor injection or a reflective lookup of an
+  overloaded name is on all overloads.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
@@ -2609,7 +2892,9 @@ As of 2026-12-07. Numbers are in the sections named.
   files edited since the build.
 - Scala and Kotlin from source alone have about half the calls ("Kotlin
   and Scala", "Scala calls from source"). The build requirement covers it.
-- No reflection or dependency injection beyond service loading.
+- Reflection and dependency injection are edges only where the code names
+  the class or member in an annotation or as a constant, or as a labelled
+  guess, and never calls ("Dependency injection and reflection").
 - Gradle: generated sources and `--libs` are checked on one fixture, not
   on a real project ("Gradle: generated sources and library types").
 - Class files are assumed to match the checked-out source; only "older

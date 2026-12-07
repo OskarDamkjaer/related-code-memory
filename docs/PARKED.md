@@ -79,12 +79,27 @@ for Java, more per language.
 
 Back when: from-source accuracy is seen to cost an agent on a real task.
 
-## Dependency injection beyond service loading
+## Injection and reflection: what is left
 
-Service loading is done (`PROVIDED_BY`, see FINDINGS). Spring and Guice
-bindings are not read.
+Annotations, bindings in code, container lookups and reflection with
+constant arguments are edges now (FINDINGS, "Dependency injection and
+reflection"). Left out, each for a reason:
 
-Back when: a test repository uses them.
+- Providers inside libraries, such as Spring Boot's auto-configuration.
+  It needs annotations out of the library jars, which are read for type
+  headers only; a full read of a Spring classpath is hundreds of jars.
+- Which candidate wins under a profile or a condition. The edge carries
+  the `@Profile` text; evaluating it needs the active configuration.
+- Reflection with names built at run time. A run under a tracing agent
+  (the tests, with GraalVM's agent) would record them; that is a different
+  kind of tool.
+- Spring XML bean definitions beyond the class name, and Play's routes
+  file (its generated router is not in the source graph).
+- Scala bindings of a generic type (`bind[Repo[User]]`): the type tag names
+  several classes and is skipped. Compile-time wiring (macwire, the cake
+  pattern) is plain calls and needs nothing.
+
+Back when: an agent is seen to miss one of these on real work.
 
 ## A bench task where grep is not enough
 

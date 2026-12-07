@@ -763,6 +763,161 @@ def test_usages_context():
         assert '[source not shown]' in out and 'listed without source' in out, out
 
 
+WIRING_FIXTURE = {
+    'org/springframework/stereotype/Component.java':
+        'package org.springframework.stereotype; import java.lang.annotation.*;\n'
+        '@Retention(RetentionPolicy.RUNTIME) public @interface Component { String value() default ""; }',
+    'jakarta/inject/Inject.java':
+        'package jakarta.inject; import java.lang.annotation.*;\n'
+        '@Retention(RetentionPolicy.RUNTIME) public @interface Inject {}',
+    'w/Bean.java':
+        'package w; import java.lang.annotation.*;\n'
+        '@Retention(RetentionPolicy.RUNTIME) public @interface Bean {}',
+    'w/MethodSource.java':
+        'package w; import java.lang.annotation.*;\n'
+        '@Retention(RetentionPolicy.RUNTIME) public @interface MethodSource { String value(); }',
+    'w/ExtendWith.java':
+        'package w; import java.lang.annotation.*;\n'
+        '@Retention(RetentionPolicy.RUNTIME) public @interface ExtendWith { Class<?> value(); }',
+    'w/Binder.java':
+        'package w; public class Binder { public Binder bind(Class<?> c) { return this; }\n'
+        '  public static Binder newSetBinder(Binder b, Class<?> c) { return b; }\n'
+        '  public Binder addBinding() { return this; }\n'
+        '  public Binder to(Class<?> c) { return this; } public Binder toInstance(Object o) { return this; } }',
+    'w/Registry.java':
+        'package w; public class Registry { public void satisfyDependency(Object o) {}\n'
+        '  public <T> T resolveDependency(Class<T> c) { return null; }\n'
+        '  public Object getBean(String name) { return null; } }',
+    'w/App.java': """package w;
+import org.springframework.stereotype.Component; import jakarta.inject.Inject;
+import java.util.List; import java.util.Optional;
+public class App {
+  public interface Repo {}  public interface Clock {}  public interface Codec {}  public interface Store {}
+  @Component public static class JdbcRepo implements Repo {}
+  @Component @interface Service {}
+  @Service public static class Engine { Engine(Repo repo, Optional<Clock> clock) {} }
+  public static class Config { @Bean Clock clock() { return null; } }
+  public static class Json implements Codec {}  public static class Xml implements Codec {}
+  public static class DiskStore implements Store { int size; void flush(int n) {} }
+  public static class Module { void configure(Binder b) { b.bind(Codec.class).to(Json.class);
+    Binder set = Binder.newSetBinder(b, Plugin.class);
+    set.addBinding().to(PluginA.class); set.addBinding().to(PluginB.class); } }
+  public interface Plugin {}  public static class PluginA implements Plugin {}
+  public static class PluginB implements Plugin {}
+  @interface Binds {}
+  public interface Mailer {}  public static class Smtp implements Mailer {}
+  public static abstract class DaggerModule { @Binds abstract Mailer mailer(Smtp impl); }
+  public static class Hub { @Inject java.util.Set<Plugin> plugins; @Inject Mailer mailer;
+    Object named(Registry r) { return r.getBean("jdbcRepo"); } }
+  public static class Client {
+    @Inject Repo repo;  @Inject List<Codec> codecs;  @Inject String name;
+    @Inject Client(Codec codec) {}
+    void boot(Registry r, Store given) {
+      r.satisfyDependency(new DiskStore()); r.satisfyDependency(given);
+      Store s = r.resolveDependency(Store.class);
+    }
+    void reflect(String dyn) throws Exception {
+      Class.forName("w.App$Xml"); Class.forName(dyn);
+      DiskStore.class.getDeclaredMethod("flush", int.class);
+      DiskStore.class.getDeclaredField("size");
+      helper(DiskStore.class, "flush"); helper(DiskStore.class, "nothing here");
+    }
+    static void helper(Class<?> c, String member) {}
+    @MethodSource("helper") @ExtendWith(Xml.class) void parameterized() {}
+  }
+}""",
+    'w/Far.java': 'package w; public class Far { void pong() {} }',
+    'w/Lone.java': 'package w; public class Lone { void zap() {} }',
+    'w/Guess.java': """package w; import jakarta.inject.Inject;
+public class Guess {
+  public interface Queue {}  public static class RingQueue implements Queue {}
+  public interface Shape {}  public static class Circle implements Shape {}
+  public static class Square implements Shape {}
+  public static class Target { int weight; void ping() {} }
+  public static class Other { void ping() {} }
+  public static class User { @Inject Queue queue; @Inject Shape shape;
+    void run(Object o, String dyn, Target t) throws Exception {
+      t.ping();
+      o.getClass().getDeclaredMethod("ping");
+      o.getClass().getDeclaredMethod("pong");
+      o.getClass().getDeclaredMethod("zap");
+      Target.class.getDeclaredField(dyn);
+      Target.class.getDeclaredFields();
+      Util.inspect(Far.class);
+    } }
+  public static class Util { static void inspect(Class<?> c) { c.getDeclaredMethods(); } }
+}""",
+}
+
+
+def test_wiring():
+    """Annotations and constant arguments out of class files, and what cg_wiring makes of them."""
+    import cg_wiring as wr
+    if not shutil.which('javac'):
+        print('   (no javac: skipped)')
+        return
+    with tempfile.TemporaryDirectory() as d:
+        srcs = []
+        for rel, text in WIRING_FIXTURE.items():
+            path = os.path.join(d, 'src', rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
+            srcs.append(path)
+        out = os.path.join(d, 'classes')
+        env = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
+        subprocess.run(['javac', '-g', '-d', out] + srcs, check=True, env=env,
+                       stderr=subprocess.DEVNULL)
+        classes = bc.read([out])
+        c = classes['w.App$Client']
+        assert c['fannos']['repo'][2] == [['jakarta.inject.Inject', '']], c.get('fannos')
+        assert c['fannos']['codecs'][1] == 'Ljava/util/List<Lw/App$Codec;>;'
+        assert c['methods']['<init>'][0]['annos'] == [['jakarta.inject.Inject', '']]
+        assert classes['w.App$JdbcRepo']['annos'][0][0] == 'org.springframework.stereotype.Component'
+        consts = {(m['calls'][ci][0].split(':')[0].split('.')[-1], pos, kind, str(v))
+                  for m in c['methods']['reflect'] for ci, pos, kind, v in m['consts']}
+        assert ('forName', 0, 's', 'w.App$Xml') in consts
+        assert ('getDeclaredMethod', -1, 'c', 'w.App$DiskStore') in consts
+        assert ('getDeclaredMethod', 1, 'a', "['int']") in consts
+        assert not any(v == 'nothing here' for _, _, _, v in consts)      # not a name
+        F = wr.resolve_reflection(classes, wr.analyse(classes))
+        inj = {(i['cls'].split('$')[-1], i['member'], i['type'].split('$')[-1], i['via'], i['how']):
+               sorted((p['target'][1] or '').split('$')[-1] + ('.' + p['target'][2] if p['target'][2] else '')
+                      for p in i['providers']) for i in F.injects}
+        assert inj[('Client', 'repo', 'Repo', '@Inject', '')] == ['JdbcRepo']
+        assert inj[('Client', 'codecs', 'Codec', '@Inject', 'all')] == ['Json']      # the binding
+        assert inj[('Client', '<init>', 'Codec', '@Inject', '')] == ['Json']
+        assert inj[('Engine', '<init>', 'Repo', 'constructor', '')] == ['JdbcRepo']  # @Service is a @Component
+        assert inj[('Engine', '<init>', 'Clock', 'constructor', 'one')] == ['Config.clock']
+        assert inj[('Client', 'boot', 'Store', 'resolveDependency', '')] == ['DiskStore', 'Store'], inj
+        assert not any(k[1] == 'name' for k in inj)                      # a String is configuration
+        assert inj[('Hub', 'plugins', 'Plugin', '@Inject', 'all')] == ['PluginA', 'PluginB']
+        assert inj[('Hub', 'mailer', 'Mailer', '@Inject', '')] == ['Smtp']           # @Binds
+        assert inj[('Hub', 'named', 'JdbcRepo', 'getBean', '')] == ['JdbcRepo']      # by bean name
+        refl = {(r['kind'], r['tcls'].split('$')[-1], r['member'], r['target']) for r in F.reflects
+                if r['cls'].startswith('w.App')}
+        assert refl == {('forName', 'Xml', None, 'project'),
+                        ('getDeclaredMethod', 'DiskStore', 'flush', 'project'),
+                        ('getDeclaredField', 'DiskStore', 'size', 'project'),
+                        ('class and name', 'DiskStore', 'flush', 'project'),
+                        ('annotation', 'Client', 'helper', 'project'),
+                        ('annotation', 'Xml', None, 'project')}, refl
+        assert F.reflection_sites['Class.forName'] == 2
+        assert F.reflection_sites['Class.forName constant'] == 1
+        # guesses: what the code half-says, kept apart from what it names
+        g = {i['member']: (i['providers'], [x.split('$')[-1] for x in i.get('guesses') or ()])
+             for i in F.injects if i['cls'] == 'w.Guess$User'}
+        assert g['queue'] == ([], ['RingQueue']) and g['shape'] == ([], ['Circle', 'Square']), g
+        guess = {(r['kind'], r['tcls'].split('$')[-1], r['member'], r.get('certainty'),
+                  r.get('fanout')) for r in F.reflects if r['cls'] == 'w.Guess$User'}
+        assert guess == {('getDeclaredMethod', 'Target', 'ping', 'likely', 1),     # Target is used here
+                         ('getDeclaredMethod', 'w.Far', 'pong', 'likely', 1),      # Far.class is here
+                         ('getDeclaredMethod', 'w.Lone', 'zap', 'suspected', 1),   # by name alone
+                         ('some member', 'Target', None, 'suspected', None),
+                         ('members', 'Target', None, None, None),
+                         ('handed to reflective code', 'w.Far', None, 'suspected', None)}, guess
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):

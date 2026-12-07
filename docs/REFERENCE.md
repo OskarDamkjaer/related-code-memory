@@ -99,7 +99,30 @@ To remove codegraph from a repository, delete `.codegraph/`, the
 (:Method)-[:REFERENCES]->(:Method)            (a method reference such as Foo::bar, no call)
 (:Type)-[:DEPENDS_ON {weight}]->(:Type)       (:Type)-[:PROVIDED_BY]->(:Type)   (ServiceLoader)
 (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)-[:CO_CHANGED {count}]-(:File)
+
+(:Field|:Method)-[:INJECTS {via, providers}]->(:Type)          an injection point and what it asks for
+(:Field|:Method)-[:WIRED_TO {via, candidates, when, certainty, line}]->(:Type|:Method)   what it would be given
+(:Type)-[:PROVIDED_BY {via}]->(:Type|:Method)                  a declared binding, also ServiceLoader
+(:Method|:Type|:File)-[:REFLECTS {kind, name, line, certainty, fanout}]->(:Type|:Method|:Field)   reached by name
 ```
+
+The last four are best effort, from annotations and from the constants
+passed to calls in the class files: `@Inject` and `@Autowired`, Spring
+components and `@Bean` methods, `bind(A.class).to(B.class)`,
+`getBean(A.class)`, `Class.forName("a.B")`, `@MethodSource("factory")`, a
+class name in a configuration file. They are never `INVOKES`, so `path`
+does not cross them; `usages` lists them.
+
+Where the code says only half, the edge is a guess and carries a
+`certainty`. `REFLECTS`: `likely` or `suspected` for a member name looked
+up on a class that is not a constant (`fanout` is how many members share
+the guess), for a constant class with a name made at run time, and for a
+class handed to a project method that looks members up. `WIRED_TO` with
+`via: 'subtype'`: nothing declares a provider and the target is a concrete
+subtype of the requested type. `usages` shows a certainty column (`named`,
+`wired`, `candidate`, `likely`, `suspected`), lists a guess shared by up to
+five members and prints a count for wider ones; `suspected: true` lists
+them. Numbers are in FINDINGS, "Guesses, and a comparison with grep".
 
 The `schema` tool prints the full description. The git part has the shape
 of Relate's own `git-to-graph` importer.
@@ -183,8 +206,11 @@ All optional.
   an edge to every overload it fits (`INVOKES.candidates`). JDK and
   library methods are one node per name, with `INVOKES.overloads` on the
   call.
-- No reflection and no dependency injection, apart from `ServiceLoader`
-  (`PROVIDED_BY`).
+- Reflection and dependency injection are edges only where the code names
+  the class or member in an annotation or as a constant. Not seen: names
+  built at run time, providers inside libraries, which candidate a profile
+  or condition picks, proxies. See FINDINGS, "Dependency injection and
+  reflection".
 - `INVOKES.line` is the first call site per caller and callee;
   `INVOKES.lines` has all of them.
 - `INVOKES.strategy` says how the source parser resolved a call: `lsp_*`

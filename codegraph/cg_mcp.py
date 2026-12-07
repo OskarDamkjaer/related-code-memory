@@ -33,6 +33,8 @@ def symbol_params(sym):
                                          and not head.endswith(',') else prm))
     return '(' + ', '.join(types) + ')'
 
+SUSPECT_INLINE = 5      # guesses shared by more members than this are counted, not listed
+
 SCHEMA = """\
 Code graph schema (Relate, full Cypher; read-only).
 
@@ -71,6 +73,40 @@ Relationships
   (:Type)-[:DEPENDS_ON {weight}]->(:Type)      any of the above, lifted to the enclosing types
   (:Type)-[:PROVIDED_BY {file}]->(:Type)       interface -> implementation registered for
         java.util.ServiceLoader in META-INF/services (also the files generated at build time)
+  Dependency injection and reflection (with bytecode; best effort, from annotations and the
+  constants passed to calls):
+  (:Field|:Method|:Type)-[:INJECTS {via, line, qualifier, all, providers}]->(:Type)
+        an injection point and the type it asks for: an @Inject/@Autowired/@Resource/@Context field
+        (source is the :Field), such a constructor or method or the only constructor of a Spring
+        component (source is the :Method), or a call like getBean(X.class), getInstance(X.class),
+        resolveDependency(X.class), ServiceLoader.load(X.class) (via is the method name).
+        providers = how many providers the code declares for it; all = a List/Set of them is asked for
+  (:Field|:Method|:Type)-[:WIRED_TO {via, candidates, when, certainty, line}]->(:Type|:Method)
+        from the same source to what would be handed to it: a component class, a @Bean/@Provides
+        method, the target of bind(X.class).to(Y.class), or the method that registers the instance.
+        candidates > 1: the code declares several and does not say which; `when` is the
+        provider's @Profile or @Conditional..., if it has one. No WIRED_TO where the provider is
+        the requested type itself (see INJECTS.providers). via 'subtype' is a guess: nothing
+        declares a provider and the target is a concrete subtype (certainty 'likely' when it is
+        the only one, 'suspected' when one of up to 10)
+  (:Type)-[:PROVIDED_BY {via, line}]->(:Type|:Method)   also: a declared binding. via = bind,
+        implemented-by, bean-method, provides-method, satisfyDependency, registerComponent, ...
+        The target is the bound type, or the method that makes or registers the instance
+  (:Method|:Type)-[:REFLECTS {kind, name, line, sites, through, certainty, fanout}]->(:Type|:Method|:Field)
+        certainty is absent when the code names the target as constants. 'likely' and 'suspected'
+        are guesses: a member name looked up on a class not known at the call (target: a member
+        of that name; fanout = how many members share the guess; 'likely' when its class is one
+        the calling method touches), kind 'some member' (the class is known, the name is not),
+        kind 'handed to reflective code' (X.class passed to a project method that looks members
+        up). kind 'members' = X.class.getDeclaredFields() and the like, on a constant class
+        reached by name: Class.forName("a.B"), X.class.getMethod("m"), MethodHandles lookups, field
+        updaters (kind = that method); kind 'class and name' = some other call that passes X.class
+        and the name of a member of X (a wrapper or a code generator, named in `through`);
+        kind 'class name' = the full name of a project class passed as a string;
+        kind 'annotation' = named by an annotation, which a framework acts on: @ExtendWith(X.class),
+        @Import(X.class), @MethodSource("factory") (`through` is the annotation)
+  (:File)-[:REFLECTS {kind:'config', line}]->(:Type)   the type's full name in a configuration
+        file or script (xml, properties, yaml, conf, sh, ...)
   (:Package)-[:CONTAINS]->(:Package|:Type)     (:Artifact)-[:CONTAINS]->(:Artifact|:File|:Type)
   (:Directory)-[:CONTAINS]->(:Directory|:File)
   (:Person)-[:AUTHORED]->(:Commit)-[:TOUCHED]->(:File)
@@ -109,8 +145,11 @@ Overloads: one (:Method) node per declaration. They share `fqn` and `name`, so a
   (:Method).overloads, overloadCount   all overloads of this name, " | " separated
   JDK and library methods are one node per name.
 
-Known gaps: calls through reflection, DI or generated code are missing; without bytecode,
-types from libraries/JDK are not nodes and a call may point at several overloads (`candidates`).
+Known gaps: reflection and dependency injection are edges of their own (REFLECTS, INJECTS,
+WIRED_TO, PROVIDED_BY), only where the code names the class or member as a constant or an
+annotation, or as a labelled guess (`certainty`), and never INVOKES: a method a framework calls
+has no caller; calls from generated code are missing; without bytecode, types from
+libraries/JDK are not nodes and a call may point at several overloads (`candidates`).
 
 Examples
   // who calls a method (type-resolved only), with call sites
@@ -156,7 +195,9 @@ INSTRUCTIONS = (
     "snapshot from index time: when files changed since, each answer ends with a [stale graph] "
     "note naming them. Read those files directly, or call `refresh`. After editing, `impact` "
     "lists what your diff reaches and which tests cover it. `path` finds a chain of calls "
-    "from one method to another.")
+    "from one method to another. `usages` also lists who gets a class from a container "
+    "(injection, a resolver asked for a supertype, in Java and Scala) and who reaches a member "
+    "by name; a grep for the class name does not find those.")
 
 TOOLS = [
     {'name': 'schema',
@@ -189,7 +230,10 @@ TOOLS = [
                     'method: callers with the source of each call site (including calls made '
                     'through the supertype methods it overrides) and its overriders. For a type: subtypes/'
                     'implementors, and the types that depend on it with how (extends, creates, '
-                    'calls into, uses, imports). For a field: readers and writers. Give a fqn, '
+                    'calls into, uses, imports), and the injection points and resolver '
+                    'lookups that are handed it when they ask for a supertype. For a field: '
+                    'readers and writers. Reflection and injection hits carry a certainty; wide '
+                    'guesses are counted, not listed. Give a fqn, '
                     'or Type.member, or a simple name if it is unambiguous.',
      'inputSchema': {'type': 'object', 'properties': {
          'symbol': {'type': 'string'},
@@ -211,6 +255,9 @@ TOOLS = [
                                     'after. `block`: the enclosing { } block. `method`: the '
                                     'whole enclosing method. `none`: a table of file:line '
                                     'only.'},
+         'suspected': {'type': 'boolean',
+                       'description': 'Also list the wide guesses (a reflective lookup by name '
+                                      'that fits more than 5 members). Default: counted only.'},
          'limit': {'type': 'integer', 'description': 'Max rows per section (default 60).'}},
          'required': ['symbol']}},
     {'name': 'hierarchy',
@@ -1107,8 +1154,9 @@ class Tools:
                 {'t': (list(dst) + [r[0] for r in sups])[:500]})
             bc = self.meta().get('options', {}).get('bytecode')
             msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
-                   f'{"" if tests else ", test code excluded"}). The graph has no calls made '
-                   'through reflection or dependency injection'
+                   f'{"" if tests else ", test code excluded"}). Reflection and dependency '
+                   'injection are not calls in the graph (see REFLECTS, INJECTS and WIRED_TO in '
+                   '`schema`)'
                    + ('' if bc else ', and without class files it lacks some calls (often '
                                     'those inside lambdas or on the result of another call)')
                    + '. One missing call is enough to break a chain: try `path` to one of '
@@ -1384,6 +1432,42 @@ class Tools:
                     out.append(f'... more rows not shown (raise limit, now {limit})')
             return len(rows)
 
+        # Progressive disclosure: a guess shared by more than a handful of members is
+        # counted, not listed, unless asked for.
+        show_all = str(a.get('suspected') or '').lower() in ('true', '1', 'yes', 'all')
+        wide = '' if show_all else f'AND coalesce(r.fanout, 0) <= {SUSPECT_INLINE}'
+        CERT = ('  [certainty: named = the code names it as a constant; likely = one fitting '
+                'candidate; suspected = a guess from part of the name or type]')
+
+        def hidden(label):
+            if show_all:
+                return 0
+            _, rows, _ = self.db.query(
+                f'MATCH (c)-[r:REFLECTS]->(x:{label} {{fqn:$f}}) WHERE r.fanout > {SUSPECT_INLINE} '
+                "RETURN c.fqn, c.path + ':' + toString(r.line), r.fanout ORDER BY r.fanout", P)
+            if rows:
+                out.append(f'\nSuspected, not listed ({len(rows)}): a reflective lookup of this '
+                           'name on a class not known at the call; it could mean any of several '
+                           'members of that name. ' + '; '.join(
+                               f'{r[1]} (1 of {r[2]})' for r in rows[:5])
+                           + ('; ...' if len(rows) > 5 else '')
+                           + '. Pass suspected=true to list them.')
+            return len(rows)
+
+        def owner_reflected():
+            _, rows, _ = self.db.query('''
+                MATCH (t:Type)-[:DECLARES]->(x {fqn:$f}) MATCH (c)-[r:REFLECTS]->(t)
+                WHERE r.kind IN ['some member', 'members', 'handed to reflective code']
+                RETURN t.fqn, c.fqn, c.path + ':' + toString(r.line), coalesce(r.through, r.kind)
+                ORDER BY c.fqn LIMIT 6''', P)
+            if rows:
+                out.append(f'\nSuspected: the declaring type {rows[0][0]} is handed to code that '
+                           'looks its members up at run time (which member is not known): '
+                           + '; '.join(f'{r[1]} at {r[2]} ({r[3]})' for r in rows[:5])
+                           + ('; ...' if len(rows) > 5 else '')
+                           + f'. See usages of {rows[0][0]}.')
+            return len(rows)
+
         if 'Method' in labels:
             n = section('Callers', f'''
                 MATCH {M}{'<-[:OVERRIDES]-*(:Method)' if rf else ''}<-[r:INVOKES]-(c) WHERE true {tf}{af}{rf}
@@ -1440,9 +1524,39 @@ class Tools:
                 RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at LIMIT $limit''')
             section('Tested by', f'''MATCH (t:Method)-[:TESTS]->{M}
                 RETURN DISTINCT t.fqn AS test, t.path + ':' + toString(t.startLine) AS at LIMIT $limit''')
+            w = section('Reached by name (reflection, or a call passing the class and this name)', f'''
+                MATCH (c)-[r:REFLECTS]->{M} WHERE true {tf} {wide}
+                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site,
+                       coalesce(r.through, r.kind) AS how,
+                       coalesce(r.certainty, 'named') AS certainty
+                ORDER BY certainty = 'suspected', certainty = 'likely', by LIMIT $limit''', CERT)
+            w += hidden('Method') + owner_reflected()
+            w += section('Makes or registers what a container hands out', f'''
+                MATCH (t:Type)-[r:PROVIDED_BY]->{M}
+                RETURN t.fqn AS type, r.via AS via ORDER BY type LIMIT $limit''')
+            w += section('Wired into (injection points that would get this method\'s result)', f'''
+                MATCH (c)-[r:WIRED_TO]->{M} WHERE true {tf}
+                RETURN c.fqn AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at, r.via AS via,
+                       r.candidates AS candidates ORDER BY into LIMIT $limit''')
+            asks = section('Asks a container for', f'''
+                MATCH {M}-[r:INJECTS]->(t:Type)
+                RETURN t.fqn AS type, r.via AS via, r.providers AS declared_providers
+                ORDER BY type LIMIT $limit''')
             if n == 0:
-                out.append('\nNo callers found in the graph (calls through reflection, DI or '
-                           'generated code are not visible).')
+                _, annos, _ = self.db.query(
+                    'MATCH (m:Method {fqn:$f})-[:ANNOTATED_BY]->(a) RETURN collect(DISTINCT a.name)',
+                    {'f': fqn})
+                annos = annos[0][0] if annos and annos[0][0] else []
+                out.append('\nNo callers found in the graph.'
+                           + (f' It is annotated {", ".join("@" + x for x in annos[:6])}: a '
+                              'framework may call it.' if annos else '')
+                           + (' A container calls it: its arguments are injected.'
+                              if asks and labels and 'Constructor' in self.kind_of(labels).title()
+                              else '')
+                           + (' See the sections above for how it is reached.' if w else '')
+                           + ' Calls through reflection or a container are not INVOKES edges; '
+                             'they show as REFLECTS, INJECTS and WIRED_TO only where the code '
+                             'names the class or member as a constant.')
         elif 'Type' in labels:
             section('Subtypes / implementations (transitive)', '''
                 MATCH (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-+(s:Type)
@@ -1457,6 +1571,35 @@ class Tools:
                 MATCH (c)-[r:CREATES]->(t:Type {{fqn:$f}}) WHERE true {tf}
                 RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site
                 ORDER BY by LIMIT $limit''')
+            section('Injected into (asked for from a container)', f'''
+                MATCH (c)-[r:INJECTS]->(t:Type {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at,
+                       r.via AS via, r.providers AS declared_providers ORDER BY into LIMIT $limit''')
+            section('Wired in where a supertype is asked for', f'''
+                MATCH (c)-[r:WIRED_TO]->(t:Type {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS into, c.path + ':' + toString(coalesce(r.line, c.startLine)) AS at, r.via AS via,
+                       r.candidates AS candidates, r.when AS when,
+                       coalesce(r.certainty, CASE WHEN r.candidates = 1 THEN 'wired'
+                                                  ELSE 'candidate' END) AS certainty
+                ORDER BY certainty = 'suspected', certainty = 'likely', into LIMIT $limit''',
+                    '  [certainty: wired = the only declared provider; candidate = one of '
+                    'several declared; likely = nothing is declared and this is the only '
+                    'concrete subtype; suspected = one of a few subtypes]')
+            section('Provided by (declared bindings)', '''
+                MATCH (t:Type {fqn:$f})-[r:PROVIDED_BY]->(p)
+                RETURN p.fqn AS provider, coalesce(r.via, 'service-loader') AS via,
+                       p.path + ':' + toString(coalesce(r.line, p.startLine)) AS at
+                ORDER BY provider LIMIT $limit''')
+            section('Bound as the provider of', '''
+                MATCH (x:Type)-[r:PROVIDED_BY]->(t:Type {fqn:$f})
+                RETURN x.fqn AS type, coalesce(r.via, 'service-loader') AS via
+                ORDER BY type LIMIT $limit''')
+            section('Named in reflection', f'''
+                MATCH (c)-[r:REFLECTS]->(t:Type {{fqn:$f}}) WHERE true {tf}
+                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site,
+                       coalesce(r.through, r.kind) AS how,
+                       coalesce(r.certainty, 'named') AS certainty
+                ORDER BY certainty = 'suspected', certainty = 'likely', by LIMIT $limit''', CERT)
             section('Dependent modules', '''
                 MATCH (c:Type)-[:DEPENDS_ON]->(t:Type {fqn:$f}) WHERE c.artifact <> t.artifact
                 RETURN c.artifact AS module, count(c) AS types ORDER BY types DESC LIMIT $limit''')
@@ -1467,6 +1610,19 @@ class Tools:
             section('Written by', f'''MATCH (c)-[:WRITES]->(x:Field {{fqn:$f}}) WHERE true {tf}
                 RETURN c.fqn AS by, c.path + ':' + toString(c.startLine) AS at
                 ORDER BY by LIMIT $limit''')
+            section('Reached by name (reflection, or a call passing the class and this name)', f'''
+                MATCH (c)-[r:REFLECTS]->(x:Field {{fqn:$f}}) WHERE true {tf} {wide}
+                RETURN c.fqn AS by, c.path + ':' + toString(r.line) AS site,
+                       coalesce(r.through, r.kind) AS how,
+                       coalesce(r.certainty, 'named') AS certainty
+                ORDER BY certainty = 'suspected', certainty = 'likely', by LIMIT $limit''', CERT)
+            hidden('Field')
+            owner_reflected()
+            section('Set by a container', '''
+                MATCH (x:Field {fqn:$f})-[r:INJECTS]->(t:Type)
+                OPTIONAL MATCH (x)-[:WIRED_TO]->(p)
+                RETURN t.fqn AS type, r.via AS via, r.providers AS declared_providers,
+                       collect(DISTINCT p.fqn)[..5] AS wired_to LIMIT $limit''')
         return '\n'.join(out)
 
     def hierarchy(self, a):

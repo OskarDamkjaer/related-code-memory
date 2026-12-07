@@ -60,7 +60,10 @@ FINDINGS says how many.
 - **Refresh** is a full rebuild, build included. Answers come from the old
   graph, with a note, until the new one is swapped in.
 - **Memory.** The graph process holds the whole graph.
-- **Coverage.** No reflection, no dependency injection. Gradle support is checked on a small fixture only.
+- **Coverage.** Dependency injection and reflection are edges of their
+  own, where the code names the class or member in an annotation or as a
+  constant, plus a few labelled guesses. One agent question so far. Gradle
+  support is checked on a small fixture only.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user.
 

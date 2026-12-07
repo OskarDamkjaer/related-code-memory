@@ -80,8 +80,10 @@ tree at index time.
 - Java with Maven or Gradle is the tested case. Kotlin and Scala work
   only as far as their build succeeds. Gradle is supported but barely
   tried.
-- No reflection and no dependency injection: a call made through either is
-  not in the graph.
+- A call made through reflection or dependency injection is not a call in
+  the graph. Injection points, bindings and reflection with constant names
+  are edges of their own, best effort; `usages` lists them with a
+  certainty.
 - The graph process holds the whole graph in memory: gigabytes for a very
   large repository.
 - It is an idea-stage prototype, tried by one person on a few open-source

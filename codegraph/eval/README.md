@@ -28,6 +28,8 @@ written down before the runs (`tasks.json`, `truth/`).
 | `truth3.py` | ground truth for B1-B5 from bytecode only; also checks a call chain an agent gave for B5 → `truth/truth3.json` |
 | `truth/Q5_rubric.md` | the rubric the judge uses for Q5 |
 | `bytecode.py` | graph accuracy: recall and precision of types, methods, fields, inheritance, calls and field access against `javap` output |
+| `wiring_report.py` | dependency injection and reflection out of the class files of a built checkout, without a graph: reflection call sites with constant arguments, injection points by number of providers, samples |
+| `wiring_vs_grep.py` | for every `REFLECTS` and `WIRED_TO` edge of an indexed repository: whether the using file contains the target's name, and in how many source files that name occurs |
 | `semanticdb.py` | Scala: references from scalac's SemanticDB files for one module, compared with the graph's call and read edges there |
 | `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |

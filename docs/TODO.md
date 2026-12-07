@@ -111,3 +111,51 @@ per overload"), on the assumption that class files are there. Left:
   `arity`, so `args` on `usages` counts more than the call writes; a
   graph indexed before the split has no `sig`, and `path` and `impact`
   find nothing in it until it is re-indexed.
+
+## 5. Injection and reflection edges: getting the agent to ask
+
+Cost: one session.
+
+What we know: `INJECTS`, `WIRED_TO`, `PROVIDED_BY` and `REFLECTS` are in the
+graph since 2026-12-07, with a `certainty` on guesses (FINDINGS,
+"Dependency injection and reflection" and "Guesses, and a comparison with
+grep"). A grep for a provider's name misses its users (the using file names
+it in 9% of cases on neo4j, one run). On one question an agent found 5 of 7
+sites with grep and did not call the graph, also after the tool
+descriptions were changed; with one sentence in the prompt it called
+`usages` and had all 7 in less time. The edges are not `INVOKES`, so `path`
+stops at a container.
+
+Open:
+
+- Adoption is the same problem as in "Trial: prefer codegraph": the answer
+  is there and is not asked for. Try the instruction line from ONBOARDING
+  step 7 with a sentence on containers, and the PreToolUse hint on a grep
+  for a class name that has `WIRED_TO` edges.
+- More than one question. Candidates: "what runs when this endpoint is
+  called" on spring-petclinic-rest; a rename of a member reached only
+  through `getMethod` on a class loaded by name
+  (`SLF4JLogBridge.setInstantiationContext` in neo4j); a constructor
+  change in the only implementation of an injected interface.
+- Whether an agent reads `suspected` as "look here too" or as noise, and
+  whether 5 is the right number to list. No run has shown a guess to an
+  agent yet.
+- Whether `path` should cross `WIRED_TO` (a chain through an injected
+  interface with one provider is what the agent is after).
+- The grep comparison counted words. A grep for the quoted string is
+  narrower; measure that before claiming precision for `REFLECTS`.
+- The rules go by name (`getInstance`, `bind`, `Provider`). A repository
+  with other words for the same thing gets nothing; a small per-repository
+  list in `.codegraph/` would cover that.
+- Edges name methods, not descriptors, so they sit on every overload. The
+  class files have the descriptor of an injected constructor; passing it
+  through to the split would put the edge on one.
+- A reflective call with nothing constant leaves no trace. A mark on the
+  method needs a node property; the wiring pass only adds relationships.
+- Libraries that do the reflection (Jackson, JPA, bean validation): a
+  class handed to `ObjectMapper.readValue(..., X.class)` has its fields set
+  by name. A short list of such calls would give `handed to reflective
+  code` edges; not tried.
+
+First step: the hook hint and the instruction sentence, then the three
+questions, one run each with and without.

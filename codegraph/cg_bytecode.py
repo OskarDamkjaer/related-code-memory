@@ -32,7 +32,207 @@ RE_LINE = re.compile(r'^\s+line (\d+): (\d+)$')
 RE_ENCL = re.compile(r'^EnclosingMethod: \S+\s+// (\S+)$')
 RE_ANON = re.compile(r'\$\d')
 RE_INLINED = re.compile(r'^\s+\d+\s+\d+\s+\d+\s+\$i\$f\$(\S+)\s')
-PARSER_VERSION = 6
+PARSER_VERSION = 8
+
+# annotations and constant call arguments (for dependency injection and reflection)
+RE_INSN = re.compile(r'^\s+(\d+): ([a-z]\w*)(?:\s+(.*))?$')
+RE_LOCAL = re.compile(r'^\s+(\d+)\s+(\d+)\s+(\d+)\s+\S+\s+L([^;<]+);$')
+RE_ANNO_ENTRY = re.compile(r'^\d+: #\d+\(.*\)$')
+RE_ANNO_PARAM = re.compile(r'^parameter (\d+):$')
+RE_NAMELIKE = re.compile(r'^[\w$.\-/:]{1,200}$')
+ANNO_SECTIONS = {'RuntimeVisibleAnnotations:': 0, 'RuntimeInvisibleAnnotations:': 0,
+                 'RuntimeVisibleParameterAnnotations:': 1,
+                 'RuntimeInvisibleParameterAnnotations:': 1}
+ANNO_NOISE = ('kotlin.Metadata', 'scala.reflect.ScalaSignature', 'scala.reflect.ScalaLongSignature',
+              'kotlin.jvm.internal.SourceDebugExtension', 'kotlin.coroutines.jvm.internal.DebugMetadata')
+# calls that hand an object to a container: the argument's static type is kept
+TYPED_ARG_CALLS = {'satisfyDependency', 'satisfyDependencies', 'toInstance', 'registerSingleton',
+                   'bindInstance', 'registerInstance', 'registerComponent'}
+PRIM_BOX = {'Void': 'void', 'Integer': 'int', 'Long': 'long', 'Boolean': 'boolean',
+            'Byte': 'byte', 'Character': 'char', 'Short': 'short', 'Float': 'float',
+            'Double': 'double'}
+
+
+def _stack_ops():
+    """mnemonic -> (values popped, values pushed) for the instructions that need no
+    special handling. Values, not words: a long is one value."""
+    t = {}
+    for op in ('aconst_null bipush sipush jsr').split():
+        t[op] = (0, 1)
+    for p in 'ilfda':
+        for op in [p + 'load'] + [f'{p}load_{i}' for i in range(4)]:
+            if p != 'a':                       # aload: see const_args
+                t[op] = (0, 1)
+        for op in [p + 'store'] + [f'{p}store_{i}' for i in range(4)]:
+            t[op] = (1, 0)
+    for op in ('iconst_m1 iconst_0 iconst_1 iconst_2 iconst_3 iconst_4 iconst_5 lconst_0 '
+               'lconst_1 fconst_0 fconst_1 fconst_2 dconst_0 dconst_1').split():
+        t[op] = (0, 1)
+    for p in 'ilfdabcs':
+        t[p + 'aload'] = (2, 1)
+        t[p + 'astore'] = (3, 0)
+    for p in 'ilfd':
+        for op in ('add', 'sub', 'mul', 'div', 'rem'):
+            t[p + op] = (2, 1)
+        t[p + 'neg'] = (1, 1)
+    for p in 'il':
+        for op in ('and', 'or', 'xor', 'shl', 'shr', 'ushr'):
+            t[p + op] = (2, 1)
+    for op in 'lcmp fcmpl fcmpg dcmpl dcmpg'.split():
+        t[op] = (2, 1)
+    for a in 'ilfd':
+        for b in 'ilfdbcs':
+            t[f'{a}2{b}'] = (1, 1)
+    for op in 'instanceof arraylength newarray'.split():
+        t[op] = (1, 1)
+    for op in ('ifeq ifne iflt ifge ifgt ifle ifnull ifnonnull tableswitch lookupswitch '
+               'monitorenter monitorexit pop pop2 putstatic').split():
+        t[op] = (1, 0)
+    for op in ('if_icmpeq if_icmpne if_icmplt if_icmpge if_icmpgt if_icmple if_acmpeq '
+               'if_acmpne putfield').split():
+        t[op] = (2, 0)
+    for op in 'nop iinc ret wide'.split():
+        t[op] = (0, 0)
+    del t['aastore']                   # handled where arrays are tracked
+    return t
+
+
+STACK_OPS = _stack_ops()
+STACK_RESET = {'goto', 'goto_w', 'return', 'ireturn', 'lreturn', 'freturn', 'dreturn',
+               'areturn', 'athrow', 'dup_x2', 'dup2', 'dup2_x1', 'dup2_x2'}
+
+
+@lru_cache(maxsize=1 << 16)
+def arg_count(desc):
+    """(number of parameters, returns a value) of a method descriptor."""
+    n, i = 0, 1
+    while i < len(desc) and desc[i] != ')':
+        while desc[i] == '[':
+            i += 1
+        i = desc.index(';', i) + 1 if desc[i] == 'L' else i + 1
+        n += 1
+    return n, not desc.endswith(')V')
+
+
+def const_args(insns, ncalls, lvt=()):
+    """Class literals and name-like string constants that reach a call as receiver or
+    argument: [[index into the method's calls, position, kind, value]]. Position -1 is
+    the receiver. Kind 'c' is a class literal, 's' a string, 'a' an array built in place
+    (value: its class literals, None for other elements; what a varargs call passes).
+    For the calls in TYPED_ARG_CALLS, which hand an object to a container, also kind 't':
+    the static type of the argument where the code shows it (a `new`, a field, a call's
+    return type, a cast, a local variable when the class file has their table).
+    One linear pass with a stack of values; the stack is forgotten at jumps, so a
+    constant chosen by a conditional is not seen."""
+    out, stack, call_i = [], [], -1
+    pop = lambda: stack.pop() if stack else None
+
+    def static_type(a):
+        if a[0] == 't':
+            return a[1]
+        for start, length, slot, t in lvt:
+            if slot == a[1] and start <= a[2] < start + length:
+                return t
+        return None
+    for pc, op, rest in insns:
+        eff = STACK_OPS.get(op)
+        if op[0] == 'a' and op.startswith('aload'):
+            stack.append(('v', int(op[6:] if op[5:6] == '_' else rest or 0), pc) if lvt else None)
+        elif eff is not None:
+            for _ in range(eff[0]):
+                pop()
+            if eff[1]:
+                stack.append(None)
+        elif op.startswith('ldc'):
+            v, _, c = (rest or '').partition('// ')
+            if c.startswith('String '):
+                c = c[7:]
+                stack.append(('s', c) if RE_NAMELIKE.match(c) else None)
+            elif c.startswith('class '):
+                c = c[6:].strip('"')
+                stack.append(('c', c.replace('/', '.')) if not c.startswith('[') else None)
+            else:
+                stack.append(None)
+        elif op.startswith('invoke'):
+            c = (rest or '').partition('// ')[2]
+            dyn = op == 'invokedynamic'
+            if not dyn:
+                call_i += 1
+            n, ret = arg_count(c[c.rfind(':(') + 1:])
+            args = [pop() for _ in range(n)][::-1]
+            if op not in ('invokestatic', 'invokedynamic'):
+                args.insert(0, pop())
+                first = -1
+            else:
+                first = 0
+            if not dyn and call_i < ncalls:
+                typed = None
+                for k, a in enumerate(args):
+                    if a is None:
+                        continue
+                    if a[0] in 'atv' and typed is None:
+                        typed = c[:c.rfind(':(')].rpartition('.')[2].strip('"') in TYPED_ARG_CALLS
+                    if a[0] == 'a':
+                        lits = [e[1] if e is not None and e[0] == 'c' else None for e in a[1]]
+                        if any(lits):
+                            out.append([call_i, first + k, 'a', lits])
+                        for e in a[1] if typed else ():
+                            t = static_type(e) if e is not None and e[0] in 'tv' else None
+                            if t:
+                                out.append([call_i, first + k, 't', t])
+                    elif a[0] in 'tv':
+                        t = static_type(a) if typed and k + first >= 0 else None
+                        if t:
+                            out.append([call_i, first + k, 't', t])
+                    else:
+                        out.append([call_i, first + k, a[0], a[1]])
+            if ret:
+                stack.append(('t', c[c.rfind(')L') + 2:-1].replace('/', '.'))
+                             if c.endswith(';') and ')L' in c else None)
+        elif op == 'dup':
+            stack.append(stack[-1] if stack else None)
+        elif op == 'new' or op == 'checkcast':
+            if op[0] == 'c':
+                pop()
+            c = (rest or '').partition('// class ')[2].strip('"')
+            stack.append(('t', c.replace('/', '.')) if c and c[0] != '[' else None)
+        elif op == 'getfield':
+            pop()
+            c = (rest or '').rpartition(':L')[2]
+            stack.append(('t', c[:-1].replace('/', '.')) if c.endswith(';') and ':L' in rest
+                         else None)
+        elif op == 'anewarray':
+            pop()
+            stack.append(('a', []))
+        elif op == 'aastore':
+            v, _, arr = pop(), pop(), pop()
+            if arr is not None and arr[0] == 'a':
+                arr[1].append(v)
+        elif op == 'getstatic':
+            c = (rest or '').partition('// Field ')[2]
+            if c.startswith('java/lang/') and c.endswith('.TYPE:Ljava/lang/Class;'):
+                stack.append(('c', PRIM_BOX.get(c[10:c.index('.')], 'void')))
+            elif c.endswith(';') and ':L' in c:
+                stack.append(('t', c.rpartition(':L')[2][:-1].replace('/', '.')))
+            else:
+                stack.append(None)
+        elif op == 'swap':
+            if len(stack) > 1:
+                stack[-1], stack[-2] = stack[-2], stack[-1]
+            else:
+                del stack[:]
+        elif op == 'dup_x1':
+            if len(stack) > 1:
+                stack.insert(-2, stack[-1])
+            else:
+                del stack[:]
+        elif op == 'multianewarray':
+            for _ in range(int((rest or '1').split(',')[1].split()[0]) if ',' in (rest or '') else 1):
+                pop()
+            stack.append(None)
+        elif op in STACK_RESET:
+            del stack[:]
+    return out
 
 # compiler plumbing nobody asks about
 NOISE = ('kotlin.jvm.internal.', 'scala.runtime.', 'kotlin.coroutines.jvm.internal.',
@@ -172,6 +372,33 @@ def _finish(meth):
     meth['calls'] = [[r, line(pc)] for pc, r in meth['calls']]
     meth['fields'] = [[op, r, line(pc)] for pc, op, r in meth['fields']]
     meth['line'] = table[0][1] if table else 0
+    insns, lvt = meth.pop('_insns', None), meth.pop('_lvt', ())
+    hasconst, typed = meth.pop('_hasconst', False), meth.pop('_typed', False)
+    if insns and (hasconst or typed):
+        consts = const_args(insns, len(meth['calls']), lvt)
+        if consts:
+            meth['consts'] = consts
+    if 'sig' in meth and not (meth['name'] == '<init>' or 'annos' in meth or 'pannos' in meth):
+        del meth['sig']
+
+
+def _anno(actx, text):
+    """One annotation read: store [name, members as text] on its class, field or method."""
+    per_param, tgt, name = actx[0], actx[1], actx[3]
+    actx[2], actx[5] = 0, []
+    if name in ANNO_NOISE:
+        return
+    a = [name, text[:400]]
+    if '_field' in tgt:
+        f = tgt['_cls'].setdefault('fannos', {}).setdefault(
+            tgt['_field'], [tgt['desc'], tgt.get('sig', ''), []])
+        if not f[1] and tgt.get('sig'):
+            f[1] = tgt['sig']
+        f[2].append(a)
+    elif per_param:
+        tgt.setdefault('pannos', {}).setdefault(actx[6], []).append(a)
+    else:
+        tgt.setdefault('annos', []).append(a)
 
 
 def javap(classpath, names):
@@ -184,12 +411,57 @@ def javap(classpath, names):
         cur = meth = None
         last_decl = src = ''
         want_flags = False
+        member = None      # what an annotation section belongs to: the class, a field, a method
+        actx = None        # inside an annotation section: [per parameter, list or dict, state, text]
         for line in p.stdout:
             line = line.rstrip('\n')
+            if actx is not None:
+                s = line.strip()
+                if actx[2] == 2:                       # members of name( ... )
+                    if s == ')' and len(line) - len(s) == actx[4]:
+                        _anno(actx, ' '.join(actx[5]))
+                    elif len(actx[5]) < 20:
+                        actx[5].append(s[:200])
+                    continue
+                if actx[2] == 1:                       # the line after "0: #12(...)": the name
+                    if s.endswith('('):
+                        actx[2:6] = [2, s[:-1], len(line) - len(s), []]
+                    else:
+                        actx[3] = s
+                        _anno(actx, '')
+                    continue
+                if RE_ANNO_ENTRY.match(s):
+                    actx[2] = 1
+                    continue
+                m = RE_ANNO_PARAM.match(s) if actx[0] else None
+                if m:
+                    actx[6] = int(m.group(1))
+                    continue
+                actx = None
+            if cur is not None and line.endswith('Annotations:'):
+                per_param = ANNO_SECTIONS.get(line.strip())
+                if per_param is not None:
+                    tgt = cur if line[0] != ' ' else member
+                    if tgt is not None:
+                        actx = [per_param, tgt, 0, '', 0, [], 0]
+                    continue
             if line.startswith('  Compiled from "'):
                 src = line.split('"')[1]
                 continue
             if line and line[0] not in ' {}':
+                if cur is not None and line.startswith('Signature: #'):
+                    # generic supertypes, kept when one has a type argument (Provider<Foo>)
+                    sig = line.partition('// ')[2]
+                    if sig.startswith('<'):
+                        depth = 0
+                        for k, ch in enumerate(sig):
+                            depth += (ch == '<') - (ch == '>')
+                            if depth == 0:
+                                sig = sig[k + 1:]
+                                break
+                    if '<' in sig:
+                        cur['sig'] = sig
+                    continue
                 if line.startswith(('Classfile', 'Constant pool', 'SourceFile', 'InnerClasses',
                                     'BootstrapMethods', 'NestMembers', 'NestHost', 'Record',
                                     'RuntimeVisible', 'RuntimeInvisible', 'Signature',
@@ -210,6 +482,7 @@ def javap(classpath, names):
                            'methods': {}, 'fields': [], 'pool': [], 'flags': ''}
                     classes[cur['name']] = cur
                     meth, src, want_flags = None, '', True
+                    member = None
                 continue
             if cur is None:
                 continue
@@ -240,10 +513,17 @@ def javap(classpath, names):
                         if name == cur['name']:
                             name = '<init>'
                     meth = {'name': name, 'desc': desc, 'flags': '', 'calls': [], 'fields': [],
-                            '_lines': []}
+                            '_lines': [], '_insns': []}
                     cur['methods'].setdefault(name, []).append(meth)
+                    member = meth
                 else:
-                    cur['fields'].append(d.rstrip(';').split('=')[0].split()[-1])
+                    fname = d.rstrip(';').split('=')[0].split()[-1]
+                    cur['fields'].append(fname)
+                    # kept only if an annotation follows: [descriptor, generic signature, annotations]
+                    member = {'_field': fname, 'desc': desc, '_cls': cur}
+                continue
+            if line.startswith('    Signature: #') and member is not None:
+                member['sig'] = line.partition('// ')[2]
                 continue
             if line.startswith('    ConstantValue: ') and meth is None and cur['fields']:
                 # a compile-time constant: javac copies its value into every reader, so
@@ -255,18 +535,35 @@ def javap(classpath, names):
                     if not meth['flags']:
                         meth['flags'] = line[11:]
                     continue
-                m = RE_INVOKE.match(line)
+                m = RE_INSN.match(line)
                 if m:
-                    meth['calls'].append((int(m.group(1)), m.group(2)))
-                    continue
-                m = RE_FIELD.match(line)
-                if m:
-                    meth['fields'].append((int(m.group(1)), m.group(2), m.group(3)))
+                    op = m.group(2)
+                    meth['_insns'].append((int(m.group(1)), op, m.group(3)))
+                    if op[0] == 'l' and op.startswith('ldc'):
+                        meth['_hasconst'] = True
+                    elif op[0] == 'i' and op.startswith('invoke'):
+                        m = RE_INVOKE.match(line)
+                        if m:
+                            ref = m.group(2)
+                            meth['calls'].append((int(m.group(1)), ref))
+                            if ref[:ref.find(':')].rpartition('.')[2] in TYPED_ARG_CALLS:
+                                meth['_typed'] = True
+                    elif op in ('getfield', 'putfield', 'getstatic', 'putstatic'):
+                        m = RE_FIELD.match(line)
+                        if m:
+                            meth['fields'].append((int(m.group(1)), m.group(2), m.group(3)))
                     continue
                 m = RE_LINE.match(line)
                 if m:
                     meth['_lines'].append((int(m.group(2)), int(m.group(1))))
                     continue
+                if meth.get('_typed') and line.endswith(';'):
+                    m = RE_LOCAL.match(line)           # a row of the LocalVariableTable
+                    if m:
+                        meth.setdefault('_lvt', []).append(
+                            (int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                             m.group(4).replace('/', '.')))
+                        continue
                 if '$i$f$' in line:
                     m = RE_INLINED.match(line)
                     if m:
@@ -1310,6 +1607,10 @@ def merge(ex, classes):
             st['bytecode_jdk_supertype_edges' if n.startswith(('java.', 'javax.', 'jdk.'))
                else 'bytecode_library_supertype_edges'] += 1
             todo.append(s)
+    # for cg_wiring, which adds edges for injection and reflection out of the same classes
+    ex.bytecode_lookup = {'node_of': node_of, 'methods_of': methods_of, 'fields_of': fields_of,
+                          'caller_node': caller_node, 'member_node': member_node,
+                          'find_member': find_member, 'ext_type': ext_type, 'is_stale': is_stale}
     ex.bytecode = {'overloads': {k: sorted(v) for k, v in overloads.items()},
                    'decl_lines': dict(decl_lines),
                    'props': props,
