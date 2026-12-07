@@ -4,6 +4,12 @@ Ideas that are large, or that nothing asks for yet. Parked on 2026-12-07.
 Each says what we know, a first step and what would bring it back. Open
 work is in [TODO.md](TODO.md).
 
+Speed comes later. For trials a long index is fine: it runs once, the index
+is reused while people work, and answers name the files where the graph is
+unsure so agents grep there (OVERVIEW, "The stance for trials"). Faster
+indexing, cheaper rebuilds and delta refresh (the first two sections) come
+back when trial users say rebuilds are in the way.
+
 ## Delta refresh
 
 Every refresh is a full rebuild: 85 s on neo4j from an unchanged index,

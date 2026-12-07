@@ -194,7 +194,7 @@ gets what source parsing cannot give and grep cannot find:
   macro or an inlined call), `inlined` (a read of a compile-time constant,
   which the compiler copies into the reader). Calls that were matched by method name alone and
   that the compiler does not have are left out of the graph. On neo4j, calls
-  from compiled Java go from 94% to 100% of what the compiler emitted.
+  from compiled Java go from 96% to 100% of what the compiler emitted.
 - **The JDK and libraries.** `(:Type:External)` and `(:Method:External)` nodes
   for what your code extends, implements, calls or instantiates. "Which of our
   methods can reach `FileChannel.force`", "who implements
@@ -266,14 +266,16 @@ All optional.
 
 ## Known limits
 
-- Checked against bytecode for the Java part of neo4j: inheritance is
-  essentially exact, `INVOKES` has about 94% of the calls at 96 to 98%
-  precision, `READS`/`WRITES` about 80% at 90% or better. Details in FINDINGS.md.
+- From source alone, checked against the class files (one run each):
+  on neo4j's Java, inheritance is essentially exact, `INVOKES` has 96.1% of
+  the calls at 99.5% precision, reads 95% at 98%, writes 97% at 99%; on
+  commons-lang, calls 98.6% at 97.0%. With class files the graph has the
+  compiler's calls. Details in FINDINGS.md.
 - `INVOKES.strategy` says how a call was resolved: `lsp_*` is type-resolved
   (99% right), `suffix_match` is a name guess (30 to 60% right).
 - Overloaded methods are one `:Method` node; calls to any overload point at it
   (with bytecode, `overloads` tells them apart).
-- Kotlin and Scala need bytecode. From source alone the graph has about half
+- Kotlin and Scala need class files (`index` requires them). From source alone the graph has about half
   of the Kotlin calls (ktor: 52% found, 71% right) and about 53% of the Scala
   calls (neo4j's Cypher code; matched by name or a declared receiver type,
   plus `apply`/`unapply` for `Foo(...)`); Scala supertypes are 68% found, the rest mostly traits the
