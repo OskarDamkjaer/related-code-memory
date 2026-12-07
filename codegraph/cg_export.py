@@ -396,6 +396,11 @@ class Exporter:
             by_qn[qn] = nid
         self.by_qn = by_qn
         for nid, (label, name, qn, path, sl, el, p) in self.nodes.items():
+            fi = self.files.get(path)
+            if fi is None or not fi.lang:
+                # the indexer also parses XML, YAML, scripts: a pom.xml element comes
+                # back as a Class. Only JVM source files declare types and members here.
+                continue
             if label in TYPE_LABELS:
                 self.kind[nid] = 'type'
             elif label in ('Method', 'Function'):
@@ -404,7 +409,6 @@ class Exporter:
                 self.kind[nid] = 'field'
             else:
                 continue
-            fi = self.files.get(path)
             local = None
             if fi is not None and fi.lang:
                 if qn == fi.modqn:

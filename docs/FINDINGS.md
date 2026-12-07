@@ -1,26 +1,32 @@
 # Findings: a code graph in Relate
 
-What was built and measured against [VISION.md](VISION.md), ordered by topic.
+What was built and measured against [VISION.md](VISION.md), ordered by topic. Sections carry the date they were measured; later
+sections in a topic supersede earlier ones.
 The tool is in [`codegraph/`](../codegraph/), the evaluation harness and all
 raw results in [`codegraph/eval/`](../codegraph/eval/README.md). Where a
 number changed over the rounds, the earlier value is kept and marked as such.
 
 ## Summary
 
-- Relate holds neo4j/neo4j (13k files, 71k commits) as 380k nodes and 2.7M
-  relationships, built in about 2 minutes and queried in milliseconds.
-- Java from source, against the compiler on neo4j: inheritance 99.7% found at
-  100% right, calls 94.5% at 98%, field reads 94% at 95%, writes 90% at 99%.
-  With class files merged in, calls are the compiler's.
-- Kotlin and Scala from source: half of the calls or fewer, many of them
-  wrong for Scala. With class files, 94 to 99% of compiled calls map to source.
-- With a shell, agents answered as well without the graph as with it, on
-  three models. The graph bought speed and cost on some questions, not
-  correctness. On code changes agents did not call it at all.
-- Without a shell, codegraph led on every model, by the two questions about
-  git history, which only its graph holds.
-- Agents do not reach for the graph unprompted; `codegraph install` now
-  writes instructions into CLAUDE.md. That was only smoke-tested.
+Short, and without numbers that the sections below would overtake. Follow
+the section names for the measurements.
+
+- Relate holds a repository the size of neo4j/neo4j comfortably: built in
+  minutes, queried in milliseconds ("Speed and size", "Rebuild speed").
+- With class files the graph's calls are the compiler's. Java from source
+  alone is close to complete on two projects; Kotlin and Scala from source
+  have about half of their calls ("Graph accuracy").
+- On questions, agents with a shell answered as well without the graph as
+  with it, on three models; the graph bought speed and cost on some
+  questions. Without a shell, the graph led, by the questions about git
+  history ("What helps: the agent evaluation").
+- On code changes, agents solved the tasks tried with grep, with or
+  without the graph ("Bench: add a parameter").
+- Agents do not reach for the graph unprompted. One instruction line makes
+  them use it on some tasks, if it reaches them ("Trial: prefer
+  codegraph").
+- Since 2026-12-07 a build is required, and answers say where they rest on
+  stale or source-only files ("A build is required").
 
 ## What was built
 
@@ -1073,6 +1079,139 @@ So `path` is not what makes these questions cheap; a complete graph is. What
 `path` adds is on the incomplete graph: it says where the chain stops instead
 of returning nothing.
 
+### Bench: add a parameter (2026-12-07)
+
+`codegraph/eval/bench.py` and `bench_tasks.json`: a signature change at
+neo4j HEAD whose callers mostly never name the type, run once per setup in a
+built checkout that is reset between runs, scored by `mvn -o test-compile`
+of the touched modules (errors about the method, and how many of the files
+the compiler says must change were changed). Setups: `baseline` (built-in
+tools) and `hook` (codegraph MCP plus the post-edit hook). Sonnet, one run
+each.
+
+| task | grep hits / real calls | setup | time | cost | files right | compiles |
+|---|---|---|---|---|---|---|
+| QS1 `QuerySubscription.cancel()` | 57 / 16 | baseline | 43 s | $0.26 | 26/26 | yes |
+| | | hook | 86 s | $0.24 | 26/26 | yes |
+| TO1 `TransactionOwner.memoryTracker()` | 287 / 47 | baseline | 26 s | $0.10 | 33/33 | yes |
+| | | hook | 23 s | $0.07 | 33/33 | no, 1 method reference missed |
+
+Grep was enough on both: the agents grep the method name, filter by the
+surrounding types, and edit with `sed`. The hook fired (on Bash edits too)
+and listed the overrides; it did not change the outcome. One graph query
+in four runs. A failing module hides errors in the modules after it, so the
+compile score undercounts; the "files right" column covers that. Building
+with `failOnError=false` leaves incomplete class files behind: rebuild the
+modules before indexing again. Harder task shapes are parked.
+
+### Trial: "prefer codegraph" in the instructions (2026-12-07)
+
+The two bench tasks (FINDINGS, "Bench: add a parameter"), three Sonnet runs
+per arm. `baseline`: built-in tools. `steer`: codegraph MCP, the post-edit
+hook, and the line colleagues would put in CLAUDE.md: "Prefer using
+codegraph over grep, awk, etc for code exploration." (`bench.py`, results
+in `codegraph/eval/results/trial-steer/`). Medians of three runs:
+
+| task | arm | time | cost | graph calls per run | right files | compiles |
+|---|---|---|---|---|---|---|
+| QS1 `cancel()` | baseline | 51 s | $0.20 | 0, 0, 0 | 26/26 every run | 3/3 |
+| | steer | 69 s | $0.14 | 2, 2, 2 | 26/26 every run | 3/3 |
+| TO1 `memoryTracker()` | baseline | 22 s | $0.08 | 0, 0, 0 | 34/34 once | 1/3 |
+| | steer | 25 s | $0.09 | 0, 0, 0 | 34/34 once | 1/3 |
+
+- With the line, the agent used the graph on QS1 every time (`usages`,
+  then `hierarchy`) and never on TO1, where it went straight to grep.
+- QS1: steer was slower (69 s against 51 s) and cheaper ($0.14 against
+  $0.20; the spread within an arm is $0.10 to $0.28). TO1: no difference.
+  Correctness was the same in every pair.
+- TO1 fails 2 times in 3 in both arms on the same site: a method reference
+  `Connection::memoryTracker`. The graph has it (`REFERENCES`, which
+  `usages` returns), but no TO1 run asked the graph. The bench's truth list
+  first came from `INVOKES` only and missed it; it now includes
+  `REFERENCES`.
+- The instruction must reach the agent. Written into the checkout's
+  CLAUDE.md, a `claude -p` started inside a Claude Code session did not
+  load it, and those runs (kept as `steer-noprompt`) used the graph in 2 of
+  6. The rerun gives it with `--append-system-prompt`. Worth checking in
+  onboarding that a colleague's CLAUDE.md line is actually seen.
+
+Reading: the line makes the agent use the graph some of the time, at about
+the same cost and correctness, on tasks grep already solves. It does not
+show that the graph helps on these tasks; it shows that it does not get in
+the way. Three runs per arm.
+
+### Post-edit hook: off by default, 10x faster (2026-12-07)
+
+Why the steer arm was slower on QS1 in the trial above: after the agent's
+one `sed` over 26 files, the hook ran 28 to 30 s, Claude Code's hook
+timeout, and in 4 of 6 runs was killed with nothing said. The graph calls
+themselves took about 5 s per run. The model time of the steer runs was
+lower than baseline's (27 to 34 s against 37 to 47 s).
+
+- Cause: the callers query, `(c)-[r:INVOKES]->(t)-[:OVERRIDES]->*(m {fqn})`,
+  is planned from the callers side: 1.4 s per method. Written outward from
+  the method, `(m {fqn})<-[:OVERRIDES]-*(t)<-[r:INVOKES]-(c)`, it takes
+  76 ms with the same rows. The same for the anonymous-subclass query. On
+  the QS1 edit the hook went from 33 s to 3.5 s with byte-identical output.
+  `usages` in the MCP server had the same pattern (5.2 s in the trial) and
+  got the same rewrite.
+- A time budget (`CODEGRAPH_HOOK_BUDGET_S`, default 10 s): past it the hook
+  names the changed files it did not check and points to `usages`, instead
+  of being killed.
+- Off by default for trials: `install` writes it only with `--hook` (as
+  before); the docs no longer present it as part of the setup. Kept because
+  it is the one thing seen to change an edit's outcome unprompted (FINDINGS,
+  "Post-edit hook").
+
+The trial's timing comparison is not rerun with the fix.
+
+### Semantic entry points, first try (2026-12-07)
+
+Question: does an embedding model find the right symbol for a vague question
+where name search does not? commons-lang at HEAD, source only, 3,474 Method
+and Type nodes under `src/main`. Each is embedded as its split name, its
+class name and the first 400 characters of its doc comment summary (no
+bodies). 18 questions with one known answer each, worded without the
+answer's name words ("glue array elements together with a delimiter
+between them" for `StringUtils.join`). One run; the questions are mine, so
+they lean towards what javadoc says. Script: `codegraph/eval/graphrag.py`.
+
+| method | hit@1 | hit@10 | hit@50 | MRR |
+|---|---|---|---|---|
+| full-text `code_names` (what agents get now) | 1 | 8 | 12 | 0.13 |
+| BM25 over the same text | 2 | 7 | 12 | 0.23 |
+| averaged word vectors (spaCy md) | 0 | 1 | 3 | 0.02 |
+| BGE-small-en-v1.5 (33M parameters) | 5 | 12 | 17 | 0.39 |
+| BM25 and BGE fused (RRF) | 3 | 10 | 17 | 0.34 |
+| jina-embeddings-v2-base-code (137M) | 7 | 16 | 17 | 0.53 |
+| BM25 and Jina fused (RRF) | 6 | 13 | 17 | 0.46 |
+
+- A sentence model helps, a code model more: Jina has 16 of 18 in the top
+  10, BGE 12, full-text 8. Both have 17 of 18 in the top 50 against 12. Of the 6 questions full-text missed
+  entirely, Jina put 5 in its top 7; `abbreviate` was not in any method's
+  top 50.
+- Word vectors are useless here: they match "long" and "short" to the
+  numeric conversion methods.
+- Fusing with BM25 made both models worse than vectors alone on this set.
+- Graph expansion: from the top 5 of the fused list (BGE / Jina), the
+  answer was in the 5 seeds for 9 / 10 questions and within one INVOKES,
+  DECLARES or OVERRIDES hop for 12 / 12; the median context was 18 / 19
+  nodes. Not measured from the vector list alone, which would be better. The hop mostly helps by going
+  from a class to its methods.
+- Cost: embedding the 3,474 symbols took 523 s with BGE and 253 s with
+  Jina on 4 CPU cores (one run each; why the larger model was faster is not
+  checked). neo4j has
+  far more symbols, so a full embed would be hours on this machine; it would
+  need caching by content hash and a delta on refresh.
+- The `SEMANTICALLY_RELATED` and `SIMILAR_TO` edges the indexer already
+  makes are token similarity between symbols (`byteToBinary` and
+  `shortToBinary`), not something a question can be matched against.
+- Network: the model downloads need `huggingface.co`, `us.aws.cdn.hf.co`
+  and `cas-bridge.xethub-eu.hf.co` allowed (now in the environment) and `HF_HUB_DISABLE_XET=1`.
+
+Not tested: whether an agent would use it, or whether it beats an agent
+that just reformulates its grep a few times.
+
 ## Graph accuracy
 
 ### Java from source, against bytecode
@@ -1917,6 +2056,182 @@ already lists these edges last, marked `name-match`. Kept: a reader can skip
 a marked guess, but cannot get back a missing caller.
 
 
+### Two classes with one FQN (2026-12-07)
+
+neo4j has two `org.neo4j.importer.ImportCommandTest` classes. The merge took
+the type node with the lowest node id for a class name, and node ids change
+between full indexes, so the class file landed on either type: Java calls
+without a caller node were 141 in one run and 663 in the next.
+
+Now, when two types share a name, the merge takes the one whose source path
+shares the most leading directories with the class file's output directory,
+then the smallest path. Checked on a two-module fixture (same `p.T` in `a/`
+and `b/`): with only `a/target/classes` the compiled edges go to `a`'s type,
+with only `b/target/classes` to `b`'s. On neo4j, two full indexes: Java
+calls without a caller node 125 and 125. Still open: only the first class file of a name is read, so
+the second module's type keeps source edges only.
+
+### JDK seed: java.net.http (2026-12-07)
+
+`HttpClient`, its builder, `HttpRequest`, its builder and `HttpResponse`
+are now in the indexer's JDK seed (`java_stdlib_data.c`). On neo4j,
+`HttpResponse.body()` alone was 132 missed calls. Checked on a fixture with
+a project method also named `body()`: the old indexer drew a source call
+from `r.body()` to it, the new one draws none. Not measured on neo4j.
+
+### Generated sources (2026-12-07)
+
+The indexer skipped every `target/` directory, so sources generated at
+build time (annotation processors, protobuf, parsers) were not in the
+graph. It now walks a `target/` that holds `generated-sources` or
+`generated-test-sources`, and in it only those two, even when `.gitignore`
+lists `target/`. Checked on a fixture: a generated class is indexed and a
+call to it resolves, a stray file elsewhere in `target/` is not, and a
+`target/` without generated sources is still skipped. Gradle's
+`build/generated` is not handled. Not run on neo4j.
+
+### A second Java project: commons-lang (2026-12-07)
+
+apache/commons-lang at HEAD (1,591 classes, `mvn test-compile`, one run),
+Java from source against the compiler:
+
+| | found | confirmed | compiler edges |
+|---|---|---|---|
+| calls | 98.6% | 97.0% | 16,879 |
+| reads | 98.0% | 97.4% | 4,895 |
+| writes | 99.1% | 97.3% | 2,083 |
+| supertypes | 97.7% | 99.8% | 599 |
+
+Found is higher than on neo4j (calls 95.8%), confirmed lower (99.4%). The
+wrong calls are mostly name guesses: `suffix_match` at confidence 0.5 has
+338 edges at 38% confirmed, `unique_name` 168 at 44%, `lsp_outer_dispatch`
+35 at 26%. On neo4j `unique_name` was 89%. The resolver's guesses are tuned
+to neo4j; the type-based strategies (`lsp_type_dispatch` 7,594 edges,
+`lsp_static_call` 5,199) are at 99.9% on both. Indexing took 18 s.
+
+### Library types from the Maven classpath (2026-12-07)
+
+When the repository has a `pom.xml`, `index` runs `mvn
+dependency:build-classpath` (test scope, every module, offline first),
+caches the jar list until a pom.xml changes, and reads each jar's class
+headers with plain `javap` (kind and supertypes, no bytecode, cached per
+jar). Library supertypes then join the walk the JDK types already had.
+`--no-libs` turns it off.
+
+On neo4j: 466 jars, 117,021 library types, 2,903 library supertype
+edges; javap took 204 s on the first run (cached after, 0 s), Maven 6 s.
+On commons-lang: 23 jars, 6,605 library types, 4 s for Maven and 16 s for
+javap on the first run. 13 library supertype edges, for example
+`BeforeEachCallback EXTENDS Extension`, so the project's three JUnit
+extensions now show up under `Extension`; before, none did. Calls and
+the accuracy numbers are unchanged.
+
+Library jars are kept apart from the project's classes on purpose. Passing
+them as `--bytecode` (which the docs said works) made things worse on
+commons-lang: compiler-added calls fell from 19,238 to 11,264, because a
+call into a library class that is "known" but has no graph node is
+counted as compiler-generated and dropped instead of becoming an external
+edge. And commons-text bundles commons-lang3, so a jar can carry the
+project's own class names. Gradle is not handled, and `--bytecode` with
+library jars still has this problem.
+
+### Java misses, 2026-12-07
+
+neo4j at HEAD, one run each, calls found / confirmed against the compiler:
+
+| change | found | confirmed |
+|---|---|---|
+| before | 95.84% | 99.44% |
+| `HttpResponse.body()` returns its type argument | 95.84% | 99.44% |
+| inherited overloads in one class resolve | 96.09% | 99.48% |
+| a generic method's type variable from the other arguments | 96.11% | 99.49% |
+
+- Inherited overloads: `lsp_inherited_dispatch` gave no answer when the
+  nearest supertype declared two methods of the name with the same argument
+  count (`AbstractLogProvider.getLog(Class)` and `getLog(String)`). Overloads
+  in one class are one graph node, so the choice cannot be wrong; only a
+  distinct overload in another class still blocks. 979 more edges, still
+  100% confirmed. Missed `getLog` calls 87 to 4, `Log.warn/debug/error/info`
+  252 to 83. This was the "Logger overloads" item; the overload mix-up
+  (`InternalLog` where javac says `Log`) was 22 of the 252.
+- JDK seed: of the top missed callees none was a JDK type left out of the
+  seed after `java.net.http`. `response.body().data()` misses went 53 to
+  48; the rest have `var response = client.call()`, a generic return
+  through `var`.
+- `unique_name` wrong edges (195 on neo4j Java): the ones read are calls on
+  library receivers guessed onto the only project method of that name, for
+  example AssertJ `assertThat(x).isLessThan(y)` onto
+  `KernelVersion.isLessThan`, a buffer's `writeInt` onto
+  `PackstreamBuf.writeInt`. With class files they are dropped; without,
+  they stay.
+- Generic method inference: a lambda passed as `Consumer<T>` next to an
+  `Iterable<T>`, `T[]` or `T` argument now gets that argument's (element)
+  type, so `Iterables.forEach(nodes, n -> n.getId())` resolves. The
+  registry keeps type variables as unknown types, so this goes by position
+  and needs all candidate arguments to agree. 21 more type-resolved edges
+  on neo4j, +0.02 points. Of 7,208 remaining Java call misses, 951 are on a
+  line with a lambda; a sample of 14 shows no common shape (lambdas passed
+  to AssertJ and library methods, project SAMs through
+  `executeTransactionally`, generic getters like `this.getDecoder()`).
+- `CODEGRAPH_DUMP_DROPPED=file` writes the dropped guesses (strategy,
+  confidence, file, line, caller, callee) for reading.
+
+### Library jars: fixed, and opt-in (2026-12-07)
+
+- Jars given with `--bytecode` none of whose classes is a source type are
+  now read as libraries (types and supertypes only). On commons-lang with
+  its 23 dependency jars: compiler-added calls 19,237, the same as without
+  the jars (11,264 before the fix), plus 13 library supertype edges; 21
+  jars counted as libraries, the 2 that bundle copies of the project's
+  classes stay (the project's class directories come first).
+- Reading the Maven classpath is opt-in: `index --libs`. It says that it runs
+  `mvn dependency:build-classpath` and writes `target/codegraph.cp` in each
+  module; `refresh` keeps the option.
+
+### Gradle: generated sources and library types (2026-12-07)
+
+The walk now treats a Gradle `build/` like a Maven `target/`: a `build/`
+that holds `generated` is walked, and in it only `generated`. `--libs` on a
+Gradle build (no `pom.xml`, a `build.gradle[.kts]` or `settings.gradle[.kts]`)
+runs `./gradlew` (or `gradle`) with an init script that adds a task printing
+each project's `testRuntimeClasspath` and `runtimeClasspath`; the build files
+are not changed. Offline first, online if that fails, cached until a build
+file (including `gradle.properties` and `libs.versions.toml`) changes. The
+jars go through the same javap cache as Maven's.
+
+Checked on one fixture (Gradle 8.14, one module, Guava): a class in
+`build/generated/sources/...` is indexed and the call to it confirmed by the
+compiler, a file in `build/tmp` is not; 6 jars, 1,913 library types, the
+Gradle call took 1 s with a warm daemon. Not run on a real Gradle project.
+Open: a `build/generated` in a non-JVM repository is now walked too; older
+Gradle versions with other configuration names are untested.
+
+### Only JVM files declare types (2026-12-07)
+
+The indexer also parses XML, YAML and scripts, and returns an XML element
+as a `Class`. The export wrote those as `:Type:Class` nodes without a
+language label: on apache/commons-cli 260 of 368 non-external types were
+elements of `pom.xml` and the site's XML (`pom.groupId`, `properties`,
+`body`). The export now takes types, methods and fields from JVM source
+files only. commons-cli after the fix: 108 types, all Java, equal to
+`classes_matched_to_types`; 4,482 nodes instead of 4,801; the
+source-against-compiler line is unchanged (calls 98% found, 99%
+confirmed). `test_stale_class_files` has a `pom.xml` and fails without the
+fix. Not re-indexed on neo4j, so its node counts elsewhere in this file
+are from before and include such nodes.
+
+### `usages`: number of calls per caller (2026-12-07)
+
+The `calls` column counted edges, and there is one `INVOKES` edge per
+caller and callee, so it said 1 next to `site` values like `329,337,341`.
+It now shows the number of call sites. The note under a cut-off section
+said "1 more rows not shown" whatever the real number, because the query
+asks for one row past the limit; it now says "more rows not shown". The
+other thing seen in the onboarding run, caller counts merged across
+overloads (a constructor with 36 callers), is the one-node-per-overload
+limit: the answer says "2 overloads share this node" and has an `overload`
+column per caller. Checked on commons-cli.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
@@ -1993,6 +2308,33 @@ function), CSV writing (about 8 s), git history parsing (about 5 s; reading
 new commits is already incremental) and the import (23 s, one pass in
 Relate with nothing to tune).
 
+### Indexer cache on disk (2026-12-07)
+
+`codegraph index --compact` (the default since later on 2026-12-07,
+`--no-compact` to keep it) deletes `.codegraph/indexer` after the export
+(1.1 GB on neo4j against 76 MB for the graph). `refresh` keeps the option,
+and each refresh is then a full index (46 s instead of 19 s on neo4j).
+Checked on a small fixture: index, refresh, no indexer directory left.
+Nothing else in codegraph reads that directory.
+
+Not done: skipping node_vectors, token_vectors and nodes_fts in the indexer.
+`src/pipeline/pipeline_delta.c` reads the vector tables, so dropping them
+would need a change to delta indexing, not a flag.
+
+### A build is required (2026-12-07)
+
+For trials: `index` stops when the repository has Java, Kotlin or Scala
+sources and no class files, before the indexer runs, and names the build
+command for Maven, Gradle or sbt. `--no-bytecode` is the explicit way to a
+source-only graph. `--build CMD` runs a build before indexing and is kept
+for `refresh` (and for the MCP server's own rebuilds); a failed build keeps
+the old graph. Besides files whose class files are older than the source,
+the merge now counts files with no class files at all (a module not built);
+`index` and `status` report both, by module, and answers that use such a
+file end with a `[source only]` note. Checked on a two-module fixture:
+refusal without class files, `--build`, an unbuilt module reported, an
+edit picked up as a compiled edge by `refresh`.
+
 ## Memory and query speed (2026-12-04)
 
 Each MCP server used to keep its own `relate serve` with the whole graph:
@@ -2009,251 +2351,6 @@ repository). `CODEGRAPH_SHARED=0` restores one process per session.
 measured in round three was on a machine running the indexer test suite.
 The first call of a session waits for the store to open (6 s on neo4j), or
 not at all when the shared server is already up.
-
-## Two classes with one FQN (2026-12-07)
-
-neo4j has two `org.neo4j.importer.ImportCommandTest` classes. The merge took
-the type node with the lowest node id for a class name, and node ids change
-between full indexes, so the class file landed on either type: Java calls
-without a caller node were 141 in one run and 663 in the next.
-
-Now, when two types share a name, the merge takes the one whose source path
-shares the most leading directories with the class file's output directory,
-then the smallest path. Checked on a two-module fixture (same `p.T` in `a/`
-and `b/`): with only `a/target/classes` the compiled edges go to `a`'s type,
-with only `b/target/classes` to `b`'s. On neo4j, two full indexes: Java
-calls without a caller node 125 and 125. Still open: only the first class file of a name is read, so
-the second module's type keeps source edges only.
-
-## Indexer cache on disk (2026-12-07)
-
-`codegraph index --compact` (the default since later on 2026-12-07,
-`--no-compact` to keep it) deletes `.codegraph/indexer` after the export
-(1.1 GB on neo4j against 76 MB for the graph). `refresh` keeps the option,
-and each refresh is then a full index (46 s instead of 19 s on neo4j).
-Checked on a small fixture: index, refresh, no indexer directory left.
-Nothing else in codegraph reads that directory.
-
-Not done: skipping node_vectors, token_vectors and nodes_fts in the indexer.
-`src/pipeline/pipeline_delta.c` reads the vector tables, so dropping them
-would need a change to delta indexing, not a flag.
-
-## JDK seed: java.net.http (2026-12-07)
-
-`HttpClient`, its builder, `HttpRequest`, its builder and `HttpResponse`
-are now in the indexer's JDK seed (`java_stdlib_data.c`). On neo4j,
-`HttpResponse.body()` alone was 132 missed calls. Checked on a fixture with
-a project method also named `body()`: the old indexer drew a source call
-from `r.body()` to it, the new one draws none. Not measured on neo4j.
-
-## Generated sources (2026-12-07)
-
-The indexer skipped every `target/` directory, so sources generated at
-build time (annotation processors, protobuf, parsers) were not in the
-graph. It now walks a `target/` that holds `generated-sources` or
-`generated-test-sources`, and in it only those two, even when `.gitignore`
-lists `target/`. Checked on a fixture: a generated class is indexed and a
-call to it resolves, a stray file elsewhere in `target/` is not, and a
-`target/` without generated sources is still skipped. Gradle's
-`build/generated` is not handled. Not run on neo4j.
-
-## A second Java project: commons-lang (2026-12-07)
-
-apache/commons-lang at HEAD (1,591 classes, `mvn test-compile`, one run),
-Java from source against the compiler:
-
-| | found | confirmed | compiler edges |
-|---|---|---|---|
-| calls | 98.6% | 97.0% | 16,879 |
-| reads | 98.0% | 97.4% | 4,895 |
-| writes | 99.1% | 97.3% | 2,083 |
-| supertypes | 97.7% | 99.8% | 599 |
-
-Found is higher than on neo4j (calls 95.8%), confirmed lower (99.4%). The
-wrong calls are mostly name guesses: `suffix_match` at confidence 0.5 has
-338 edges at 38% confirmed, `unique_name` 168 at 44%, `lsp_outer_dispatch`
-35 at 26%. On neo4j `unique_name` was 89%. The resolver's guesses are tuned
-to neo4j; the type-based strategies (`lsp_type_dispatch` 7,594 edges,
-`lsp_static_call` 5,199) are at 99.9% on both. Indexing took 18 s.
-
-## Library types from the Maven classpath (2026-12-07)
-
-When the repository has a `pom.xml`, `index` runs `mvn
-dependency:build-classpath` (test scope, every module, offline first),
-caches the jar list until a pom.xml changes, and reads each jar's class
-headers with plain `javap` (kind and supertypes, no bytecode, cached per
-jar). Library supertypes then join the walk the JDK types already had.
-`--no-libs` turns it off.
-
-On neo4j: 466 jars, 117,021 library types, 2,903 library supertype
-edges; javap took 204 s on the first run (cached after, 0 s), Maven 6 s.
-On commons-lang: 23 jars, 6,605 library types, 4 s for Maven and 16 s for
-javap on the first run. 13 library supertype edges, for example
-`BeforeEachCallback EXTENDS Extension`, so the project's three JUnit
-extensions now show up under `Extension`; before, none did. Calls and
-the accuracy numbers are unchanged.
-
-Library jars are kept apart from the project's classes on purpose. Passing
-them as `--bytecode` (which the docs said works) made things worse on
-commons-lang: compiler-added calls fell from 19,238 to 11,264, because a
-call into a library class that is "known" but has no graph node is
-counted as compiler-generated and dropped instead of becoming an external
-edge. And commons-text bundles commons-lang3, so a jar can carry the
-project's own class names. Gradle is not handled, and `--bytecode` with
-library jars still has this problem.
-
-## Java misses, 2026-12-07
-
-neo4j at HEAD, one run each, calls found / confirmed against the compiler:
-
-| change | found | confirmed |
-|---|---|---|
-| before | 95.84% | 99.44% |
-| `HttpResponse.body()` returns its type argument | 95.84% | 99.44% |
-| inherited overloads in one class resolve | 96.09% | 99.48% |
-| a generic method's type variable from the other arguments | 96.11% | 99.49% |
-
-- Inherited overloads: `lsp_inherited_dispatch` gave no answer when the
-  nearest supertype declared two methods of the name with the same argument
-  count (`AbstractLogProvider.getLog(Class)` and `getLog(String)`). Overloads
-  in one class are one graph node, so the choice cannot be wrong; only a
-  distinct overload in another class still blocks. 979 more edges, still
-  100% confirmed. Missed `getLog` calls 87 to 4, `Log.warn/debug/error/info`
-  252 to 83. This was the "Logger overloads" item; the overload mix-up
-  (`InternalLog` where javac says `Log`) was 22 of the 252.
-- JDK seed: of the top missed callees none was a JDK type left out of the
-  seed after `java.net.http`. `response.body().data()` misses went 53 to
-  48; the rest have `var response = client.call()`, a generic return
-  through `var`.
-- `unique_name` wrong edges (195 on neo4j Java): the ones read are calls on
-  library receivers guessed onto the only project method of that name, for
-  example AssertJ `assertThat(x).isLessThan(y)` onto
-  `KernelVersion.isLessThan`, a buffer's `writeInt` onto
-  `PackstreamBuf.writeInt`. With class files they are dropped; without,
-  they stay.
-- Generic method inference: a lambda passed as `Consumer<T>` next to an
-  `Iterable<T>`, `T[]` or `T` argument now gets that argument's (element)
-  type, so `Iterables.forEach(nodes, n -> n.getId())` resolves. The
-  registry keeps type variables as unknown types, so this goes by position
-  and needs all candidate arguments to agree. 21 more type-resolved edges
-  on neo4j, +0.02 points. Of 7,208 remaining Java call misses, 951 are on a
-  line with a lambda; a sample of 14 shows no common shape (lambdas passed
-  to AssertJ and library methods, project SAMs through
-  `executeTransactionally`, generic getters like `this.getDecoder()`).
-- `CODEGRAPH_DUMP_DROPPED=file` writes the dropped guesses (strategy,
-  confidence, file, line, caller, callee) for reading.
-
-## Bench: add a parameter (2026-12-07)
-
-`codegraph/eval/bench.py` and `bench_tasks.json`: a signature change at
-neo4j HEAD whose callers mostly never name the type, run once per setup in a
-built checkout that is reset between runs, scored by `mvn -o test-compile`
-of the touched modules (errors about the method, and how many of the files
-the compiler says must change were changed). Setups: `baseline` (built-in
-tools) and `hook` (codegraph MCP plus the post-edit hook). Sonnet, one run
-each.
-
-| task | grep hits / real calls | setup | time | cost | files right | compiles |
-|---|---|---|---|---|---|---|
-| QS1 `QuerySubscription.cancel()` | 57 / 16 | baseline | 43 s | $0.26 | 26/26 | yes |
-| | | hook | 86 s | $0.24 | 26/26 | yes |
-| TO1 `TransactionOwner.memoryTracker()` | 287 / 47 | baseline | 26 s | $0.10 | 33/33 | yes |
-| | | hook | 23 s | $0.07 | 33/33 | no, 1 method reference missed |
-
-Grep was enough on both: the agents grep the method name, filter by the
-surrounding types, and edit with `sed`. The hook fired (on Bash edits too)
-and listed the overrides; it did not change the outcome. One graph query
-in four runs. A failing module hides errors in the modules after it, so the
-compile score undercounts; the "files right" column covers that. Building
-with `failOnError=false` leaves incomplete class files behind: rebuild the
-modules before indexing again. Harder task shapes are parked.
-
-## A build is required (2026-12-07)
-
-For trials: `index` stops when the repository has Java, Kotlin or Scala
-sources and no class files, before the indexer runs, and names the build
-command for Maven, Gradle or sbt. `--no-bytecode` is the explicit way to a
-source-only graph. `--build CMD` runs a build before indexing and is kept
-for `refresh` (and for the MCP server's own rebuilds); a failed build keeps
-the old graph. Besides files whose class files are older than the source,
-the merge now counts files with no class files at all (a module not built);
-`index` and `status` report both, by module, and answers that use such a
-file end with a `[source only]` note. Checked on a two-module fixture:
-refusal without class files, `--build`, an unbuilt module reported, an
-edit picked up as a compiled edge by `refresh`.
-
-## Library jars: fixed, and opt-in (2026-12-07)
-
-- Jars given with `--bytecode` none of whose classes is a source type are
-  now read as libraries (types and supertypes only). On commons-lang with
-  its 23 dependency jars: compiler-added calls 19,237, the same as without
-  the jars (11,264 before the fix), plus 13 library supertype edges; 21
-  jars counted as libraries, the 2 that bundle copies of the project's
-  classes stay (the project's class directories come first).
-- Reading the Maven classpath is opt-in: `index --libs`. It says that it runs
-  `mvn dependency:build-classpath` and writes `target/codegraph.cp` in each
-  module; `refresh` keeps the option.
-
-## Trial: "prefer codegraph" in the instructions (2026-12-07)
-
-The two bench tasks (FINDINGS, "Bench: add a parameter"), three Sonnet runs
-per arm. `baseline`: built-in tools. `steer`: codegraph MCP, the post-edit
-hook, and the line colleagues would put in CLAUDE.md: "Prefer using
-codegraph over grep, awk, etc for code exploration." (`bench.py`, results
-in `codegraph/eval/results/trial-steer/`). Medians of three runs:
-
-| task | arm | time | cost | graph calls per run | right files | compiles |
-|---|---|---|---|---|---|---|
-| QS1 `cancel()` | baseline | 51 s | $0.20 | 0, 0, 0 | 26/26 every run | 3/3 |
-| | steer | 69 s | $0.14 | 2, 2, 2 | 26/26 every run | 3/3 |
-| TO1 `memoryTracker()` | baseline | 22 s | $0.08 | 0, 0, 0 | 34/34 once | 1/3 |
-| | steer | 25 s | $0.09 | 0, 0, 0 | 34/34 once | 1/3 |
-
-- With the line, the agent used the graph on QS1 every time (`usages`,
-  then `hierarchy`) and never on TO1, where it went straight to grep.
-- QS1: steer was slower (69 s against 51 s) and cheaper ($0.14 against
-  $0.20; the spread within an arm is $0.10 to $0.28). TO1: no difference.
-  Correctness was the same in every pair.
-- TO1 fails 2 times in 3 in both arms on the same site: a method reference
-  `Connection::memoryTracker`. The graph has it (`REFERENCES`, which
-  `usages` returns), but no TO1 run asked the graph. The bench's truth list
-  first came from `INVOKES` only and missed it; it now includes
-  `REFERENCES`.
-- The instruction must reach the agent. Written into the checkout's
-  CLAUDE.md, a `claude -p` started inside a Claude Code session did not
-  load it, and those runs (kept as `steer-noprompt`) used the graph in 2 of
-  6. The rerun gives it with `--append-system-prompt`. Worth checking in
-  onboarding that a colleague's CLAUDE.md line is actually seen.
-
-Reading: the line makes the agent use the graph some of the time, at about
-the same cost and correctness, on tasks grep already solves. It does not
-show that the graph helps on these tasks; it shows that it does not get in
-the way. Three runs per arm.
-
-## Post-edit hook: off by default, 10x faster (2026-12-07)
-
-Why the steer arm was slower on QS1 in the trial above: after the agent's
-one `sed` over 26 files, the hook ran 28 to 30 s, Claude Code's hook
-timeout, and in 4 of 6 runs was killed with nothing said. The graph calls
-themselves took about 5 s per run. The model time of the steer runs was
-lower than baseline's (27 to 34 s against 37 to 47 s).
-
-- Cause: the callers query, `(c)-[r:INVOKES]->(t)-[:OVERRIDES]->*(m {fqn})`,
-  is planned from the callers side: 1.4 s per method. Written outward from
-  the method, `(m {fqn})<-[:OVERRIDES]-*(t)<-[r:INVOKES]-(c)`, it takes
-  76 ms with the same rows. The same for the anonymous-subclass query. On
-  the QS1 edit the hook went from 33 s to 3.5 s with byte-identical output.
-  `usages` in the MCP server had the same pattern (5.2 s in the trial) and
-  got the same rewrite.
-- A time budget (`CODEGRAPH_HOOK_BUDGET_S`, default 10 s): past it the hook
-  names the changed files it did not check and points to `usages`, instead
-  of being killed.
-- Off by default for trials: `install` writes it only with `--hook` (as
-  before); the docs no longer present it as part of the setup. Kept because
-  it is the one thing seen to change an edit's outcome unprompted (FINDINGS,
-  "Post-edit hook").
-
-The trial's timing comparison is not rerun with the fix.
 
 ## Relate
 
@@ -2310,21 +2407,22 @@ indexer binary changed and starts from scratch.
 
 ## Known gaps
 
+As of 2026-12-07. Numbers are in the sections named.
+
 - Overloads are one `Method` node; delegation between overloads shows as a
-  self-call.
-- About 4% of Java calls are missing from source (neo4j, 95.9% found):
-  generic method inference, `var` locals, JDK seed gaps and many small
-  shapes.
-- Field access from source: reads 94%, writes 90% of what the compiler
-  emits. Writes from field initializers (the compiler puts them in the
-  constructor) and reads through a variable of another type are the rest.
-- Scala and Kotlin from source alone: about half the calls or fewer, see
-  round two. Use bytecode for those.
-- No reflection or dependency injection. Without bytecode also no generated
-  code and no library or JDK types.
-- Bytecode: class files are assumed to match the indexed commit. Supertypes
-  of library types are only known for the JDK. Kotlin inline calls inside
-  coroutines stay unconfirmed.
+  self-call ("Overloads from source").
+- Java from source misses a few percent of calls: inherited type
+  variables, `var` locals, JDK seed gaps and many small shapes ("Java
+  misses, 2026-12-07"). With class files this does not matter, except for
+  files edited since the build.
+- Scala and Kotlin from source alone have about half the calls ("Kotlin
+  and Scala", "Scala calls from source"). The build requirement covers it.
+- No reflection or dependency injection beyond service loading.
+- Gradle: generated sources and `--libs` are checked on one fixture, not
+  on a real project ("Gradle: generated sources and library types").
+- Class files are assumed to match the checked-out source; only "older
+  than the source file" is detected. Kotlin inline calls inside coroutines
+  stay unconfirmed.
 - Git history in the graph differs from `git log -- <path>` (full history,
   people by email). `CO_CHANGED` only covers changesets of at most 50 files
   with at least 2 shared commits; exact counts need `TOUCHED`.
@@ -2338,68 +2436,3 @@ The graph accuracy check alone:
 ```bash
 python3 codegraph/eval/bytecode.py JARS_DIR REPO/.codegraph/graph --repo REPO --out report.json
 ```
-
-## Gradle: generated sources and library types (2026-12-07)
-
-The walk now treats a Gradle `build/` like a Maven `target/`: a `build/`
-that holds `generated` is walked, and in it only `generated`. `--libs` on a
-Gradle build (no `pom.xml`, a `build.gradle[.kts]` or `settings.gradle[.kts]`)
-runs `./gradlew` (or `gradle`) with an init script that adds a task printing
-each project's `testRuntimeClasspath` and `runtimeClasspath`; the build files
-are not changed. Offline first, online if that fails, cached until a build
-file (including `gradle.properties` and `libs.versions.toml`) changes. The
-jars go through the same javap cache as Maven's.
-
-Checked on one fixture (Gradle 8.14, one module, Guava): a class in
-`build/generated/sources/...` is indexed and the call to it confirmed by the
-compiler, a file in `build/tmp` is not; 6 jars, 1,913 library types, the
-Gradle call took 1 s with a warm daemon. Not run on a real Gradle project.
-Open: a `build/generated` in a non-JVM repository is now walked too; older
-Gradle versions with other configuration names are untested.
-
-## Semantic entry points, first try (2026-12-07)
-
-Question: does an embedding model find the right symbol for a vague question
-where name search does not? commons-lang at HEAD, source only, 3,474 Method
-and Type nodes under `src/main`. Each is embedded as its split name, its
-class name and the first 400 characters of its doc comment summary (no
-bodies). 18 questions with one known answer each, worded without the
-answer's name words ("glue array elements together with a delimiter
-between them" for `StringUtils.join`). One run; the questions are mine, so
-they lean towards what javadoc says. Script: `codegraph/eval/graphrag.py`.
-
-| method | hit@1 | hit@10 | hit@50 | MRR |
-|---|---|---|---|---|
-| full-text `code_names` (what agents get now) | 1 | 8 | 12 | 0.13 |
-| BM25 over the same text | 2 | 7 | 12 | 0.23 |
-| averaged word vectors (spaCy md) | 0 | 1 | 3 | 0.02 |
-| BGE-small-en-v1.5 (33M parameters) | 5 | 12 | 17 | 0.39 |
-| BM25 and BGE fused (RRF) | 3 | 10 | 17 | 0.34 |
-| jina-embeddings-v2-base-code (137M) | 7 | 16 | 17 | 0.53 |
-| BM25 and Jina fused (RRF) | 6 | 13 | 17 | 0.46 |
-
-- A sentence model helps, a code model more: Jina has 16 of 18 in the top
-  10, BGE 12, full-text 8. Both have 17 of 18 in the top 50 against 12. Of the 6 questions full-text missed
-  entirely, Jina put 5 in its top 7; `abbreviate` was not in any method's
-  top 50.
-- Word vectors are useless here: they match "long" and "short" to the
-  numeric conversion methods.
-- Fusing with BM25 made both models worse than vectors alone on this set.
-- Graph expansion: from the top 5 of the fused list (BGE / Jina), the
-  answer was in the 5 seeds for 9 / 10 questions and within one INVOKES,
-  DECLARES or OVERRIDES hop for 12 / 12; the median context was 18 / 19
-  nodes. Not measured from the vector list alone, which would be better. The hop mostly helps by going
-  from a class to its methods.
-- Cost: embedding the 3,474 symbols took 523 s with BGE and 253 s with
-  Jina on 4 CPU cores (one run each; why the larger model was faster is not
-  checked). neo4j has
-  far more symbols, so a full embed would be hours on this machine; it would
-  need caching by content hash and a delta on refresh.
-- The `SEMANTICALLY_RELATED` and `SIMILAR_TO` edges the indexer already
-  makes are token similarity between symbols (`byteToBinary` and
-  `shortToBinary`), not something a question can be matched against.
-- Network: the model downloads need `huggingface.co`, `us.aws.cdn.hf.co`
-  and `cas-bridge.xethub-eu.hf.co` allowed (now in the environment) and `HF_HUB_DISABLE_XET=1`.
-
-Not tested: whether an agent would use it, or whether it beats an agent
-that just reformulates its grep a few times.
