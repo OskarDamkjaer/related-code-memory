@@ -1,0 +1,16 @@
+{
+ "task": "T1",
+ "arm": "cli",
+ "model": "sonnet",
+ "wall_s": 37,
+ "cost": 0.1323934,
+ "turns": 8,
+ "hidden_tests": {
+  "apply_failed": "error: community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java: does not match index\n"
+ },
+ "files": 4,
+ "graph": 0,
+ "grep": 5,
+ "read": 0,
+ "mvn": 1
+}

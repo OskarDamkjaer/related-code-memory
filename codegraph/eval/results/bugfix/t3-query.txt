@@ -1,0 +1,15 @@
+iterating_method | call | on_type | line
+org.neo4j.internal.recordstorage.CountsRecordState.extractCommands | forEachKeyValue | org.eclipse.collections.api.map.MutableMap | 49
+org.neo4j.internal.recordstorage.CountsRecordState.extractCommands | forEachKeyValue | org.eclipse.collections.impl.map.mutable.primitive.IntLongHashMap | 44
+org.neo4j.internal.recordstorage.DirectRecordAccess.changes | values | java.util.Map | 108
+org.neo4j.internal.recordstorage.LogCommandSerializationV5_0.writeStringValueMap | iterator | java.util.Set | 288
+org.neo4j.internal.recordstorage.LogCommandSerializationV5_0.writeStringValueMap | entrySet | java.util.Map | 288
+org.neo4j.internal.recordstorage.RecordChanges.changes | values | org.eclipse.collections.api.map.primitive.MutableLongObjectMap | 127
+org.neo4j.internal.recordstorage.TransactionRecordState.extractCommands | forEachKeyValue | org.eclipse.collections.api.map.primitive.MutableLongObjectMap | 314
+org.neo4j.internal.recordstorage.TransactionRecordState.extractCommands | iterator | java.util.Collection | 169
+org.neo4j.internal.schema.SchemaRuleMapifier.indexConfigToMap | iterator | java.util.Set | 156
+org.neo4j.internal.schema.SchemaRuleMapifier.schemaConstraintToMap | iterator | org.neo4j.internal.schema.constraints.PropertyTypeSet | 218
+org.neo4j.internal.schema.constraints.TypeRepresentation.hasVectorTypes | iterator | org.neo4j.internal.schema.constraints.PropertyTypeSet | 212
+org.neo4j.kernel.api.database.enrichment.TxEnrichmentVisitor.TxEnrichmentVisitor | forEach | java.util.Map | 188
+org.neo4j.wal.entry.v202606.LeasesSerializerV2026_06.write | iterator | org.neo4j.storageengine.api.Leases | 65
+(13 rows)

@@ -1,0 +1,274 @@
+diff --git a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+index 552f4fe26a8..1806118be74 100644
+--- a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
++++ b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+@@ -25,6 +25,14 @@ import static org.neo4j.memory.HeapEstimator.OBJECT_REFERENCE_BYTES;
+ import static org.neo4j.memory.HeapEstimator.alignObjectSize;
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+ 
++import java.util.AbstractCollection;
++import java.util.Arrays;
++import java.util.Collection;
++import java.util.Iterator;
++import java.util.NoSuchElementException;
++import org.eclipse.collections.api.block.procedure.Procedure;
++import org.eclipse.collections.api.block.procedure.primitive.LongObjectProcedure;
++import org.eclipse.collections.api.block.procedure.primitive.LongProcedure;
+ import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;
+ import org.neo4j.memory.MemoryTracker;
+ import org.neo4j.util.VisibleForTesting;
+@@ -62,6 +70,82 @@ public class HeapTrackingLongObjectHashMap<V> extends LongObjectHashMap<V> imple
+         super.allocateTable(sizeToAllocate);
+     }
+ 
++    // Iteration is always in ascending key order, so that it depends only on the content of the map and not on
++    // insertion order, removals or capacity.
++
++    private long[] sortedKeys() {
++        long[] keys = new long[size()];
++        int[] i = {0};
++        super.forEachKey(key -> keys[i[0]++] = key);
++        Arrays.sort(keys);
++        return keys;
++    }
++
++    @Override
++    public void forEachKeyValue(LongObjectProcedure<? super V> procedure) {
++        for (long key : sortedKeys()) {
++            procedure.value(key, get(key));
++        }
++    }
++
++    @Override
++    public void forEachKey(LongProcedure procedure) {
++        for (long key : sortedKeys()) {
++            procedure.value(key);
++        }
++    }
++
++    @Override
++    public void forEachValue(Procedure<? super V> procedure) {
++        for (long key : sortedKeys()) {
++            procedure.value(get(key));
++        }
++    }
++
++    @Override
++    public void forEach(Procedure<? super V> procedure) {
++        forEachValue(procedure);
++    }
++
++    @Override
++    public Iterator<V> iterator() {
++        long[] keys = sortedKeys();
++        return new Iterator<>() {
++            private int next;
++
++            @Override
++            public boolean hasNext() {
++                return next < keys.length;
++            }
++
++            @Override
++            public V next() {
++                if (next >= keys.length) {
++                    throw new NoSuchElementException();
++                }
++                return get(keys[next++]);
++            }
++        };
++    }
++
++    /**
++     * @return a read-only snapshot-ordered view of the values, in ascending key order.
++     */
++    @Override
++    public Collection<V> values() {
++        return new AbstractCollection<>() {
++            @Override
++            public Iterator<V> iterator() {
++                return HeapTrackingLongObjectHashMap.this.iterator();
++            }
++
++            @Override
++            public int size() {
++                return HeapTrackingLongObjectHashMap.this.size();
++            }
++        };
++    }
++
+     @Override
+     public void close() {
+         memoryTracker.releaseHeap(arraysHeapSize(trackedCapacity) + SHALLOW_SIZE);
+diff --git a/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java b/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
+index b8aff3fd312..ab4a9f4c77b 100644
+--- a/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
++++ b/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
+@@ -22,21 +22,21 @@ package org.neo4j.storageengine.api;
+ import static org.neo4j.token.api.TokenConstants.ANY_LABEL;
+ import static org.neo4j.token.api.TokenConstants.ANY_RELATIONSHIP_TYPE;
+ 
++import java.util.Comparator;
++import java.util.TreeMap;
+ import org.apache.commons.lang3.mutable.MutableLong;
+-import org.eclipse.collections.api.map.MutableMap;
+-import org.eclipse.collections.impl.map.mutable.UnifiedMap;
+-import org.eclipse.collections.impl.map.mutable.primitive.IntLongHashMap;
+ 
+ /**
+  * An in-memory single-threaded counts holder useful for modifying and reading counts transaction state.
+  */
+ public class CountsDelta {
+     private static final long DEFAULT_COUNT = 0;
+-    protected final IntLongHashMap nodeCounts = new IntLongHashMap();
+-    protected final MutableMap<RelationshipKey, MutableLong> relationshipCounts = UnifiedMap.newMap();
++    // Sorted maps, so that iteration order only depends on the content, not on the history of the map.
++    protected final TreeMap<Integer, Long> nodeCounts = new TreeMap<>();
++    protected final TreeMap<RelationshipKey, MutableLong> relationshipCounts = new TreeMap<>();
+ 
+     public long nodeCount(int labelId) {
+-        return nodeCounts.getIfAbsent(labelId, DEFAULT_COUNT);
++        return nodeCounts.getOrDefault(labelId, DEFAULT_COUNT);
+     }
+ 
+     public void incrementNodeCount(int labelId, long delta) {
+@@ -54,7 +54,7 @@ public class CountsDelta {
+     }
+ 
+     private void internalIncrementNodeCount(int labelId, long delta) {
+-        nodeCounts.updateValue(labelId, DEFAULT_COUNT, l -> l + delta);
++        nodeCounts.merge(labelId, delta, Long::sum);
+     }
+ 
+     public long relationshipCount(int startLabelId, int typeId, int endLabelId) {
+@@ -67,7 +67,7 @@ public class CountsDelta {
+         if (delta != 0) {
+             RelationshipKey relationshipKey = new RelationshipKey(startLabelId, typeId, endLabelId);
+             relationshipCounts
+-                    .getIfAbsentPutWithKey(relationshipKey, k -> new MutableLong(DEFAULT_COUNT))
++                    .computeIfAbsent(relationshipKey, k -> new MutableLong(DEFAULT_COUNT))
+                     .add(delta);
+         }
+     }
+@@ -86,8 +86,8 @@ public class CountsDelta {
+     }
+ 
+     public void accept(Visitor visitor) {
+-        nodeCounts.forEachKeyValue(visitor::visitNodeCount);
+-        relationshipCounts.forEachKeyValue((k, count) ->
++        nodeCounts.forEach(visitor::visitNodeCount);
++        relationshipCounts.forEach((k, count) ->
+                 visitor.visitRelationshipCount(k.startLabelId, k.typeId, k.endLabelId, count.longValue()));
+     }
+ 
+@@ -104,7 +104,16 @@ public class CountsDelta {
+         relationshipCounts.clear();
+     }
+ 
+-    public record RelationshipKey(int startLabelId, int typeId, int endLabelId) {}
++    public record RelationshipKey(int startLabelId, int typeId, int endLabelId) implements Comparable<RelationshipKey> {
++        private static final Comparator<RelationshipKey> ORDER = Comparator.comparingInt(RelationshipKey::startLabelId)
++                .thenComparingInt(RelationshipKey::typeId)
++                .thenComparingInt(RelationshipKey::endLabelId);
++
++        @Override
++        public int compareTo(RelationshipKey o) {
++            return ORDER.compare(this, o);
++        }
++    }
+ 
+     public interface Visitor {
+         void visitNodeCount(int labelId, long count);
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java
+index 0fd107fe261..8735ee699d6 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java
+@@ -19,8 +19,6 @@
+  */
+ package org.neo4j.internal.recordstorage;
+ 
+-import static java.lang.StrictMath.toIntExact;
+-
+ import java.util.Collection;
+ import org.neo4j.memory.MemoryTracker;
+ import org.neo4j.storageengine.api.CountsDelta;
+@@ -41,12 +39,12 @@ public class CountsRecordState extends CountsDelta implements RecordState {
+         memoryTracker.allocateHeap(nodeCounts.size() * Command.NodeCountsCommand.SHALLOW_SIZE
+                 + relationshipCounts.size() * Command.RelationshipCountsCommand.SHALLOW_SIZE);
+ 
+-        nodeCounts.forEachKeyValue((labelId, count) -> {
++        nodeCounts.forEach((labelId, count) -> {
+             if (count != 0) {
+-                target.add(new Command.NodeCountsCommand(serialization, toIntExact(labelId), count));
++                target.add(new Command.NodeCountsCommand(serialization, labelId, count));
+             }
+         });
+-        relationshipCounts.forEachKeyValue((k, mutableLong) -> {
++        relationshipCounts.forEach((k, mutableLong) -> {
+             long count = mutableLong.longValue();
+             if (count != 0) {
+                 target.add(new Command.RelationshipCountsCommand(
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+index 509ea1f3a6e..637e995a16e 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+@@ -33,10 +33,9 @@ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.EnumMap;
+ import java.util.List;
++import java.util.TreeMap;
+ import java.util.function.Function;
+ import org.apache.commons.lang3.mutable.MutableLong;
+-import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
+-import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;
+ import org.neo4j.internal.counts.DegreeUpdater;
+ import org.neo4j.internal.helpers.collection.Iterables;
+ import org.neo4j.internal.id.IdSequence;
+@@ -311,7 +310,7 @@ public class TransactionRecordState implements RecordState {
+                         noOfCommands, commands.size(), skippedCommands);
+         if (groupDegreesUpdater.degrees != null) {
+             memoryTracker.allocateHeap(groupDegreesUpdater.degrees.size() * Command.GroupDegreeCommand.SHALLOW_SIZE);
+-            groupDegreesUpdater.degrees.forEachKeyValue((key, delta) -> {
++            groupDegreesUpdater.degrees.forEach((key, delta) -> {
+                 if (delta.longValue() != 0) {
+                     long groupId = Command.GroupDegreeCommand.groupIdFromCombinedKey(key);
+                     RelationshipDirection direction = Command.GroupDegreeCommand.directionFromCombinedKey(key);
+@@ -638,14 +637,14 @@ public class TransactionRecordState implements RecordState {
+     }
+ 
+     private static class DegreesUpdater implements DegreeUpdater {
+-        private MutableLongObjectMap<MutableLong> degrees;
++        private TreeMap<Long, MutableLong> degrees;
+ 
+         @Override
+         public void increment(long groupId, RelationshipDirection direction, long delta) {
+             if (degrees == null) {
+-                degrees = LongObjectMaps.mutable.empty();
++                degrees = new TreeMap<>();
+             }
+-            degrees.getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), MutableLong::new)
++            degrees.computeIfAbsent(combinedKeyOnGroupAndDirection(groupId, direction), k -> new MutableLong())
+                     .add(delta);
+         }
+ 
+diff --git a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+index 8e944ca8306..31e46f922a5 100644
+--- a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
++++ b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+@@ -27,6 +27,7 @@ import java.util.Map;
+ import java.util.Map.Entry;
+ import java.util.Optional;
+ import java.util.OptionalLong;
++import java.util.TreeMap;
+ import org.neo4j.common.EntityType;
+ import org.neo4j.internal.kernel.api.exceptions.schema.MalformedSchemaRuleException;
+ import org.neo4j.internal.schema.constraints.ConstrainableType;
+@@ -103,7 +104,7 @@ public class SchemaRuleMapifier {
+      * @see #unmapifySchemaRule(long, Map)
+      */
+     public static Map<String, Value> mapifySchemaRule(SchemaRule rule) {
+-        Map<String, Value> map = new HashMap<>();
++        Map<String, Value> map = new TreeMap<>();
+         putStringProperty(map, PROP_SCHEMA_RULE_NAME, rule.getName());
+ 
+         // Schema

@@ -1,0 +1,73 @@
+diff --git a/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java b/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
+index 6703258955d..d26cb383676 100644
+--- a/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
++++ b/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
+@@ -20,6 +20,8 @@
+ package org.neo4j.values.virtual;
+ 
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
++import static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;
++import static org.neo4j.memory.HeapEstimator.sizeOfLongArray;
+ import static org.neo4j.values.utils.ValueMath.HASH_CONSTANT;
+ 
+ import java.util.Arrays;
+@@ -55,7 +57,7 @@ public abstract class PathReference extends VirtualPathValue {
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return SHALLOW_SIZE;
++            return SHALLOW_SIZE + sizeOfLongArray(nodes.length) + sizeOfLongArray(relationships.length);
+         }
+ 
+         @Override
+@@ -181,7 +183,7 @@ public abstract class PathReference extends VirtualPathValue {
+     }
+ 
+     private static class PathReferenceReferences extends PathReference {
+-        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferencePrimitive.class);
++        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferenceReferences.class);
+ 
+         private final List<VirtualNodeValue> nodes;
+         private final List<VirtualRelationshipValue> relationships;
+@@ -193,7 +195,16 @@ public abstract class PathReference extends VirtualPathValue {
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return SHALLOW_SIZE;
++            long size = SHALLOW_SIZE
++                    + shallowSizeOfObjectArray(nodes.size())
++                    + shallowSizeOfObjectArray(relationships.size());
++            for (int i = 0, n = nodes.size(); i < n; i++) {
++                size += nodes.get(i).estimatedHeapUsage();
++            }
++            for (int i = 0, n = relationships.size(); i < n; i++) {
++                size += relationships.get(i).estimatedHeapUsage();
++            }
++            return size;
+         }
+ 
+         @Override
+diff --git a/community/values/src/main/java/org/neo4j/values/virtual/PathValue.java b/community/values/src/main/java/org/neo4j/values/virtual/PathValue.java
+index 85cb44de606..c3811794529 100644
+--- a/community/values/src/main/java/org/neo4j/values/virtual/PathValue.java
++++ b/community/values/src/main/java/org/neo4j/values/virtual/PathValue.java
+@@ -20,6 +20,7 @@
+ package org.neo4j.values.virtual;
+ 
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
++import static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;
+ import static org.neo4j.values.AnyValueWriter.EntityMode.REFERENCE;
+ import static org.neo4j.values.utils.ValueMath.HASH_CONSTANT;
+ 
+@@ -214,7 +215,10 @@ public abstract class PathValue extends VirtualPathValue {
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return DIRECT_PATH_SHALLOW_SIZE + payloadSize;
++            return DIRECT_PATH_SHALLOW_SIZE
++                    + shallowSizeOfObjectArray(nodes.length)
++                    + shallowSizeOfObjectArray(edges.length)
++                    + payloadSize;
+         }
+     }
+ }

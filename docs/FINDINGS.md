@@ -28,6 +28,10 @@ the section names for the measurements.
   `codegraph usages`, the agent called the graph in every run, against
   about half through MCP; results were the same ("The tools as shell
   commands, against MCP").
+- On bug fixes that need exploring, the same setup gave one graph call in
+  six runs: the agent asked structural questions with grep. One query
+  would have found a place both runs of the hardest task missed ("Bug
+  fixes that need exploring").
 - Since 2026-12-07 a build is required, and answers say where they rest on
   stale or source-only files ("A build is required").
 - Dependency injection and reflection are edges of their own where the
@@ -1480,6 +1484,83 @@ answers in about 0.1 s on this graph (`usages` median 98 ms in `codegraph
 stats`), and starting the server takes 0.1 s here, so the `[cold start]`
 note never showed. On a neo4j-sized graph the start is the 4 to 9 s of
 "Relate", item 3; not measured with the CLI.
+
+### Bug fixes that need exploring (2026-12-08)
+
+Three real neo4j fixes, reverted, given to a headless Sonnet agent as an
+issue: `codegraph/eval/bugfix_trial.py`, results in
+`codegraph/eval/results/bugfix/`. One checkout: neo4j at 2994b43b with the
+three fixes reverted, squashed onto the history before July 2026 so that
+`git log` does not hold the answer; built, indexed with class files. The
+agent had `codegraph` on PATH and the section `codegraph install --cli`
+writes, as `--append-system-prompt` (checked that it reaches the agent: it
+quotes the section when asked). Scored by the fix's own tests.
+
+- T1, a7ebbd1fc9e (bolt): an NPE while decoding a message on a closing
+  connection; closing set the connection's protocol to null.
+- T2, 544aa42dc62 (values, runtime-util): paths built by the runtime
+  report only their shallow heap size. The fix's own test passes at the
+  base too; one assertion added (the estimate exceeds the sum of the
+  elements), `T2-hidden-test.patch`.
+- T3, 809cbca12ef (kernel-api, storage-engine-util): maps written into the
+  transaction log in hash order. Two maps: `SchemaRuleMapifier`'s and the
+  one in `PropertyShardLeases`. The leases test is random and failed at
+  the base in 1 of 3 runs, so a pass says nothing; the patch was read.
+
+Round 1 named the classes in the issue (a stack frame, `PathValueBuilder`).
+Round 2 gave T1 and T2 as a user would see them, and T3 again. One run
+each:
+
+| task | time | cost | turns | graph calls | greps | tests |
+|---|---|---|---|---|---|---|
+| T1 | 37 s | $0.13 | 8 | 0 | 5 | pass |
+| T2 | 32 s | $0.10 | 7 | 0 | 5 | pass |
+| T3 | 420 s | $0.54 | 27 | 0 | 20 | schema map fixed, leases missed |
+| T1b (symptoms) | 81 s | $0.14 | 12 | 0 | 10 | pass |
+| T2b (symptoms) | 41 s | $0.12 | 11 | 1 (`find`) | 9 | pass |
+| T3 again | 239 s | $0.39 | 23 | 0 | 19 | schema map fixed, leases missed |
+
+"Greps" counts shell commands with grep or find; most also print files
+with `sed`. T1 tests: the agent's main code with the fix's tests (the
+agent had edited the same test).
+
+What the transcripts show:
+
+- One graph call in six runs, with the instruction in place. In bug
+  hunting the agent's questions are structural, but it does not see them
+  as the ones the section names ("who calls", "before changing a
+  signature"). It asks them as text.
+- T1 and T1b: `grep -rn "protocol()" | grep -v test`, then
+  `grep "protocol\.\(set\|compareAndSet\|getAndSet\)"`, then sed.
+  `codegraph usages AbstractConnection.protocol` answers the second in one
+  call ("Written by: ... AtomicSchedulingConnection.doClose ...:570"), and
+  `codegraph usages Connection.protocol` the first (3 callers with their
+  source lines, in 1.5 s). The check "does anything rely on null" was a
+  grep for `protocol()` piped into a grep for `null`.
+- T2b: `grep -rln "extends PathValue"` is `codegraph hierarchy`. Four
+  greps in a row found `HeapEstimator` and listed its static methods;
+  `codegraph find HeapEstimator` gives the file only, no members.
+- T3, both runs: about 15 greps over command creation and serialization,
+  looking for maps that are iterated. One query (in `t3-query.txt`, 0.5
+  s, 13 rows): methods within 3 calls of a log writer (`write*` in
+  `org.neo4j.wal` and `LogCommandSerialization*`) or of `extractCommands`
+  that call `iterator`/`forEach*`/`entrySet`/`values` and friends, with
+  `INVOKES.receiver` for the type iterated. It lists every place the two
+  agents found, and `LeasesSerializerV2026_06.write` iterating a
+  `Leases`, which both missed. I wrote it knowing the answer; the filter
+  is not tuned to it (the receiver is any type but lists and arrays).
+  `receiver` was not in the schema that `codegraph query` prints; it is
+  now.
+- A graph gap behind the leases miss: project methods that override a
+  library method have no `OVERRIDES` edge to it (0 in the whole neo4j
+  graph). `PropertyShardLeases.iterator` does not override
+  `java.lang.Iterable.iterator` in the graph, so a path over
+  `INVOKES|OVERRIDDEN_BY` from the serializer stops at the JDK method.
+  `usages Leases.iterator` finds the callers through the receiver type.
+- Both T3 runs changed more than the bug: every iteration of the
+  kernel's `HeapTrackingLongObjectHashMap` sorts its keys, and the second
+  run turned the counts maps into `TreeMap`s. Tests passed; the cost on
+  the commit path was not considered.
 
 ### Post-edit hook: off by default, 10x faster (2026-12-07)
 

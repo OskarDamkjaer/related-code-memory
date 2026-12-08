@@ -94,6 +94,10 @@ Relationships
         leave those out; the same goes for CREATES, USES, READS and WRITES.
         confidence >= 0.8: resolved with type information. Lower: matched by name (all Scala calls are).
         strategy starting with lsp_ is right 99% of the time; suffix_match is a name guess.
+        receiver: the static type the call is made on, from class files (absent for calls known
+        only from source). A call to a library method (Iterable.iterator, Map.forEach) says here
+        which project type it was made on: (m)-[r:INVOKES]->(:Method {name:'iterator'})
+        WHERE r.receiver = 'org.example.Leases'
   (:Method|:Type)-[:CREATES {line}]->(:Type)   constructor call / instantiation
         strategy 'anonymous': an anonymous subclass of the type is created there (they are not nodes)
   (:Method|:Type)-[:USES]->(:Type)             type mentioned in the body or signature

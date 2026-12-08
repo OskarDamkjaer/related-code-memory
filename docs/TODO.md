@@ -80,6 +80,12 @@ Beliefs, strongest first:
    matters has to be in the first lines.
 7. Not known: which source the agent follows when the graph and the grep
    disagree. On these tasks they agree, so the runs cannot say.
+8. In bug hunting the agent does not see its questions as structural.
+   Six runs on three reverted neo4j fixes, with the `install --cli`
+   section in place: one graph call (a `find`). It grepped for the callers
+   of a method, the writers of a field, the subtypes of a class and the
+   maps iterated on the way to the transaction log, each a graph question
+   (FINDINGS, "Bug fixes that need exploring", one run per task).
 
 Next steps, in this order:
 
@@ -110,6 +116,17 @@ Next steps, in this order:
   too short on commons-cli.
 - If the CLI holds up: the personal line in ONBOARDING.md becomes the
   `when` sentence, and `install` may default to `--cli`.
+- Belief 8: the `install --cli` section names moments of changing code
+  ("before changing a signature"). One arm on `bugfix_trial.py` with a
+  sentence for debugging: who sets or clears a field
+  (`codegraph usages Type.field`), who calls a method and what it does
+  with the result, what a code path reaches. The checkout and the three
+  tasks are ready to rebuild from the script's docstring. Read whether the
+  first grep becomes a graph call, and whether T3 finds the leases.
+- `find` on a type gives its file only. In T2b the agent ran four greps to
+  list `HeapEstimator`'s static methods and one for `extends PathValue`.
+  First step: `find` on a type also prints its members with signatures
+  and its direct subtypes, cut to the first lines; check on that run.
 
 ## 3. `usages` context: what is left
 
@@ -219,7 +236,28 @@ Open:
 First step: the hook hint and the instruction sentence, then the three
 questions, one run each with and without.
 
-## 6. After the hardening pass
+## 6. Overrides of library methods have no edge
+
+Cost: a session.
+
+What we know: no project method has an `OVERRIDES` edge to a library
+method (0 in the neo4j graph; FINDINGS, "Bug fixes that need exploring").
+`PropertyShardLeases.iterator` is not linked to `Iterable.iterator`, so
+"what can this writer reach" over `INVOKES|OVERRIDDEN_BY` stops at every
+`for (x : iterable)`, `Runnable.run`, `Comparable.compareTo`,
+`Function.apply`. The type hierarchy to the JDK types is there (39 direct
+`Iterable` implementors, 59 `Runnable`), and call edges carry
+`receiver`, which is how `usages Leases.iterator` finds its callers.
+`path` has a hand-off step for executors, which is a guess.
+
+First step: in the bytecode merge, an `OVERRIDES` edge from a project
+method to the library method it overrides (name and erased descriptor,
+through the supertypes), and `OVERRIDDEN_BY` back. Then the fan-out: an
+`OVERRIDDEN_BY` from `Iterable.iterator` reaches every iterable in the
+repository. Compare with following the call's `receiver` to its subtypes
+only, on the T3 query (`codegraph/eval/results/bugfix/t3-query.txt`).
+
+## 7. After the hardening pass
 
 Cost: each a few hours unless said.
 

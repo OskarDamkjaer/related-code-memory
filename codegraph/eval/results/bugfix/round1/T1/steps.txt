@@ -1,0 +1,57 @@
+  1 [grep] cd community/bolt 2>/dev/null || cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt; grep -rn "protocol()" --include=*.java /tmp/claude-0/s/435988024475/scratchpad/w/neo4j -l | head -50; grep -rn "BoltProtocol protocol()" --include=*.java /tmp/claude-0/s/435988024475/scratchpad/w/neo4j
+  2 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt/protocol; grep -n "protocol\|Protocol" common/connector/connection/AbstractConnection.java; sed -n 185,197p common/connector/connection/Connection.java; grep -rn "protocol()" /tmp/claude-0/s/435988024475/scratchpad/w/neo4j --include=*.java | grep -v "StateMachineV\|StateMachineProvider"
+  3 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt; grep -rn "protocol\.\(set\|get\|compare\|getAndSet\)\|\.protocol\b" --include=*.java . | grep -v "^./protocol/common/connector/connection/AbstractConnection.java:2[7-9]"; sed -n 35,70p protocol/io/reader/ConnectionPackstreamValueReader.java; sed -n 250,262p protocol/common/connector/connection/AbstractConnection.java
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt; grep -rn "protocol\.\(set\|getAndSet\|compareAndSet\|get\)(" --include=*.java . ; grep -rn "protocol()" --include=*.java /tmp/claude-0/s/435988024475/scratchpad/w/neo4j -r | grep -i "connection\|ctx" | grep -v "Info()\|/test/"
+  5 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection; sed -n 575,625p AtomicSchedulingConnection.java; sed -n 318,326p AbstractConnection.java; sed -n 400,430p AbstractConnection.java
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src && python3 - <<'E'
+p='main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java'
+s=open(p).read()
+s=s.replace("""        BoltProtocol protocol;
+        do {
+            protocol = this.protocol.get();
+        } while (!this.protocol.compareAndSet(protocol, null));
+
+""","")
+open(p,'w').write(s)
+p='main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java'
+s=open(p).read()
+s=s.replace("""        return this.protocol.get();
+    }""","""        var protocol = this.protocol.get();
+        if (protocol == null) {
+            throw new IllegalStateException("Connection has yet to select a protocol version");
+        }
+
+        return protocol;
+    }""",1)
+open(p,'w').write(s)
+p='main/java/org/neo4j/bolt/protocol/common/connector/connection/Connection.java'
+s=open(p).read()
+s=s.replace("@return a protocol or null if none has been selected yet.","@return a protocol.\n     * @throws IllegalStateException when no protocol has been selected yet.")
+open(p,'w').write(s)
+E
+grep -n "BoltProtocol" main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java; sed -n 700,715p test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
+  7 [mvn] sed -i '/^import org.neo4j.bolt.protocol.common.BoltProtocol;/d' main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+python3 - <<'E'
+p='test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java'
+s=open(p).read()
+s=s.replace("""        Assertions.assertThat(this.connection.protocol()).isNull();
+
+        this.selectProtocol();
+
+        Assertions.assertThat(this.connection.protocol()).isSameAs(this.protocol);
+    }""","""        Assertions.assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> this.connection.protocol())
+                .withMessage("Connection has yet to select a protocol version");
+
+        this.selectProtocol();
+
+        Assertions.assertThat(this.connection.protocol()).isSameAs(this.protocol);
+
+        this.connection.close();
+        this.connection.closeFuture();
+
+        Assertions.assertThat(this.connection.protocol()).isSameAs(this.protocol);
+    }""")
+open(p,'w').write(s)
+E
+cd .. && mvn -o -q test -Dtest=AtomicSchedulingConnectionTest 2>&1 | tail -30

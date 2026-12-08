@@ -1,0 +1,43 @@
+diff --git a/community/cypher/runtime-util-tests/src/test/java/org/neo4j/cypher/operations/PathValueBuilderTest.java b/community/cypher/runtime-util-tests/src/test/java/org/neo4j/cypher/operations/PathValueBuilderTest.java
+index 46d591a9ba8..d5dc201384b 100644
+--- a/community/cypher/runtime-util-tests/src/test/java/org/neo4j/cypher/operations/PathValueBuilderTest.java
++++ b/community/cypher/runtime-util-tests/src/test/java/org/neo4j/cypher/operations/PathValueBuilderTest.java
+@@ -21,6 +21,7 @@ package org.neo4j.cypher.operations;
+ 
+ import static org.assertj.core.api.Assertions.assertThat;
+ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
++import static org.junit.jupiter.api.Assertions.assertEquals;
+ import static org.mockito.ArgumentMatchers.any;
+ import static org.mockito.ArgumentMatchers.anyLong;
+ import static org.mockito.Mockito.mock;
+@@ -101,6 +102,30 @@ class PathValueBuilderTest {
+         assertThat(builder.build()).isEqualTo(path(n1, r1, n2, r2, n3));
+     }
+ 
++    @Test
++    void shouldEstimateSameHeapUsageAsEquivalentComputedPath() {
++        // Given  (n1)<--(n2)-->(n3)
++        VirtualNodeValue n1 = node(42);
++        VirtualNodeValue n2 = node(43);
++        VirtualNodeValue n3 = node(44);
++        VirtualRelationshipValue r1 = relationship(1337, n2, n1);
++        VirtualRelationshipValue r2 = relationship(1338, n2, n3);
++        PathValueBuilder builder = builder(n1, n2, n3, r1, r2);
++
++        // When (n1)<--(n2)--(n3)
++        builder.addNode(n1);
++        builder.addIncoming(r1);
++        builder.addUndirected(r2);
++
++        // Then
++        PathReference built = (PathReference) builder.build();
++        assertEquals(path(n1, r1, n2, r2, n3).estimatedHeapUsage(), built.estimatedHeapUsage());
++        // added for the trial: the estimate includes the nodes and relationships
++        long elements = n1.estimatedHeapUsage() + n2.estimatedHeapUsage() + n3.estimatedHeapUsage()
++                + r1.estimatedHeapUsage() + r2.estimatedHeapUsage();
++        assertThat(built.estimatedHeapUsage()).isGreaterThan(elements);
++    }
++
+     @Test
+     void shouldHandleEmptyMultiRel() {
+         // Given  (n1)<--(n2)-->(n3)

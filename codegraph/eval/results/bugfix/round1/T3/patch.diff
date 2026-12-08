@@ -1,0 +1,233 @@
+diff --git a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingIntObjectHashMap.java b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingIntObjectHashMap.java
+index 04bacd7c234..e7580daac03 100644
+--- a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingIntObjectHashMap.java
++++ b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingIntObjectHashMap.java
+@@ -25,7 +25,17 @@ import static org.neo4j.memory.HeapEstimator.OBJECT_REFERENCE_BYTES;
+ import static org.neo4j.memory.HeapEstimator.alignObjectSize;
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+ 
++import java.util.Collection;
++import java.util.Iterator;
++import java.util.List;
++import org.eclipse.collections.api.LazyIterable;
++import org.eclipse.collections.api.block.procedure.Procedure;
++import org.eclipse.collections.api.block.procedure.primitive.IntObjectProcedure;
++import org.eclipse.collections.api.block.procedure.primitive.IntProcedure;
++import org.eclipse.collections.api.tuple.primitive.IntObjectPair;
++import org.eclipse.collections.impl.factory.primitive.IntLists;
+ import org.eclipse.collections.impl.map.mutable.primitive.IntObjectHashMap;
++import org.eclipse.collections.impl.tuple.primitive.PrimitiveTuples;
+ import org.neo4j.memory.MemoryTracker;
+ import org.neo4j.util.VisibleForTesting;
+ 
+@@ -57,6 +67,75 @@ public class HeapTrackingIntObjectHashMap<V> extends IntObjectHashMap<V> impleme
+         super.allocateTable(sizeToAllocate);
+     }
+ 
++    // Iteration is always in ascending key order so that it depends neither on insertion order nor on
++    // what was added and removed before (the underlying open-addressing table layout does).
++
++    private int[] sortedKeys() {
++        var keys = new org.eclipse.collections.impl.list.mutable.primitive.IntArrayList(size());
++        super.forEachKey(keys::add);
++        int[] array = keys.toArray();
++        java.util.Arrays.sort(array);
++        return array;
++    }
++
++    @Override
++    public LazyIterable<IntObjectPair<V>> keyValuesView() {
++        int[] keys = sortedKeys();
++        List<IntObjectPair<V>> pairs = new java.util.ArrayList<>(keys.length);
++        for (int key : keys) {
++            pairs.add(PrimitiveTuples.pair(key, get(key)));
++        }
++        return org.eclipse.collections.impl.factory.Lists.immutable
++                .<IntObjectPair<V>>withAll(pairs)
++                .asLazy();
++    }
++
++    @Override
++    public org.eclipse.collections.api.LazyIntIterable keysView() {
++        return IntLists.immutable.of(sortedKeys()).asLazy();
++    }
++
++    @Override
++    public Collection<V> values() {
++        int[] keys = sortedKeys();
++        List<V> values = new java.util.ArrayList<>(keys.length);
++        for (int key : keys) {
++            values.add(get(key));
++        }
++        return java.util.Collections.unmodifiableList(values);
++    }
++
++    @Override
++    public Iterator<V> iterator() {
++        return values().iterator();
++    }
++
++    @Override
++    public void forEachKeyValue(IntObjectProcedure<? super V> procedure) {
++        for (int key : sortedKeys()) {
++            procedure.value(key, get(key));
++        }
++    }
++
++    @Override
++    public void forEachKey(IntProcedure procedure) {
++        for (int key : sortedKeys()) {
++            procedure.value(key);
++        }
++    }
++
++    @Override
++    public void forEachValue(Procedure<? super V> procedure) {
++        for (int key : sortedKeys()) {
++            procedure.value(get(key));
++        }
++    }
++
++    @Override
++    public void each(Procedure<? super V> procedure) {
++        forEachValue(procedure);
++    }
++
+     @Override
+     public void close() {
+         memoryTracker.releaseHeap(arraysHeapSize(trackedCapacity) + SHALLOW_SIZE);
+diff --git a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+index 552f4fe26a8..b10536523c5 100644
+--- a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
++++ b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+@@ -25,7 +25,17 @@ import static org.neo4j.memory.HeapEstimator.OBJECT_REFERENCE_BYTES;
+ import static org.neo4j.memory.HeapEstimator.alignObjectSize;
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+ 
++import java.util.Collection;
++import java.util.Iterator;
++import java.util.List;
++import org.eclipse.collections.api.LazyIterable;
++import org.eclipse.collections.api.block.procedure.Procedure;
++import org.eclipse.collections.api.block.procedure.primitive.LongObjectProcedure;
++import org.eclipse.collections.api.block.procedure.primitive.LongProcedure;
++import org.eclipse.collections.api.tuple.primitive.LongObjectPair;
++import org.eclipse.collections.impl.factory.primitive.LongLists;
+ import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;
++import org.eclipse.collections.impl.tuple.primitive.PrimitiveTuples;
+ import org.neo4j.memory.MemoryTracker;
+ import org.neo4j.util.VisibleForTesting;
+ 
+@@ -62,6 +72,75 @@ public class HeapTrackingLongObjectHashMap<V> extends LongObjectHashMap<V> imple
+         super.allocateTable(sizeToAllocate);
+     }
+ 
++    // Iteration is always in ascending key order so that it depends neither on insertion order nor on
++    // what was added and removed before (the underlying open-addressing table layout does).
++
++    private long[] sortedKeys() {
++        var keys = new org.eclipse.collections.impl.list.mutable.primitive.LongArrayList(size());
++        super.forEachKey(keys::add);
++        long[] array = keys.toArray();
++        java.util.Arrays.sort(array);
++        return array;
++    }
++
++    @Override
++    public LazyIterable<LongObjectPair<V>> keyValuesView() {
++        long[] keys = sortedKeys();
++        List<LongObjectPair<V>> pairs = new java.util.ArrayList<>(keys.length);
++        for (long key : keys) {
++            pairs.add(PrimitiveTuples.pair(key, get(key)));
++        }
++        return org.eclipse.collections.impl.factory.Lists.immutable
++                .<LongObjectPair<V>>withAll(pairs)
++                .asLazy();
++    }
++
++    @Override
++    public org.eclipse.collections.api.LazyLongIterable keysView() {
++        return LongLists.immutable.of(sortedKeys()).asLazy();
++    }
++
++    @Override
++    public Collection<V> values() {
++        long[] keys = sortedKeys();
++        List<V> values = new java.util.ArrayList<>(keys.length);
++        for (long key : keys) {
++            values.add(get(key));
++        }
++        return java.util.Collections.unmodifiableList(values);
++    }
++
++    @Override
++    public Iterator<V> iterator() {
++        return values().iterator();
++    }
++
++    @Override
++    public void forEachKeyValue(LongObjectProcedure<? super V> procedure) {
++        for (long key : sortedKeys()) {
++            procedure.value(key, get(key));
++        }
++    }
++
++    @Override
++    public void forEachKey(LongProcedure procedure) {
++        for (long key : sortedKeys()) {
++            procedure.value(key);
++        }
++    }
++
++    @Override
++    public void forEachValue(Procedure<? super V> procedure) {
++        for (long key : sortedKeys()) {
++            procedure.value(get(key));
++        }
++    }
++
++    @Override
++    public void each(Procedure<? super V> procedure) {
++        forEachValue(procedure);
++    }
++
+     @Override
+     public void close() {
+         memoryTracker.releaseHeap(arraysHeapSize(trackedCapacity) + SHALLOW_SIZE);
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+index 509ea1f3a6e..3ef43218fc6 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+@@ -311,14 +311,17 @@ public class TransactionRecordState implements RecordState {
+                         noOfCommands, commands.size(), skippedCommands);
+         if (groupDegreesUpdater.degrees != null) {
+             memoryTracker.allocateHeap(groupDegreesUpdater.degrees.size() * Command.GroupDegreeCommand.SHALLOW_SIZE);
+-            groupDegreesUpdater.degrees.forEachKeyValue((key, delta) -> {
++            // Sorted by key so that the command order doesn't depend on hash order
++            long[] degreeKeys = groupDegreesUpdater.degrees.keysView().toSortedArray();
++            for (long key : degreeKeys) {
++                MutableLong delta = groupDegreesUpdater.degrees.get(key);
+                 if (delta.longValue() != 0) {
+                     long groupId = Command.GroupDegreeCommand.groupIdFromCombinedKey(key);
+                     RelationshipDirection direction = Command.GroupDegreeCommand.directionFromCombinedKey(key);
+                     commands.add(new Command.GroupDegreeCommand(
+                             commandSerialization, groupId, direction, delta.longValue()));
+                 }
+-            });
++            }
+         }
+ 
+         if (upgrade != null) {
+diff --git a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+index 8e944ca8306..c708906a6a5 100644
+--- a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
++++ b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+@@ -103,7 +103,7 @@ public class SchemaRuleMapifier {
+      * @see #unmapifySchemaRule(long, Map)
+      */
+     public static Map<String, Value> mapifySchemaRule(SchemaRule rule) {
+-        Map<String, Value> map = new HashMap<>();
++        Map<String, Value> map = new java.util.TreeMap<>();
+         putStringProperty(map, PROP_SCHEMA_RULE_NAME, rule.getName());
+ 
+         // Schema

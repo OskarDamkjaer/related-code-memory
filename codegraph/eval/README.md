@@ -35,6 +35,7 @@ written down before the runs (`tasks.json`, `truth/`).
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
 | `matrix_report.py` | the tables across that model matrix |
 | `cli_trial.py` | signature changes on a built apache/commons-cli: no graph, the MCP server, or the `codegraph` shell commands, each with a one-line or the `install` instruction; counts graph calls and greps per run, scored by compiling; results in `results/cli-trial/` |
+| `bugfix_trial.py` | three real neo4j bug fixes, reverted and given as issues, with `codegraph` in the shell; scored by the fixes' own tests; writes each run's tool calls in order (`steps.txt`); results in `results/bugfix/` |
 | `bench.py`, `bench_tasks.json` | change tasks where callers mostly never name the type, run in a built neo4j checkout and scored by compiling; results in `results/bench/`; the steer trial in `results/trial-steer/` |
 
 The truth scripts keep their numbers: each writes the file with the same
@@ -53,6 +54,7 @@ Copied from `WORK` after each run. Each one is cited in FINDINGS.
 | `results/matrix/` | scores per model, with and without a shell |
 | `results/batch3/run1`, `run2` | two runs of batch 3 in four setups |
 | `results/cli-trial/` | `cli_trial.py`: 42 runs in seven arms (`table.md`), then the CLI arms again after two changes to the `usages` answer (`after-sections/`, `after-declaration/`), and with source lines shaped like `grep -n` output (`grep-lines/`) |
+| `results/bugfix/` | `bugfix_trial.py`: round 1 (issues that name the classes) and round 2 (symptoms only), per task `result.json`, `steps.txt`, `patch.diff`, transcript; `t3-query.txt`, the one query for T3 |
 | `results/bytecode.json` | graph accuracy after round three |
 | `results/bytecode-before-fixes.json` | the same before round three (the "was ... before" numbers) |
 

@@ -1,0 +1,204 @@
+  1 [grep] cd community && grep -rl "Command" --include=*.java -e "HashMap\|Map<" kernel/src/main 2>/dev/null | grep -i "command" | head -30
+  2 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j && git log --oneline | head -3; grep -rlE "Map" --include=*Command*.java community | grep -v /test/ | head -40
+  3 [grep] cd community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/ && grep -n "Map\|Set<" LogCommandSerializationV4_2.java LogCommandSerializationV5_0.java | head -40; grep -ln "Map\|Set<" *Command*.java
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community && grep -n "Map\|Set" schema/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java | head -40; grep -rn "Map\|Set\b" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/Command.java | head -30; ls record-storage-engine/src/main/java/org/neo4j/internal/recordstorage | head -80
+  5 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage && cat RecordChanges.java | sed -n 20,400p; grep -n "Map\|Set" RecordChangeSet.java; grep -n "Map\|Set<\|Set;" RecordStorageCommandCreationContext.java EntityCommandGrouper.java
+  6 [grep] grep -rn "newLongObjectMap" --include=*.java . | grep -v "/test/" | head -20; find . -path ./node_modules -prune -o -name "HeapTracking*.java" -print | grep -v test
+  7 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage && grep -n "changes()\|Map\|Set<\|Sets\b" TransactionRecordState.java | head -50; sed -n 1,80p ../../../../../../../../../collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java | sed -n 20,80p
+  8 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && sed -n 155,330p record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java; sed -n 20,200p collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+  9 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && f=$(find . -name SchemaRuleMapifier.java); echo $f; grep -n "Map\|Set" $f | head -40; grep -n "Map\|Set<" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java; grep -rn "CountsRecordState\|extractCommands" --include=*.java -l . | grep -v /test/
+ 10 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && grep -n "extractCommands\|Map\|Set<" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordStorageEngine.java | head -30; sed -n 100,125p storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; sed -n 150,160p storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; grep -n "Map\|Set" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java | head
+ 11 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && grep -n "extractCommands" -B3 -A40 record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java | head -90; grep -n "class\|Map" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java | head -20; grep -n "entries()" -B3 -A10 $(find . -name IndexConfig.java | head -1)
+ 12 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && f=$(find . -name CountsDelta.java); echo $f; sed -n 20,120p $f; grep -n "Map" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java | sed -n 1,5p; sed -n 636,665p record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+ 13 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && grep -rn "nodeCounts\|relationshipCounts" --include=*.java . | grep -v "/test/" | grep -v "CountsDelta.java" | head; ls ~/.m2/repository/org/eclipse/collections/eclipse-collections/; grep -rn "SortedMap\|TreeMap" collections/src/main --include=*.java -l | head
+ 14 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && python3 - <<'E'
+import re
+p='kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java'
+s=open(p).read()
+s=s.replace('''import org.eclipse.collections.api.map.MutableMap;
+import org.eclipse.collections.impl.map.mutable.UnifiedMap;
+import org.eclipse.collections.impl.map.mutable.primitive.IntLongHashMap;
+''','''import java.util.Comparator;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.BiConsumer;
+''')
+s=s.replace('''    protected final IntLongHashMap nodeCounts = new IntLongHashMap();
+    protected final MutableMap<RelationshipKey, MutableLong> relationshipCounts = UnifiedMap.newMap();
+''','''    // Sorted maps, so that iteration order only depends on the content, not on the history of the map.
+    protected final TreeMap<Integer, Long> nodeCounts = new TreeMap<>();
+    protected final TreeMap<RelationshipKey, MutableLong> relationshipCounts = new TreeMap<>();
+''')
+s=s.replace('nodeCounts.getIfAbsent(labelId, DEFAULT_COUNT)','nodeCounts.getOrDefault(labelId, DEFAULT_COUNT)')
+s=s.replace('nodeCounts.updateValue(labelId, DEFAULT_COUNT, l -> l + delta);','nodeCounts.merge(labelId, delta, Long::sum);')
+s=s.replace('''            relationshipCounts
+                    .getIfAbsentPutWithKey(relationshipKey, k -> new MutableLong(DEFAULT_COUNT))
+                    .add(delta);''','''            relationshipCounts
+                    .computeIfAbsent(relationshipKey, k -> new MutableLong(DEFAULT_COUNT))
+                    .add(delta);''')
+s=s.replace('''        nodeCounts.forEachKeyValue(visitor::visitNodeCount);
+        relationshipCounts.forEachKeyValue((k, count) ->''','''        nodeCounts.forEach(visitor::visitNodeCount);
+        relationshipCounts.forEach((k, count) ->''')
+s=s.replace('''    public record RelationshipKey(int startLabelId, int typeId, int endLabelId) {}''','''    public record RelationshipKey(int startLabelId, int typeId, int endLabelId) implements Comparable<RelationshipKey> {
+        private static final Comparator<RelationshipKey> ORDER = Comparator.comparingInt(RelationshipKey::startLabelId)
+                .thenComparingInt(RelationshipKey::typeId)
+                .thenComparingInt(RelationshipKey::endLabelId);
+
+        @Override
+        public int compareTo(RelationshipKey o) {
+            return ORDER.compare(this, o);
+        }
+    }''')
+s=s.replace('import java.util.Map;\nimport java.util.TreeMap;\nimport java.util.function.BiConsumer;','import java.util.TreeMap;')
+open(p,'w').write(s)
+p='record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java'
+s=open(p).read()
+s=s.replace('nodeCounts.forEachKeyValue((labelId, count) ->','nodeCounts.forEach((labelId, count) ->').replace('toIntExact(labelId)','labelId')
+s=s.replace('relationshipCounts.forEachKeyValue(','relationshipCounts.forEach(')
+open(p,'w').write(s)
+p='record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java'
+s=open(p).read()
+s=s.replace('private MutableLongObjectMap<MutableLong> degrees;','private TreeMap<Long, MutableLong> degrees;')
+s=s.replace('degrees = LongObjectMaps.mutable.empty();','degrees = new TreeMap<>();')
+s=s.replace('degrees.getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), MutableLong::new)','degrees.computeIfAbsent(combinedKeyOnGroupAndDirection(groupId, direction), k -> new MutableLong())')
+s=s.replace('groupDegreesUpdater.degrees.forEachKeyValue(','groupDegreesUpdater.degrees.forEach(')
+s=s.replace('import java.util.EnumMap;','import java.util.EnumMap;\nimport java.util.TreeMap;')
+open(p,'w').write(s)
+E
+grep -n "toIntExact\|MutableLongObjectMap\|LongObjectMaps" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/{CountsRecordState,TransactionRecordState}.java; sed -n 20,40p kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
+ 15 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && python3 - <<'E'
+p='kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java'
+s=open(p).read()
+s=s.replace('import org.apache.commons.lang3.mutable.MutableLong;\nimport java.util.Comparator;\nimport java.util.TreeMap;\n','import java.util.Comparator;\nimport java.util.TreeMap;\nimport org.apache.commons.lang3.mutable.MutableLong;\n')
+open(p,'w').write(s)
+p='record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/CountsRecordState.java'
+s=open(p).read()
+s=s.replace('import static java.lang.StrictMath.toIntExact;\n','')
+open(p,'w').write(s)
+p='record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java'
+s=open(p).read()
+s=s.replace('import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;\nimport org.eclipse.collections.impl.factory.primitive.LongObjectMaps;\n','')
+open(p,'w').write(s)
+p='storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java'
+s=open(p).read()
+s=s.replace('Map<String, Value> map = new HashMap<>();\n        putStringProperty(map, PROP_SCHEMA_RULE_NAME','Map<String, Value> map = new TreeMap<>();\n        putStringProperty(map, PROP_SCHEMA_RULE_NAME')
+s=s.replace('import java.util.Map.Entry;','import java.util.Map.Entry;\nimport java.util.TreeMap;')
+open(p,'w').write(s)
+E
+grep -n "HashMap" storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; sed -n 20,32p storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+ 16 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && python3 - <<'E'
+p='storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java'
+s=open(p).read()
+s=s.replace('import java.util.TreeMap;\nimport java.util.Optional;\nimport java.util.OptionalLong;','import java.util.Optional;\nimport java.util.OptionalLong;\nimport java.util.TreeMap;')
+open(p,'w').write(s)
+E
+sed -n 210,230p storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; f=$(find . -name PropertyTypeSet.java); grep -n "Set\|Map\|iterator\|sort" $f | head -30
+ 17 [mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/ && python3 - <<'E'
+p='collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java'
+s=open(p).read()
+s=s.replace('''import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;''','''import java.util.AbstractCollection;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
+import org.eclipse.collections.api.block.function.Function;
+import org.eclipse.collections.api.block.procedure.Procedure;
+import org.eclipse.collections.api.block.procedure.primitive.LongObjectProcedure;
+import org.eclipse.collections.api.block.procedure.primitive.LongProcedure;
+import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;''')
+s=s.replace('''    @Override
+    public void close() {''','''    // Iteration is always in ascending key order, so that it depends only on the content of the map and not on
+    // insertion order, removals or capacity.
+
+    private long[] sortedKeys() {
+        long[] keys = keySet().toArray();
+        Arrays.sort(keys);
+        return keys;
+    }
+
+    @Override
+    public void forEachKeyValue(LongObjectProcedure<? super V> procedure) {
+        for (long key : sortedKeys()) {
+            procedure.value(key, get(key));
+        }
+    }
+
+    @Override
+    public void forEachKey(LongProcedure procedure) {
+        for (long key : sortedKeys()) {
+            procedure.value(key);
+        }
+    }
+
+    @Override
+    public void forEachValue(Procedure<? super V> procedure) {
+        for (long key : sortedKeys()) {
+            procedure.value(get(key));
+        }
+    }
+
+    @Override
+    public void forEach(Procedure<? super V> procedure) {
+        forEachValue(procedure);
+    }
+
+    @Override
+    public Iterator<V> iterator() {
+        long[] keys = sortedKeys();
+        return new Iterator<>() {
+            private int next;
+
+            @Override
+            public boolean hasNext() {
+                return next < keys.length;
+            }
+
+            @Override
+            public V next() {
+                if (next >= keys.length) {
+                    throw new NoSuchElementException();
+                }
+                return get(keys[next++]);
+            }
+        };
+    }
+
+    /**
+     * @return a read-only snapshot-ordered view of the values, in ascending key order.
+     */
+    @Override
+    public Collection<V> values() {
+        return new AbstractCollection<>() {
+            @Override
+            public Iterator<V> iterator() {
+                return HeapTrackingLongObjectHashMap.this.iterator();
+            }
+
+            @Override
+            public int size() {
+                return HeapTrackingLongObjectHashMap.this.size();
+            }
+        };
+    }
+
+    @Override
+    public void close() {''')
+s=s.replace('import org.eclipse.collections.api.block.function.Function;\n','')
+open(p,'w').write(s)
+E
+cd .. && (mvn -o -q -pl community/collections,community/kernel-api,community/storage-engine-util,community/record-storage-engine install -DskipTests 2>&1 | tail -30)
+ 18 [mvn] mvn -o -q -pl community/collections,community/kernel-api,community/storage-engine-util,community/record-storage-engine spotless:apply 2>&1 | tail -5; git status --short; mvn -o -q -pl community/collections,community/kernel-api,community/storage-engine-util,community/record-storage-engine install -DskipTests 2>&1 | tail -20
+ 19 [grep,mvn] for m in "collections:HeapTracking*" "record-storage-engine:TransactionRecordStateTest,CountsRecordStateTest,RecordChanges*" "storage-engine-util:SchemaRuleMapifier*"; do mvn -o -pl community/${m%%:*} test -Dtest="${m#*:}" -Dsurefire.failIfNoSpecifiedTests=false 2>&1 | grep -E "Tests run:|ERROR|FAIL" | tail -5; done
+ 20 [grep,mvn] mvn -o -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,CountsRecordStateTest' -Dsurefire.failIfNoSpecifiedTests=false 2>&1 | grep -E "Tests run:|ERROR" | head -20
+ 21 [grep,mvn] git stash -q && mvn -o -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest' 2>&1 | grep -E "Tests run:" | tail -1; git stash pop -q; sed -n 1,40p community/record-storage-engine/target/surefire-reports/*TransactionRecordStateTest.txt | cut -c1-300
+ 22 [grep,mvn] python3 - <<'E'
+p='community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java'
+s=open(p).read()
+s=s.replace('''        long[] keys = keySet().toArray();
+        Arrays.sort(keys);''','''        long[] keys = new long[size()];
+        int[] i = {0};
+        super.forEachKey(key -> keys[i[0]++] = key);
+        Arrays.sort(keys);''')
+open(p,'w').write(s)
+E
+mvn -o -q -pl community/collections spotless:apply install -DskipTests 2>&1 | grep ERROR | head; mvn -o -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,CountsRecordStateTest,*RecordChange*,*Command*Test' -Dsurefire.failIfNoSpecifiedTests=false 2>&1 | grep -E "Tests run:|ERROR" | tail -8

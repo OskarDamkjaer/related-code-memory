@@ -1,0 +1,16 @@
+{
+ "task": "T2b",
+ "arm": "cli",
+ "model": "sonnet",
+ "wall_s": 41,
+ "cost": 0.1240551,
+ "turns": 11,
+ "hidden_tests": {
+  "PathValueBuilderTest": true
+ },
+ "files": 2,
+ "graph": 1,
+ "grep": 9,
+ "read": 0,
+ "mvn": 1
+}
