@@ -90,9 +90,14 @@ The open takes 7.0 s wall and 11.6 s CPU, and peaks at 1.4 GB. It is not
 disk and not Parquet decoding: pyarrow reads all five files on one thread
 in 0.8 s. Relate loads the whole snapshot into heap objects at every open,
 then rebuilds adjacency, statistics and all indexes, which are not stored
-(the manifest only has their definitions). Stack samples (34, with gdb)
-show the main thread waiting on one loader thread for most of the load,
-and the adjacency and index rebuild on the main thread alone.
+(the manifest only has their definitions). Stack samples of the main
+thread (188 over three opens, with gdb): loading nodes 11%, loading
+relationships 29%, rebuilding adjacency 19%, a memory-accounting pass over
+every node property (`structure_bytes`) 16%, rebuilding indexes 26%. The
+file load uses the four loader threads (all four in about 40% of its
+samples). The accounting pass, the index rebuild and half of the adjacency
+rebuild run on the main thread with no loader busy, so a bit over half of
+the open is serial.
 
 | Store (variants imported from the same CSV) | Open |
 |---|---|
@@ -115,6 +120,11 @@ Settings tried: `RELATE_LOAD_THREADS` 1, 2, 4, 8 gives 10.5, 8.8, 7.1,
 6.4 s (4 is the default here). A `.rl` bundle and a `relate clone` open in
 the same time; a JSON snapshot takes 14 s. A writable open takes the same.
 An empty store opens in 7 ms, so there is no fixed start-up cost.
+
+A synthetic graph of the same size (`codegraph/eval/relate_open_repro.py`,
+8 node properties, 5 indexes) opens in 7.5 s, 5.0 s without indexes, with
+the same phases. The report for Relate is
+[RELATE_OPEN_REPORT.md](RELATE_OPEN_REPORT.md).
 
 What follows is in TODO, "Open time".
 

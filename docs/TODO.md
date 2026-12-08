@@ -259,8 +259,9 @@ often.
   (`SharedRelate(client=False)`, as the edit hook does) and print the
   rows; fall back to the CLI for relate flags the HTTP API has no
   counterpart for.
-- **Report to Relate:** indexes are rebuilt at open instead of stored, and
-  the load uses one thread most of the time. Needs the user's go-ahead
-  (`relate agent-feedback`).
+- **Report to Relate:** written, with a synthetic repro, in
+  [RELATE_OPEN_REPORT.md](RELATE_OPEN_REPORT.md): indexes rebuilt at every
+  open, a serial memory-accounting pass, a partly serial adjacency
+  rebuild. Not sent. First step: decide where it goes.
 - **Not worth doing for speed alone:** dropping `CO_CHANGED` or git
   history by default. It saves about a second and the agent uses both.
