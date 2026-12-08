@@ -3730,10 +3730,87 @@ evaluation"); the JVM questions where the graph did change the answer
 (receiver types, overloads, what reaches a JDK method) have no Rust
 counterpart tried here. One run per cell.
 
-Not done: the same four questions on a Java repository in this session.
-Building a freshly cloned Java project was refused by the session's
-permission layer, so the JVM side of every comparison above is from the
-earlier sections.
+## Rust and Java measured the same way (2026-12-08)
+
+The section above compared Rust numbers of that day with JVM numbers from
+earlier sections. Here both sides are measured with the same steps in one
+session: the graph from source against the compiler's output, and the
+same five question shapes put to agents with and without the graph.
+
+Repositories: Relate v1.4.0 (commit 5085467) for Rust, and Apache
+commons-compress at tag `rel/commons-compress-1.28.0` for Java, with the
+released `commons-compress-1.28.0.jar` from Maven Central as the
+compiler's output (a Maven build of the checkout was refused by the
+session's permission layer; the jar is the build of that tag, and the
+index found no class older or newer than its source to complain about).
+Test code is not in the jar, so everything below is main code.
+
+**Graph against the compiler.** For Java, `eval/bytecode.py` on a store
+indexed with `--no-bytecode`; for Rust, `eval/rust_ir.py` as above. Both
+count caller and callee pairs inside the repository.
+
+| | Compiler's calls the graph has | Graph's calls the compiler has |
+| --- | --- | --- |
+| Java from source, commons-compress (4670 pairs) | 99.4% | 97.7% |
+| Java from source, neo4j (earlier section "Graph accuracy") | 93.8% | 96.2% |
+| Rust, relate-storage and relate-executor (12,321 pairs) | 96.9% | 99.1%, `dyn` calls left out |
+| Rust, ripgrep, seven crates (1298 pairs) | 95.6% | 98.2%, `dyn` calls left out |
+
+The index's own line for commons-compress with the jar says the same in
+round numbers (calls 97% found, 98% confirmed; it counts overloads and
+JDK callees too). With class files the Java graph then takes the
+compiler's edges, so nothing is left to miss; Rust has no such second
+step, the few percent stay. Java from source also has supertypes at 278
+of 278 and field reads at 98.0% found with 81.4% confirmed on this
+repository; Rust has no field-read check.
+
+How often run: the Java check once. The Rust check on ripgrep twice, the
+second time after deleting the stored rust-analyzer output and indexing
+again: the same 1241 of 1298 pairs both times. On Relate the index was
+built several times during the day while the inference changed, and the
+96.9% is one run of the final code.
+
+**Five questions, both languages, with and without the graph.** Same
+setup as above (subagents of this session, same model, no build). The
+truth for the Java questions is from `javap` on the jar, for Rust
+question 5 from the LLVM IR; neither comes from the graph. Each cell:
+answer, tool calls, seconds, tokens.
+
+| Question shape | Java, graph | Java, grep | Rust, graph | Rust, grep |
+| --- | --- | --- | --- | --- |
+| 1. Implementations and callers of an interface or trait method with a unique name | right (15 and 7); 2, 14 s, 64k | right; 4, 18 s, 63k | right (21 and 16); 2, 21 s, 66k | right; 3, 31 s, 73k |
+| 2. The same for a common name (`finish`, `open`), other methods of that name left out | right (15 and 21); 4, 25 s, 73k | right; 4, 28 s, 69k | right (14 and 9); 4, 29 s, 78k | right, counts one call in a test-support crate as well (10); 5, 36 s, 73k |
+| 3. A call chain from `main` to a method behind dynamic dispatch | right, 6 steps; 3, 19 s, 67k | the same chain; 3, 15 s, 64k | right, 10 steps; 4, 39 s, 66k | the same chain; 10, 37 s, 79k |
+| 4. A question about types: callers of `getName()` on exactly `ZipArchiveEntry`; functions that convert `io::Error` through `?` or `.into()` | right (17 of 17); 10, 41 s, 84k | right; 4, 29 s, 72k | right (43); 10, 58 s, 86k | right (43); 7, 52 s, 95k |
+| 5. Everything that reaches a method through direct calls, to any depth (`Inflater.inflate`; `vfs::bundle::write_page`) | right (29 of 29); 10, 122 s, 78k | right (29 of 29); 8, 50 s, 76k | right (24 of 24); 10, 177 s, 77k | right (24 of 24); 10, 45 s, 78k |
+
+The Java questions were asked once. Rust questions 1 to 4 are the second
+run of the four above, question 5 is one run. Over both runs of the four
+Rust questions all sixteen answers are right.
+
+What it says:
+
+- Java and Rust behave the same. On every shape both arms are right in
+  both languages, with a call or two fewer with the graph on the plain
+  questions and no gain on questions 4 and 5.
+- Question 5 was chosen as one grep should fail on: a closure of 24 and
+  29 functions over several files. It did not fail; the agent traced it
+  by hand in 8 to 10 calls. So no question tried in this session
+  separates the arms, in either language. The earlier JVM result that
+  the graph changes answers came from larger repositories and harder
+  tasks ("What helps: the agent evaluation"); nothing here repeats or
+  contradicts it for Rust.
+- On the type question in Java the agent with the graph needed more
+  calls than the one with grep: it tried several commands before finding
+  the receiver filter. On question 5 the agents with the graph took two
+  to four times as long as the ones with grep, in both languages: they
+  walked the callers one level per query instead of asking for the
+  closure in one.
+- A bug seen on the way: a fixture function in a `tests.rs` file that its
+  parent includes under `#[cfg(test)]` with a `#[path]` and another module
+  name was not marked as test code. The agent left it out by reading the
+  file. Fixed after the runs: a file named `tests.rs` or `*_test(s).rs`
+  and a module named `*_test(s)` count as test code.
 
 ## Known gaps
 

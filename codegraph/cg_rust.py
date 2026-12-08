@@ -461,7 +461,7 @@ def _top_colon(p):
 
 RE_TEST_ATTR = re.compile(r'#\[\s*(?:[\w:]+::)?(?:test|rstest|bench|test_case|proptest)\b')
 RE_CFG_TEST = re.compile(r'#\[\s*cfg\s*\(\s*(?:all\s*\(\s*)?test\b')
-RE_TEST_PATH = re.compile(r'(^|/)(tests|benches|testing)/')
+RE_TEST_PATH = re.compile(r'(^|/)(tests|benches|testing)/|(^|/)tests?\.rs$|_tests?\.rs$')
 ASSIGN_AFTER = re.compile(r'\s*(?:=(?!=)|[-+*/%&|^]=|<<=|>>=)')
 
 
@@ -638,7 +638,7 @@ class Rust:
                 head = raw[starts[enc[0]]:starts[rng[0]] + rng[1]] if enc[0] < len(starts) \
                     and rng[0] < len(starts) else ''
                 is_test = test_path or bool(RE_TEST_ATTR.search(head)) \
-                    or any(m in ('tests', 'test') for m in s.modpath) \
+                    or any(m in ('tests', 'test') or m.endswith(('_tests', '_test')) for m in s.modpath) \
                     or bool(RE_CFG_TEST.search(head))
                 row = {'id': nid, 'name': name, 'path': path, 'line': rng[0] + 1,
                        'start': sl, 'end': el, 'sig': ' '.join(sig.split()),

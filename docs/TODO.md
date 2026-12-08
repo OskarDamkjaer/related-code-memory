@@ -380,17 +380,23 @@ First step: store the command from `install --build-command CMD`, add
 Cost: one session each; low priority until someone works on a Rust
 repository with it.
 
-What we know (FINDINGS, "Rust on Relate" and "Rust: conversions, drops,
-receivers and a compiler view"; one run each): the graph is built from
+What we know (FINDINGS, "Rust on Relate", "Rust: conversions, drops,
+receivers and a compiler view" and "Rust and Java measured the same way";
+mostly one run each): the graph is built from
 `rust-analyzer scip`, every tool answers on it, and it has most of the
 direct calls the compiler emits. Open, in the order it would matter:
 
-- **Agent evidence is thin.** Four questions on Relate, one run each, all
-  answered as well with grep. First step: a question of the kind that
-  separated the arms on the JVM (which impl a call on a trait object
-  reaches at one site; everything that reaches a std function), then a
-  change task scored by `cargo check`. Also still open: the same
-  questions on a Java repository, for a like-for-like table.
+- **No question separates the arms.** Five question shapes on Relate and
+  the same five on commons-compress (FINDINGS, "Rust and Java measured the
+  same way"): all right with and without the graph in both languages,
+  including a call closure of 24 and 29 functions that was meant to be
+  beyond grep. First step: a larger closure (a few hundred functions, as
+  "everything that reaches `Vfs::rename` through trait objects" would be),
+  then a change task scored by `cargo check`.
+- **Closure questions are slow with the graph.** Agents walked callers
+  one level per query (FINDINGS, question 5). First step: check that
+  `impact` on a Rust function prints the full caller closure, and say so
+  in its description.
 - **Drops.** Only a local that is not passed on gets an edge to its
   `drop`; fields, temporaries and values in collections do not, and about
   a quarter of the edges added are wrong on the crates checked. First

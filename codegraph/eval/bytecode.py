@@ -471,9 +471,9 @@ def main():
         (calls['both'] + mcat['graph_points_at_other_declaration_in_hierarchy']) / len(truth_c), 4)
     import random
     random.seed(1)
-    calls['missing_sample'] = random.sample(sorted(
-        e for e in missing if not got_by_caller_name.get((e[0], e[1].rsplit('.', 1)[1]))),
-        min(a.samples, len(missing)))
+    unexplained = sorted(
+        e for e in missing if not got_by_caller_name.get((e[0], e[1].rsplit('.', 1)[1])))
+    calls['missing_sample'] = random.sample(unexplained, min(a.samples, len(unexplained)))
     calls['wrong_sample'] = random.sample(sorted(wrong_strict), min(a.samples, len(wrong_strict)))
     if os.environ.get('MISSING_DUMP'):       # every missed call, to group by cause
         with open(os.environ['MISSING_DUMP'], 'w') as f:

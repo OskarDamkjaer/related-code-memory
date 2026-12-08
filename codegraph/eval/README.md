@@ -33,6 +33,8 @@ written down before the runs (`tasks.json`, `truth/`).
 | `semanticdb.py` | Scala: references from scalac's SemanticDB files for one module, compared with the graph's call and read edges there |
 | `rust_grep.py` | Rust: for functions whose name is declared once in the repository, the lines where grep finds a call compared with the lines of the graph's `INVOKES` and `REFERENCES` edges |
 | `rust_ir.py` | Rust: the graph's calls for one crate against the direct calls in the LLVM IR of a debug build, the nearest thing to class files; counts per kind what each side has alone and how many inferred edges the compiler confirms |
+| `java_closure.py`, `java_sites.py` | ground truth from `javap` for the commons-compress questions: everything that reaches a method through static call targets; declarers and callers of a method by the receiver's static type |
+| `rust_closure.py` | the same closure for Rust from the LLVM IR, next to the graph's |
 | `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
 | `matrix_report.py` | the tables across that model matrix |

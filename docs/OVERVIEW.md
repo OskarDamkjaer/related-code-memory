@@ -57,7 +57,13 @@ FINDINGS says how many.
   calls and field access come from what rust-analyzer resolved, and every
   tool answers on it. Tried on ripgrep and on Relate's own source, where
   the call lines grep finds for uniquely named functions are all in the
-  graph (FINDINGS, "Rust on Relate"). No agent has used it on a task.
+  graph (FINDINGS, "Rust on Relate"). Measured the same way as Java on a
+  Java repository, it has about as many of the compiler's calls as Java
+  from source, and agents answer the same questions equally well on both
+  (FINDINGS, "Rust and Java measured the same way"). What Java has and
+  Rust lacks is the second step: with class files the Java graph takes
+  the compiler's edges, Rust keeps its few percent of misses. No agent
+  has used it on a change task.
 
 ## Where it is weak
 
