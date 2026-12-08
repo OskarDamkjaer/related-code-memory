@@ -4127,6 +4127,7 @@ static int sh_link_http(cbm_pipeline_ctx_t *ctx, int64_t src, const sh_hit_t *x)
     char qn[CBM_ROUTE_QN_SIZE];
     snprintf(qn, sizeof(qn), "__route__%s__%.*s%s", x->path, local ? 0 : (int)(auth + al - x->ext),
              x->ext, cpath);
+    cbm_utf8_trim_partial(qn);
     char authority[CBM_SZ_256]; /* the host with its port */
     if (al >= sizeof(authority)) {
         return 0;

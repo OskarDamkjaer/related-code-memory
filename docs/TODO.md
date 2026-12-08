@@ -19,7 +19,7 @@ indexed). Costs are guesses in working sessions of a few hours.
 Cost: open; a separate piece of work.
 
 [ONBOARDING.md](../ONBOARDING.md) is a guide a colleague points their agent
-at: eight steps from introduction through install, index, a with-and-without
+at: six steps from picking the repository through install, index, a with-and-without
 run of one task of theirs, the personal instruction line and a prompt to
 judge usefulness later.
 
@@ -316,7 +316,7 @@ last build get source-only edges until the person builds and refreshes
 again.
 
 The idea: the person states their build command once, at setup (`codegraph
-install` or step 2 of the onboarding guide, where it is asked for already).
+install` or step 1 of the onboarding guide, where it is asked for already).
 It is stored with the graph's options and shown by `status`. It runs only
 when asked for, for example `codegraph refresh --build`, never from the MCP
 server's own rebuilds and never from the edit hook. The stale and
