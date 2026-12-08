@@ -375,25 +375,36 @@ First step: store the command from `install --build-command CMD`, add
 `refresh --build`, and check on the two-module fixture that a plain
 `refresh` and a rebuild after a checkout do not run it.
 
-## 8. Rust with rust-analyzer as the compiler layer
+## 8. Rust: what is left after the first pass
 
-Cost: two or three sessions to a usable graph; low priority next to JVM
-work.
+Cost: one session each; low priority until someone works on a Rust
+repository with it.
 
-What we know (FINDINGS, "Rust: the source graph against rust-analyzer",
-one run on ripgrep): the indexer's trusted strategies give about half the
-calls with few wrong ones; its name guesses are mostly wrong. `rust-analyzer
-scip` gives resolved references in seconds after `cargo fetch`, including
-derived impls and `?`. It does not give trait relationships; those come
-from symbol strings or the indexer. Grep is weak on Rust for the same
-reasons the graph helps on the JVM: common method names, impls spread over
-files, derives and blanket impls. Open: whether any of that reaches an
-agent's task, and calls on `T: Trait` stop at the trait method, as JVM
-interface calls do.
+What we know (FINDINGS, "Rust on Relate", one run each on ripgrep and on
+Relate's own source): the graph is built from `rust-analyzer scip` and
+every tool answers on it. Open, in the order it would matter to an agent:
 
-First step: in `codegraph index`, when there is a `Cargo.toml` and no class
-files, run `rust-analyzer scip`, confirm or replace indexer calls by
-location as the bytecode merge does, and drop the name-guess strategies.
-Then ask two trait-heavy questions on ripgrep (who implements `Sink`, what
-reaches `Searcher::search_reader`) with and without it.
+- **No agent has used it.** Whether the graph helps on Rust the way it
+  does on JVM questions is a guess. First step: three questions on Relate
+  where grep is weak (who implements `Vfs` and which impl a call site
+  reaches, what reaches `Vfs::rename` from the CLI, what a change to a
+  widely derived trait affects), with and without the graph, one run.
+- **Refresh cost.** Any `.rs` edit makes the next refresh run
+  rust-analyzer over every workspace again, minutes on Relate. First step:
+  run it per cargo root and only for roots with a changed file; then see
+  whether a long-lived rust-analyzer (LSP) can give the same references
+  for changed files only.
+- **Conversions.** `.into()` and `?` reach a `From::from` that the graph
+  does not link, so `path` can miss a chain through an error conversion.
+  First step: count on Relate how many `impl From` methods have no caller
+  in the graph; if many, link `.into()` sites by the expected type where
+  rust-analyzer's hover or inlay output gives it.
+- **Receiver types.** `INVOKES` has no `receiver` for Rust, so "calls made
+  on this type" is not answerable as it is for JVM code. SCIP does not
+  carry it. First step: see what the type of the receiver expression
+  costs through rust-analyzer's LSP for one file.
+- **Other targets.** Code under a `cfg` for another operating system or a
+  feature that is off is source-only. First step: a second rust-analyzer
+  run with `--all-features` where the workspace allows it, merged by
+  symbol.
 

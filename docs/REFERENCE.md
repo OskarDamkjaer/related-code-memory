@@ -51,6 +51,79 @@ modules without a jar stay source-only.
 `--no-bytecode` gives a graph from source parsing alone. For Java that is
 close to complete; for Kotlin and Scala it has roughly half the calls.
 
+## Rust
+
+```bash
+codegraph index                     # runs rust-analyzer over each cargo workspace by itself
+codegraph index --scip a.scip       # or use the output of `rust-analyzer scip` you already have
+codegraph index --no-scip           # leave Rust to source parsing, on purpose
+```
+
+For Rust, rust-analyzer plays the part the class files play for JVM code.
+`index` finds every tracked `Cargo.toml` that no other workspace claims,
+runs `rust-analyzer scip` there and builds the Rust part of the graph from
+its output. Nothing is compiled, but rust-analyzer reads the whole
+workspace and its dependencies, which takes minutes and several gigabytes
+on a large one (FINDINGS, "Rust on Relate"). The output is kept in
+`.codegraph/scip/` and used again while no `.rs` or Cargo file has
+changed. It needs the `rust-analyzer` and `rust-src` components of the
+toolchain the repository pins; `CODEGRAPH_RUST_ANALYZER` names another
+binary. A repository with both Rust and JVM code gets both.
+
+How Rust maps onto the graph:
+
+- **Names** are dotted like everything else: `relate_storage.vfs.Vfs`,
+  `relate_storage.vfs.Vfs.rename`. Tools also take `Vfs::rename`. An
+  integration test, example, bench or extra binary is
+  `crate.tests.<file>`, `crate.examples.<file>` and so on, so their `main`
+  functions stay apart.
+- **Types.** A struct is `:Type:Class:Struct`, a trait
+  `:Type:Interface:Trait`, an enum `:Type:Enum`, plus `:TypeAlias` and
+  `:Union`. All carry `:Rust`. A module is a `:Package`, a cargo package
+  an `:Artifact`.
+- **Functions and methods** are `:Method:Rust`; a free function also has
+  `:Function`, a `macro_rules!` macro `:Macro`. Methods of an impl belong
+  to the type the impl is for. An impl for a type outside the repository
+  (`impl<T: Shape> Shape for Box<T>`) gets a type of its own, labelled
+  `:Impl`, named `module.<Box<T> as Shape>`.
+- **Fields, enum variants, consts and statics** are `:Field`, with
+  `:Variant`, `:Constant` or `:Variable`.
+- **Traits.** `impl Trait for Type` is `IMPLEMENTS`, a supertrait
+  `EXTENDS`, an impl method `OVERRIDES` the trait method, also for traits
+  of std and of dependencies. A derive is `IMPLEMENTS {via: 'derive'}`,
+  and a derived method that the code calls is a `:Method:Derived` on the
+  type.
+- **Calls.** `INVOKES` for a call or a macro invocation, `REFERENCES` for
+  a function named without calling it (`.map(parse)`, a table of
+  functions). `CREATES` for a struct literal, `READS` and `WRITES` for
+  fields, `USES` for a type named in a signature or body, `IMPORTS` for
+  `use`. All have `origin: 'compiler'`, which the tools print as
+  `compiled`. A call inside the body of a `macro_rules!` macro is found by
+  name in the macro's text and marked `strategy: 'macro_body'` with a
+  lower confidence.
+- **`path`** follows calls and overrides, and as a last resort a function
+  passed as a value, which it prints as an assumed hand-off.
+- **Std and dependencies** are `:External` types and methods, as for the
+  JDK.
+
+Files rust-analyzer did not read (behind a feature or `cfg` that is off,
+a crate outside every workspace) keep declarations and calls from source
+parsing, without the calls matched by name alone. `index` and `status`
+count them and answers that use one end with `[source only]`.
+
+Not in the graph for Rust:
+
+- A `From::from` reached through `.into()` or `?`, `Drop::drop`, and what
+  a procedural macro writes. `path` says so when it finds no chain.
+- The receiver type of a call. A call on `T: Trait` or `dyn Trait` ends
+  at the trait method; `usages` and `path` continue through
+  `OVERRIDDEN_BY` to the impls, as for an interface call.
+- `WRITES` and `CREATES` are told apart from reads and uses by the text
+  at the site (an assignment, a struct literal), since rust-analyzer does
+  not say.
+- Code under a `cfg` that is off for the host, for example another
+  operating system.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree at index time, uncommitted
@@ -65,6 +138,9 @@ file, so it knows which source files differ now.
   old graph until the new one is swapped in.
 - The MCP server starts a rebuild by itself when the checkout moves to
   another commit. `CODEGRAPH_AUTO_REFRESH` changes that.
+- For Rust a refresh runs rust-analyzer again when a `.rs` or Cargo file
+  has changed, over the whole workspace. Until it is done, answers on
+  edited files carry the stale note.
 - A rebuild is a full rebuild. With `--no-compact` the indexer step reads
   only changed files, at the cost of a large cache in `.codegraph/`.
 
@@ -377,6 +453,7 @@ All optional.
 | `CODEGRAPH_HOME` | `<repo>/.codegraph` | where the graph and its metadata live |
 | `CODEGRAPH_AUTO_REFRESH` | `commit` | when a command or the MCP server starts a rebuild by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
 | `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
+| `CODEGRAPH_RUST_ANALYZER` | `rust-analyzer` on PATH (through rustup, the repository's pinned toolchain) | the rust-analyzer binary `index` runs for Rust |
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
 | `CODEGRAPH_HOOK_BUDGET_S` | `10` | seconds the post-edit hook (`install --hook`) may take before it names the files it did not check |
 | `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository, and each shell command opens the graph itself |
@@ -422,6 +499,8 @@ class files and names a build command to run.
   bodies). A call the released jar has inlined stays as `unconfirmed`.
   Numbers per repository are in FINDINGS, "Hardening on larger
   repositories".
+- Rust was tried on two repositories, with no agent task. What it
+  leaves out is listed under "Rust" above.
 - Reflection and dependency injection are edges only where the code names
   the class or member in an annotation or as a constant. Not seen: names
   built at run time, providers inside libraries, which candidate a profile

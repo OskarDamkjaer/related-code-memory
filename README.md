@@ -3,7 +3,7 @@
 > **Status: an idea-stage prototype.** One person has used it. It is not a
 > product, has no releases and no support, and installs by building from
 > source. It is tested on a handful of open-source Java, Kotlin and Scala
-> repositories on Linux. Expect rough edges, and expect things to change or stop. If you
+> repositories and two Rust ones on Linux. Expect rough edges, and expect things to change or stop. If you
 > try it, treat its answers as a strong hint and check what matters.
 
 codegraph turns a JVM repository (Java, with Kotlin and Scala as far as
@@ -13,6 +13,9 @@ access, joined with its git history, and stores it in
 graph from its shell (`codegraph usages Type.member`), and a person can
 query the same graph with Cypher.
 
+A Rust repository works the same way, with rust-analyzer in the place of
+the class files; see [docs/REFERENCE.md](docs/REFERENCE.md), "Rust".
+
 It is for questions that take grep several steps: call chains through
 overrides, type hierarchies, what reaches a JDK method, what a diff
 affects, what changes together.
@@ -21,7 +24,9 @@ affects, what changes together.
 
 - **It needs a build.** Calls, field accesses and supertypes come from the
   class files the compiler wrote, so the graph is as right as the compiler
-  for everything that was built. Without class files `index` stops.
+  for everything that was built. Without class files `index` stops. Rust
+  needs no build: `index` runs rust-analyzer itself, which takes minutes
+  on a large workspace.
 - **It is a snapshot.** Edits since indexing are not in it. Every answer
   says which of the files it used have changed (`[stale graph]`) or had no
   current class files (`[source only]`), so the agent knows where to check

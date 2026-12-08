@@ -53,6 +53,11 @@ FINDINGS says how many.
 - **With class files the graph is the compiler's.** From source alone,
   Java is close to complete and Kotlin and Scala have about half of their
   calls. That gap is why a build is required.
+- **Rust works with rust-analyzer as the compiler.** Types, traits, impls,
+  calls and field access come from what rust-analyzer resolved, and every
+  tool answers on it. Tried on ripgrep and on Relate's own source, where
+  the call lines grep finds for uniquely named functions are all in the
+  graph (FINDINGS, "Rust on Relate"). No agent has used it on a task.
 
 ## Where it is weak
 
@@ -66,6 +71,11 @@ FINDINGS says how many.
   constant, plus a few labelled guesses. One agent question so far. Gradle
   support is checked on a small fixture only. Kotlin and Scala were tried
   with released jars as class files, not from their own builds.
+- **Rust** has no second view to check the graph against, as bytecode is
+  for source parsing: it is as right as rust-analyzer. Conversions
+  through `.into()` and `?`, `Drop` and what procedural macros write are
+  not calls in it, and a call has no receiver type. Any `.rs` edit makes
+  the next refresh run rust-analyzer over the whole workspace again.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user. Separately, the answers were checked for correctness with
   agent questions on a set of Java, Kotlin and Scala repositories

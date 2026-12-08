@@ -128,7 +128,7 @@ Where: `src/cli/extents.c`, `src/cli/extents.h`; one branch in `src/main.c`
 `src/daemon/bootstrap.c`; `Makefile.cbm` `CLI_SRCS`.
 
 The node types that count as statement, block, method and call are tables
-in `extents.c` for Java, Kotlin and Scala. Upstream's `CBMLangSpec` has
+in `extents.c` for Java, Kotlin, Scala and Rust. Upstream's `CBMLangSpec` has
 function and call node types per language, but counts lambdas as functions
 and has no statement level, so they are not used here.
 

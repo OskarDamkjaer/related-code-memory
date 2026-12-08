@@ -3568,6 +3568,59 @@ class files here (seconds, not a build), so the shape would be the same as
 for the JVM: parse, then replace with SCIP. Whether that helps an agent on
 Rust is untested.
 
+## Rust on Relate: the graph from rust-analyzer (2026-12-08)
+
+After the comparison above, Rust was wired into `codegraph index` with
+`rust-analyzer scip` as the compiler layer: nodes and edges for Rust come
+from its output, the indexer adds files, git and a source-only fallback.
+Tried on ripgrep 14.1.1 and on Relate's own source (the public repository
+at v1.4.0, commit 5085467, 2234 `.rs` files, about 713k lines). Everything
+below is one run on a four-core container.
+
+Cost on Relate:
+
+| Step | Time |
+| --- | --- |
+| `rust-analyzer scip` on the main workspace | 203 s, peak about 6 GB, 113 MB output |
+| the same over all three cargo roots (main, a lab crate, the fuzz crate) | 478 s |
+| first `codegraph index`, rust-analyzer included | 548 s |
+| `codegraph index` again with no `.rs` change (output reused) | 73 s |
+
+On ripgrep rust-analyzer took 20 s.
+
+What comes out on Relate: 66,283 nodes and 467,543 relationships. 2223
+files from rust-analyzer with 3320 types, 29,605 functions and methods,
+14,890 fields, 172,774 calls, 712 trait impls and 7517 derived ones. 11
+files are source-only (a feature or cfg that is off); with only the main
+workspace given it was 37.
+
+Checks, since there is no second compiler view for Rust:
+
+- `eval/rust_grep.py`: for functions whose name is declared once, the
+  lines where grep finds a call against the graph's edge lines. Relate,
+  600 names: all 773 grep lines are in the graph; 29 lines are in the
+  graph only, functions passed as values. ripgrep, 400 names: 97.9% of
+  grep lines in the graph; the rest are grep matching a same-named method
+  of a dependency or code under a cfg that is off. Before calls in
+  `macro_rules!` bodies were added, those were the misses.
+- Trait impls on Relate: 708 `IMPLEMENTS` edges that are not derives,
+  against 716 `impl .. for` lines by grep. One trait method checked by
+  hand (`PatternStats.label_rows`): 21 overriders, as grep finds.
+- `path` from the CLI's `main` to `Vfs::rename` found a chain of ten
+  calls through a trait method and its impl.
+
+What had to be worked around in rust-analyzer's SCIP: it marks only
+definitions (no write or import roles), has no relationships and no
+occurrence for an impl block, so impls and supertraits are read from the
+source text between the symbols; derived methods are referenced but never
+defined; doc-comment links count as references.
+
+What it says: with rust-analyzer the Rust graph answers the same
+questions as the JVM one, for the price of minutes instead of a build.
+The gaps are conversions through `.into()` and `?`, `Drop`, procedural
+macros, and no receiver type on a call. It has not been used by an agent
+on a task. Follow-ups are in TODO.
+
 ## Known gaps
 
 As of 2026-12-08. Numbers are in the sections named.
@@ -3593,6 +3646,10 @@ As of 2026-12-08. Numbers are in the sections named.
 - Reflection and dependency injection are edges only where the code names
   the class or member in an annotation or as a constant, or as a labelled
   guess, and never calls ("Dependency injection and reflection").
+- Rust: no `From::from` through `.into()` or `?`, no `Drop`, nothing a
+  procedural macro writes, no receiver type on a call, and code under a
+  cfg that is off is source-only ("Rust on Relate"). A refresh after a
+  `.rs` edit runs rust-analyzer over the whole workspace.
 - Gradle: generated sources and `--libs` are checked on one fixture, not
   on a real project ("Gradle: generated sources and library types").
 - Class files are assumed to match the checked-out source; only "older

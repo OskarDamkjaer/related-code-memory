@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""codegraph - a code graph of a (JVM) repository in Relate.
+"""codegraph - a code graph of a JVM or Rust repository in Relate.
 
 Ask the graph (from inside the repository, or with -C REPO):
 
