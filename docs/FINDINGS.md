@@ -3639,7 +3639,7 @@ function.
 
 | Crate | Callers compared | IR pairs the graph has | Graph pairs the IR has |
 | --- | --- | --- | --- |
-| relate-storage, before the inference below | 883 | 1856 of 2004, 92.6% | 89.8% |
+| relate-storage, before the inference below | 883 | 1856 of 2004, 92.6% | not measured the same way |
 | relate-storage | 883 | 1934 of 1990, 97.2% | 90.8% |
 | relate-executor | 4297 | 9944 of 10299, 96.6% | 99.1% |
 | grep-searcher (ripgrep) | 34 | 29 of 33 | 29 of 32 |
