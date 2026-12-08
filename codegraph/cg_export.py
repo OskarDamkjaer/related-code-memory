@@ -60,7 +60,7 @@ class FileInfo:
 
 # comments, string and char literals of a Java file (blanked before scanning it)
 RE_JAVA_NOISE = re.compile(
-    r'''/\*.*?\*/|//[^\n]*|"""(?:.|\n)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+' ''', re.S | re.X)
+    r'''/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+' ''', re.S | re.X)
 RE_TRY_RESOURCES = re.compile(r'\btry\s*\(')
 # one declared resource: `[final] Type[<...>] name =` (not `var`, whose type is not written)
 RE_RESOURCE = re.compile(r'(?:^|[(;])\s*(?:final\s+)?([A-Z][\w.]*)(?:<[^=;]*>)?\s+\w+\s*=')

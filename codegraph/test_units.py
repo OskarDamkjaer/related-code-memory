@@ -40,6 +40,14 @@ def test_bytecode_names():
     assert bc.SYNTHETIC.match('copy$default$3') and not bc.SYNTHETIC.match('copyTo')
 
 
+def test_java_noise_unclosed_text_block():
+    import cg_export
+    # an unmatched """ followed by many lines once took exponential time
+    text = 'String s = """\n' + 'x\n' * 40 + '"' * 2
+    assert cg_export.RE_JAVA_NOISE.search(text).group(0) == '""'
+    assert cg_export.RE_JAVA_NOISE.match('"""\na\n"""').end() == 9
+
+
 def test_scala_package_object_names():
     # a.b.package$ and a.b.package are the package object of a.b: its type has the
     # package's own fqn, its members sit directly under it
