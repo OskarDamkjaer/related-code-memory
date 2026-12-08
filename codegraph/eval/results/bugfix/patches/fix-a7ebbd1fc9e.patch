@@ -1,0 +1,86 @@
+commit a7ebbd1fc9e05414d5dc687e0e137ad2c9079d11
+Author: Antonio Barcélos <antonio.barcelos@neo4j.com>
+Date:   Mon Sep 14 09:13:59 2026 +0200
+
+    Fix NPE when decoding message while closing the connection ()
+    
+    The `protocol` object was being set to `null` during the closing
+    connection process. In this scenario, if a message arrive in start to
+    decoded, `ConnectionPackstreamValueReader::readPrimitiveValue` throws a
+    NPE while trying to check if the primitive type is supported by the
+    given protocol.
+    
+    The solution is to not set the protocol to null during the closing
+    connection. This shouldn't have any strange side effects since the
+    protocol property on the connection is only used on:
+    
+    * the `HelloStateTransition` for setting the protocol version in case
+    handshake v2 was used, and for setting connection hints for a given
+    protocol version;
+    * the `ConnectionPackstreamValueReader` for checking if the primitive
+    type is supported by the protocol.
+    
+    The `AbstractConnection` only use its internal `protocol` for stringify
+    itself, returning it on the `protocol()`, setting it on the method
+    `selectProtocol` and for checking if the connection has a protocol in
+    `enableFeature`.
+    
+    So, the protocol being set to null while closing down the connection was
+    not serving for blocking anything to processed, apart of possibile null
+    pointers.
+    
+    Along with this fix, the method `protocol()` method was hardering to
+    throw an exception if the protocol is not selected yet. The `protocol`
+    field was made private to the `AbstractConnection` so it easier tracked
+    changes and access to the object.
+
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+index fe85834ccdc..8cb74437fe8 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+@@ -84,7 +84,7 @@ public abstract class AbstractConnection implements ConnectionHandle {
+     private final Lock listenerLock = new ReentrantLock();
+     private final List<ConnectionListener> listeners = new CopyOnWriteArrayList<>();
+ 
+-    protected final AtomicReference<BoltProtocol> protocol = new AtomicReference<>();
++    private final AtomicReference<BoltProtocol> protocol = new AtomicReference<>();
+     protected final AtomicReference<Set<ProtocolCapability>> selectedCapabilities =
+             new AtomicReference<>(EnumSet.noneOf(ProtocolCapability.class));
+     private final AtomicReference<Set<Feature>> features = new AtomicReference<>(null);
+@@ -256,7 +256,11 @@ public abstract class AbstractConnection implements ConnectionHandle {
+ 
+     @Override
+     public BoltProtocol protocol() {
+-        return this.protocol.get();
++        var protocol = this.protocol.get();
++        if (protocol == null) {
++            throw new IllegalStateException("Connection has yet to select a protocol version");
++        }
++        return protocol;
+     }
+ 
+     @Override
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+index 2fe1406331c..2926ed99438 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+@@ -38,7 +38,6 @@ import org.neo4j.bolt.BoltServer;
+ import org.neo4j.bolt.fsm.StateMachineHandle;
+ import org.neo4j.bolt.fsm.error.BoltException;
+ import org.neo4j.bolt.fsm.error.StateMachineException;
+-import org.neo4j.bolt.protocol.common.BoltProtocol;
+ import org.neo4j.bolt.protocol.common.connection.Job;
+ import org.neo4j.bolt.protocol.common.connector.Connector;
+ import org.neo4j.bolt.protocol.common.connector.admissioncontrol.ConnectionAdmissionControlTracker;
+@@ -590,11 +589,6 @@ public class AtomicSchedulingConnection extends AbstractConnection {
+             log.warn("[" + this.id + "] Failed to terminate transaction", ex);
+         }
+ 
+-        BoltProtocol protocol;
+-        do {
+-            protocol = this.protocol.get();
+-        } while (!this.protocol.compareAndSet(protocol, null));
+-
+         // ensure that the underlying connection is also closed (the peer has likely already been notified of the
+         // reason)
+         this.channel.close().addListener(f -> {

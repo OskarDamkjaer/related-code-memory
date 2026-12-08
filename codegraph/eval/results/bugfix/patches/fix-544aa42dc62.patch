@@ -1,0 +1,239 @@
+commit 544aa42dc62e67d2895e5d9c6b8b0531db24208a
+Author: Henrik Nyman <henrik.nyman@neotechnology.com>
+Date:   Fri Jul 17 16:04:21 2026 +0200
+
+    Fix heap estimation of PathReference values ()
+    
+    Path values of type `PathReferenceReferences` and
+    `PathReferencePrimitive` should account for their full heap usage and
+    not just their shallow size.
+    
+    Risks:
+    - There is a slight risk of regression in queries that create a lot of
+    paths, but I estimate it to be small to negligible.
+    - There is a risk of heap usage overestimation in queries where the same
+    entity objects are tracked both in paths and separate grouping lists.
+    
+    RUN-1231
+
+diff --git a/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java b/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java
+index e8d6956095a..30f0e3ca164 100644
+--- a/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java
++++ b/community/cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java
+@@ -51,6 +51,7 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+     private final DbAccess dbAccess;
+     private final RelationshipScanCursor cursor;
+     private boolean seenNoValue;
++    private long payloadSize;
+ 
+     public PathValueBuilder(DbAccess dbAccess, RelationshipScanCursor cursor) {
+         this.dbAccess = dbAccess;
+@@ -67,7 +68,7 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+             throw new IllegalStateException("This PathValueBuilder has already been used and reuse is not allowed.");
+         }
+         hasBeenBuilt = true;
+-        return seenNoValue ? NO_VALUE : pathReference(nodes, rels);
++        return seenNoValue ? NO_VALUE : pathReference(nodes, rels, payloadSize);
+     }
+ 
+     /**
+@@ -135,6 +136,7 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+ 
+     @CalledFromGeneratedCode
+     public void addRelationship(VirtualRelationshipValue value) {
++        payloadSize += value.estimatedHeapUsage();
+         rels.add(value);
+     }
+ 
+@@ -145,6 +147,7 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+      */
+     @CalledFromGeneratedCode
+     public void addNode(VirtualNodeValue nodeValue) {
++        payloadSize += nodeValue.estimatedHeapUsage();
+         nodes.add(nodeValue);
+     }
+ 
+@@ -167,8 +170,8 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+      */
+     @CalledFromGeneratedCode
+     public void addIncoming(VirtualRelationshipValue relationship) {
+-        nodes.add(VirtualValues.node(relationship.startNodeId(this)));
+-        rels.add(relationship);
++        addNode(VirtualValues.node(relationship.startNodeId(this)));
++        addRelationship(relationship);
+     }
+ 
+     /**
+@@ -190,13 +193,13 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+      */
+     @CalledFromGeneratedCode
+     public void addOutgoing(VirtualRelationshipValue relationship) {
+-        nodes.add(VirtualValues.node(relationship.endNodeId(this)));
+-        rels.add(relationship);
++        addNode(VirtualValues.node(relationship.endNodeId(this)));
++        addRelationship(relationship);
+     }
+ 
+     private void add(VirtualRelationshipValue relationship, VirtualNodeValue nextNode) {
+-        rels.add(relationship);
+-        nodes.add(nextNode);
++        addRelationship(relationship);
++        addNode(nextNode);
+     }
+ 
+     /**
+@@ -259,8 +262,8 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+         relationships.forEach(r -> {
+             if (r == last) {
+                 if (notNoValue(last)) {
+-                    nodes.add(target);
+-                    rels.add(((VirtualRelationshipValue) last));
++                    addNode(target);
++                    addRelationship(((VirtualRelationshipValue) last));
+                 }
+             } else {
+                 addIncoming(r);
+@@ -326,8 +329,8 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+         relationships.forEach(r -> {
+             if (r == last) {
+                 if (notNoValue(last)) {
+-                    rels.add(((VirtualRelationshipValue) last));
+-                    nodes.add(target);
++                    addRelationship(((VirtualRelationshipValue) last));
++                    addNode(target);
+                 }
+             } else {
+                 addOutgoing(r);
+@@ -393,8 +396,8 @@ public class PathValueBuilder implements Consumer<RelationshipVisitor> {
+         relationships.forEach(r -> {
+             if (r == last) {
+                 if (notNoValue(last)) {
+-                    rels.add(((VirtualRelationshipValue) last));
+-                    nodes.add(target);
++                    addRelationship(((VirtualRelationshipValue) last));
++                    addNode(target);
+                 }
+             } else {
+                 addUndirected(r);
+diff --git a/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java b/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
+index 6703258955d..7de329bfe95 100644
+--- a/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
++++ b/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
+@@ -20,8 +20,11 @@
+ package org.neo4j.values.virtual;
+ 
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
++import static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;
++import static org.neo4j.memory.HeapEstimator.sizeOf;
+ import static org.neo4j.values.utils.ValueMath.HASH_CONSTANT;
+ 
++import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Comparator;
+ import java.util.List;
+@@ -39,6 +42,14 @@ public abstract class PathReference extends VirtualPathValue {
+         return new PathReferenceReferences(nodes, relationships);
+     }
+ 
++    /**
++     * @param elementsHeapSize the combined {@link AnyValue#estimatedHeapUsage()} of the given nodes and relationships
++     */
++    public static PathReference path(
++            List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships, long elementsHeapSize) {
++        return new PathReferenceReferences(nodes, relationships, elementsHeapSize);
++    }
++
+     @Override
+     public abstract ListValue relationshipsAsList();
+ 
+@@ -55,7 +66,7 @@ public abstract class PathReference extends VirtualPathValue {
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return SHALLOW_SIZE;
++            return SHALLOW_SIZE + sizeOf(nodes) + sizeOf(relationships);
+         }
+ 
+         @Override
+@@ -181,19 +192,44 @@ public abstract class PathReference extends VirtualPathValue {
+     }
+ 
+     private static class PathReferenceReferences extends PathReference {
+-        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferencePrimitive.class);
++        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferenceReferences.class);
++        private static final long ARRAY_LIST_SHALLOW_SIZE = shallowSizeOfInstance(ArrayList.class);
+ 
+         private final List<VirtualNodeValue> nodes;
+         private final List<VirtualRelationshipValue> relationships;
++        private final long payloadSize;
+ 
+         PathReferenceReferences(List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships) {
++            this(nodes, relationships, elementsHeapSize(nodes, relationships));
++        }
++
++        PathReferenceReferences(
++                List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships, long elementsHeapSize) {
+             this.nodes = nodes;
+             this.relationships = relationships;
++            // The concrete list implementations are not known, so they are estimated
++            // as ArrayLists backed by exactly sized object arrays.
++            this.payloadSize = elementsHeapSize
++                    + 2 * ARRAY_LIST_SHALLOW_SIZE
++                    + shallowSizeOfObjectArray(nodes.size())
++                    + shallowSizeOfObjectArray(relationships.size());
++        }
++
++        private static long elementsHeapSize(
++                List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships) {
++            long heapSize = 0;
++            for (VirtualNodeValue node : nodes) {
++                heapSize += node.estimatedHeapUsage();
++            }
++            for (VirtualRelationshipValue relationship : relationships) {
++                heapSize += relationship.estimatedHeapUsage();
++            }
++            return heapSize;
+         }
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return SHALLOW_SIZE;
++            return SHALLOW_SIZE + payloadSize;
+         }
+ 
+         @Override
+diff --git a/community/values/src/main/java/org/neo4j/values/virtual/VirtualValues.java b/community/values/src/main/java/org/neo4j/values/virtual/VirtualValues.java
+index 55a4ee2acb0..b2446f63446 100644
+--- a/community/values/src/main/java/org/neo4j/values/virtual/VirtualValues.java
++++ b/community/values/src/main/java/org/neo4j/values/virtual/VirtualValues.java
+@@ -188,6 +188,21 @@ public final class VirtualValues {
+ 
+     public static PathReference pathReference(
+             List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships) {
++        checkPathReferenceInput(nodes, relationships);
++        return PathReference.path(nodes, relationships);
++    }
++
++    /**
++     * @param elementsHeapSize the combined {@link AnyValue#estimatedHeapUsage()} of the given nodes and relationships
++     */
++    public static PathReference pathReference(
++            List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships, long elementsHeapSize) {
++        checkPathReferenceInput(nodes, relationships);
++        return PathReference.path(nodes, relationships, elementsHeapSize);
++    }
++
++    private static void checkPathReferenceInput(
++            List<VirtualNodeValue> nodes, List<VirtualRelationshipValue> relationships) {
+         assert nodes != null;
+         assert relationships != null;
+         if ((nodes.size() + relationships.size()) % 2 == 0) {
+@@ -199,8 +214,6 @@ public final class VirtualValues {
+         // This is to catch if we have a use case where the relationship list does not support random access,
+         // because then we may need to optimize PathReferenceReferences.
+         assert relationships instanceof RandomAccess;
+-
+-        return PathReference.path(nodes, relationships);
+     }
+ 
+     public static PathValue path(NodeValue[] nodes, RelationshipValue[] relationships) {

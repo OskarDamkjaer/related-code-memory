@@ -23,7 +23,7 @@ The checkout used on 2026-12-08 (neo4j clone at 2994b43b):
     MAVEN_OPTS=-Xss64m mvn -B -q install -DskipTests -T4 && codegraph index .
 
 HIDDEN/T1.patch and T3.patch are `git show FIX -- '*/test/*'`; T2.patch is in
-results/bugfix/T2-hidden-test.patch (the fix's test passes at the base without the added
+results/bugfix/patches/T2.patch (the fix's test passes at the base without the added
 assertion). Running the tests leaves class files behind: rebuild those modules, and check
 that the graph has no class without source, before indexing again.
 """

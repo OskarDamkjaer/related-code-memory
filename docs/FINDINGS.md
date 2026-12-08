@@ -1501,7 +1501,7 @@ quotes the section when asked). Scored by the fix's own tests.
 - T2, 544aa42dc62 (values, runtime-util): paths built by the runtime
   report only their shallow heap size. The fix's own test passes at the
   base too; one assertion added (the estimate exceeds the sum of the
-  elements), `T2-hidden-test.patch`.
+  elements), `results/bugfix/patches/T2.patch`.
 - T3, 809cbca12ef (kernel-api, storage-engine-util): maps written into the
   transaction log in hash order. Two maps: `SchemaRuleMapifier`'s and the
   one in `PropertyShardLeases`. The leases test is random and failed at

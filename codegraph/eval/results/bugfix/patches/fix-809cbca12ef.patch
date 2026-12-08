@@ -1,0 +1,135 @@
+commit 809cbca12ef146d87712b8d4a28a1a6a49d395da
+Author: Matthew Nesbit <matthew.nesbit@neo4j.com>
+Date:   Fri Sep 18 09:49:31 2026 +0100
+
+    Ensure any maps are serialized to tx logs deterministically ()
+    
+    Ensure PropertyShardLeases and SchemaRules are serialized via ordered
+    Map iterators and thus have a deterministic checksum.
+    
+    Fixes KRNL-2489
+
+diff --git a/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java b/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java
+index f0baec90fdd..dafec39f4d6 100644
+--- a/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java
++++ b/community/kernel-api/src/main/java/org/neo4j/internal/kernel/api/leases/PropertyShardLeases.java
+@@ -19,21 +19,25 @@
+  */
+ package org.neo4j.internal.kernel.api.leases;
+ 
+-import java.util.HashMap;
++import java.util.Comparator;
+ import java.util.Iterator;
+ import java.util.Map;
+ import java.util.Objects;
+ import java.util.Optional;
++import java.util.SortedMap;
++import java.util.TreeMap;
+ import org.neo4j.dbms.identity.ServerId;
+ import org.neo4j.kernel.database.DatabaseId;
+ import org.neo4j.storageengine.api.Leases;
+ 
+ public class PropertyShardLeases implements Leases {
+     public static final PropertyShardLeases EMPTY = new PropertyShardLeases(Map.of());
+-    private final Map<DatabaseId, PropertyShardLease> leases;
++    // Use a SortedMap to ensure deterministic iteration and serialization
++    private final SortedMap<DatabaseId, PropertyShardLease> leases;
+ 
+     public PropertyShardLeases(Map<DatabaseId, PropertyShardLease> leases) {
+-        this.leases = Map.copyOf(leases);
++        this.leases = new TreeMap<>(Comparator.comparing(DatabaseId::uuid));
++        this.leases.putAll(leases);
+     }
+ 
+     public static PropertyShardLeases from(Map<DatabaseId, PropertyShardLease> leases) {
+@@ -61,7 +65,7 @@ public class PropertyShardLeases implements Leases {
+     }
+ 
+     public PropertyShardLeases updateLease(DatabaseId propertyShardId, ServerId serverId) {
+-        var lease = leases.get(propertyShardId);
++        PropertyShardLease lease = leases.get(propertyShardId);
+         long leaseId = 0;
+         if (lease != null) {
+             leaseId = lease.id() + 1;
+@@ -71,7 +75,7 @@ public class PropertyShardLeases implements Leases {
+     }
+ 
+     public PropertyShardLeases merge(PropertyShardLeases nextLeases) {
+-        var copy = new HashMap<>(this.leases);
++        SortedMap<DatabaseId, PropertyShardLease> copy = new TreeMap<>(this.leases);
+         if (isValidTransition(nextLeases)) {
+             copy.putAll(nextLeases.leases);
+         }
+@@ -80,11 +84,11 @@ public class PropertyShardLeases implements Leases {
+ 
+     public boolean doLeasesMatch(Leases other) {
+         for (Lease otherLease : other) {
+-            var propertyShardId = otherLease.databaseId();
++            DatabaseId propertyShardId = otherLease.databaseId();
+             if (!leases.containsKey(propertyShardId)) {
+                 return false;
+             }
+-            var currentLease = leases.get(propertyShardId);
++            PropertyShardLease currentLease = leases.get(propertyShardId);
+ 
+             if (!currentLease.equals(PropertyShardLease.from(otherLease))) {
+                 return false;
+@@ -94,8 +98,8 @@ public class PropertyShardLeases implements Leases {
+     }
+ 
+     private boolean isValidTransition(PropertyShardLeases nextLeases) {
+-        for (var next : nextLeases) {
+-            var currentLease = leases.get(next.databaseId());
++        for (Lease next : nextLeases) {
++            PropertyShardLease currentLease = leases.get(next.databaseId());
+             if (currentLease != null && !currentLease.isValidTransition(next)) {
+                 return false;
+             }
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java
+index c2a5cdfb9f8..28f74eadfac 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java
+@@ -32,6 +32,7 @@ import java.time.ZonedDateTime;
+ import java.util.ArrayList;
+ import java.util.List;
+ import java.util.Map;
++import java.util.SortedMap;
+ import java.util.function.Consumer;
+ import org.neo4j.internal.kernel.api.exceptions.schema.MalformedSchemaRuleException;
+ import org.neo4j.internal.schema.SchemaRule;
+@@ -285,6 +286,8 @@ class LogCommandSerializationV5_0 extends LogCommandSerializationV4_3_D3 {
+      */
+     private static void writeStringValueMap(WritableChannel channel, Map<String, Value> ruleMap) throws IOException {
+         channel.putInt(ruleMap.size());
++        // The map returned from SchemaRuleMapifier.mapifySchemaRule is sorted to ensure deterministic checksums
++        assert ruleMap instanceof SortedMap<String, Value> : "Schema rules must be mapped deterministically";
+         for (Map.Entry<String, Value> entry : ruleMap.entrySet()) {
+             writeMapKeyByteArray(channel, UTF8.encode(entry.getKey()));
+             writeMapValue(channel, entry.getValue());
+diff --git a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+index 8e944ca8306..cfea8d042bb 100644
+--- a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
++++ b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+@@ -27,6 +27,7 @@ import java.util.Map;
+ import java.util.Map.Entry;
+ import java.util.Optional;
+ import java.util.OptionalLong;
++import java.util.TreeMap;
+ import org.neo4j.common.EntityType;
+ import org.neo4j.internal.kernel.api.exceptions.schema.MalformedSchemaRuleException;
+ import org.neo4j.internal.schema.constraints.ConstrainableType;
+@@ -99,11 +100,12 @@ public class SchemaRuleMapifier {
+     /**
+      * Turn a {@link SchemaRule} into a map-of-string-to-value representation.
+      * @param rule the schema rule to convert.
+-     * @return a map representation of the given schema rule.
++     * @return a sorted map representation of the given schema rule.
++     * The iterators are sorted to ensure deterministic checksums in logs
+      * @see #unmapifySchemaRule(long, Map)
+      */
+     public static Map<String, Value> mapifySchemaRule(SchemaRule rule) {
+-        Map<String, Value> map = new HashMap<>();
++        Map<String, Value> map = new TreeMap<>();
+         putStringProperty(map, PROP_SCHEMA_RULE_NAME, rule.getName());
+ 
+         // Schema

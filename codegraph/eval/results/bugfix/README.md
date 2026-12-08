@@ -1,0 +1,26 @@
+# Bug-fix trial, 2026-12-08
+
+Traces of `../../bugfix_trial.py` on neo4j (2994b43b with three fixes
+reverted), Sonnet, `codegraph` on PATH with the `install --cli` section as
+system prompt. One run per task. Write-up: docs/FINDINGS.md, "Bug fixes
+that need exploring".
+
+| Path | What |
+| --- | --- |
+| `round1/T1`, `T2`, `T3` | issues that name the classes |
+| `round2/T1b`, `T2b` | the same bugs, described as symptoms only |
+| `round2/T3` | T3 again |
+| `*/transcript.jsonl.gz` | the full `claude -p --output-format stream-json` trace: every message, tool call and tool result |
+| `*/steps.txt` | the tool calls in order, with the shell command; `bugfix_trial.py log DIR` rebuilds it from the transcript |
+| `*/patch.diff` | what the agent changed |
+| `*/result.json` | time, cost, turns, counts of graph calls and greps, hidden-test result |
+| `*/rescore.log` | T1 and T1b scored again with the agent's main code and the fix's tests (the agent had edited the same test file) |
+| `patches/T1.patch`, `T2.patch`, `T3.patch` | the tests used for scoring: the fixes' own tests; T2 with one added assertion |
+| `patches/fix-*.patch` | the real fixes (main code only) |
+| `t3-query.txt` | the one query that answers T3's search, and its output |
+
+The prompts are in `bugfix_trial.py` (`TASKS`). To read a trace:
+
+```bash
+zcat round2/T3/transcript.jsonl.gz | jq -c 'select(.type=="assistant") | .message.content[] | select(.type=="tool_use") | .input'
+```
