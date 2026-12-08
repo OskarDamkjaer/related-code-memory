@@ -34,6 +34,7 @@ written down before the runs (`tasks.json`, `truth/`).
 | `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
 | `matrix_report.py` | the tables across that model matrix |
+| `cli_trial.py` | signature changes on a built apache/commons-cli: no graph, the MCP server, or the `codegraph` shell commands, each with a one-line or the `install` instruction; counts graph calls and greps per run, scored by compiling; results in `results/cli-trial/` |
 | `bench.py`, `bench_tasks.json` | change tasks where callers mostly never name the type, run in a built neo4j checkout and scored by compiling; results in `results/bench/`; the steer trial in `results/trial-steer/` |
 
 The truth scripts keep their numbers: each writes the file with the same

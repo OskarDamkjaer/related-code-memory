@@ -106,7 +106,7 @@ def test_scala_typed_calls():
             '--allow-empty')
         run(me, 'index', d, '--no-bytecode')
         out = run(me, 'query', d, "MATCH (a:Method)-[r:INVOKES]->(b:Method) "
-                  "RETURN a.fqn, b.fqn, r.strategy").stdout
+                  "RETURN a.fqn, b.fqn, r.strategy", '--raw').stdout
         edges = {tuple(l.strip().split(',')[:2]): l.strip().split(',')[2]
                  for l in out.splitlines() if l.startswith('  p.')}
         # the indexer's own name guess may already have this one
@@ -237,6 +237,101 @@ def test_path_tool():
         assert 'No chain of calls' in out, out
 
 
+def test_cli_arguments():
+    """The graph tools as commands: positionals, flags, and what is refused."""
+    pa = cli.parse_tool_args
+    assert pa('usages', ['A.b', 'block', '--no-tests', '--limit', '5', '--path=core/src']) == \
+        (None, {'symbol': 'A.b', 'context': 'block', 'include_tests': False, 'limit': 5,
+                'path': 'core/src'})
+    assert pa('usages', ['-C', '/r', 'A.b', '3', '--suspected']) == \
+        ('/r', {'symbol': 'A.b', 'context': '3', 'suspected': True})
+    assert pa('path', ['A.run', 'C.done', '--max-depth', '4', '--include-tests']) == \
+        (None, {'from': 'A.run', 'to': 'C.done', 'max_depth': 4, 'include_tests': True})
+    assert pa('impact', ['--files', 'a/A.java,b/B.java'])[1] == {'files': ['a/A.java', 'b/B.java']}
+    assert pa('query', ['RETURN $n', '--params', '{"n": 1}'])[1] == \
+        {'query': 'RETURN $n', 'params': {'n': 1}}
+    assert pa('query', [])[1] == {}
+    for cmd, bad in (('usages', ['A.b', 'blok']), ('usages', ['A.b', '--nope']),
+                     ('usages', ['A.b', '--limit', 'x']), ('find', ['a', 'b']),
+                     ('usages', ['A.b', '--limit'])):
+        try:
+            pa(cmd, bad)
+            assert False, (cmd, bad)
+        except ValueError:
+            pass
+    for cmd in cli.CLI_TOOLS:
+        assert cli.tool_usage(cmd) in cli.tool_help(cmd)
+
+
+def test_cli_commands():
+    """usages/path/query from the shell against a small graph: the cold-start note on the
+    first call only, the schema for an empty `query`, the no-index answer, stop, and the
+    idle watcher (needs `relate`; skipped without it)."""
+    import time
+    relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
+    if not os.path.exists(relate):
+        print('skip test_cli_commands: relate not found')
+        return
+    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph')
+
+    def run(d, *args, idle='15'):
+        env = dict(os.environ, CODEGRAPH_IDLE_MIN=idle, CODEGRAPH_COLD_NOTE='1')
+        env.pop('CODEGRAPH_HOME', None)
+        env.pop('CODEGRAPH_SHARED', None)
+        r = subprocess.run([sys.executable, me] + list(args), cwd=d, capture_output=True,
+                           text=True, env=env)
+        return r.returncode, r.stdout, r.stderr
+
+    with tempfile.TemporaryDirectory() as d:
+        rc, out, _ = run(d, 'usages', 'p.B.step')
+        assert rc == 3 and out.startswith('[no index]') and 'codegraph index' in out, out
+        rc, out, _ = run(d, 'start')
+        assert rc == 3 and out.startswith('[no index]'), out
+        p = cli.paths(os.path.realpath(d))
+        os.makedirs(p['base'])
+        subprocess.run([relate, '-d', p['graph'],
+                        "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1})"
+                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', sig:'p.A.run', path:'A.java', startLine:3}),"
+                        "(b:Method {name:'step', fqn:'p.B.step', sig:'p.B.step', path:'B.java', startLine:5}),"
+                        "(c:Method {name:'done', fqn:'p.C.done', sig:'p.C.done', path:'C.java', startLine:7}),"
+                        "(a)-[:INVOKES {line:4}]->(b), (b)-[:INVOKES {line:6}]->(c)"],
+                       check=True, capture_output=True, env=cli.ENV)
+        with open(p['meta'], 'w') as f:
+            f.write('{}')
+        try:
+            rc, out, err = run(d, 'path', 'p.A.run', 'p.C.done')
+            assert rc == 0 and 'Shortest chain: 2 call(s)' in out and '[cold start]' in out, out + err
+            rc, out, err = run(d, 'path', 'p.A.run', 'p.C.done')
+            assert rc == 0 and 'Shortest chain' in out and '[cold start]' not in out, out + err
+            rc, out, err = run(d, 'query', 'MATCH (m:Method) RETURN count(m) AS n')
+            assert rc == 0 and out.split('\n')[:2] == ['n', '3'], out + err
+            rc, out, err = run(d, 'query')
+            assert rc == 0 and 'INVOKES' in out and 'MATCH' in out, out + err
+            rc, out, err = run(d, 'usages', 'p.Nope.nothing')
+            assert rc == 0 and '[cold start]' not in out, out + err     # an answer, not a failure
+            rc, out, _ = run(d, 'start')
+            assert rc == 0 and 'already running' in out, out
+            rc, out, _ = run(d, 'stop')
+            assert rc == 0 and out.startswith('stopped'), out
+            rc, out, _ = run(d, 'stop')
+            assert 'no graph server is running' in out, out
+            # nothing else stops a server the CLI started: the watcher does, when idle
+            rc, out, _ = run(d, 'start', idle='0.02')
+            assert rc == 0 and 'started in' in out, out
+            import json as _json
+            pid = _json.load(open(os.path.join(p['base'], 'server.json')))['pid']
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    break
+                time.sleep(0.1)
+            else:
+                assert False, 'the idle graph server was not stopped'
+        finally:
+            run(d, 'stop')
+
+
 def test_stale_class_files():
     """Class files older than their source are left out of the merge (needs the indexer,
     relate and a JDK; skipped without them)."""
@@ -266,13 +361,13 @@ def test_stale_class_files():
         run('javac', '-d', 'target/classes', 'src/p/A.java')
         q = "MATCH (:Method {name:'f'})-[:INVOKES]->(c) RETURN c.name"
         run(me, 'index', d)
-        assert 'force' in run(me, 'query', d, q).stdout
+        assert 'force' in run(me, 'query', d, q, '--raw').stdout
         # only JVM source declares types: no node for a pom.xml element
-        types = run(me, 'query', d, 'MATCH (t:Type) WHERE NOT t:External RETURN t.fqn').stdout
+        types = run(me, 'query', d, 'MATCH (t:Type) WHERE NOT t:External RETURN t.fqn', '--raw').stdout
         assert 'p.A' in types and 'groupId' not in types and 'project' not in types, types
         os.utime(a, (os.path.getmtime(a) + 100,) * 2)          # edited after the build
         run(me, 'refresh', d)
-        assert 'force' not in run(me, 'query', d, q).stdout
+        assert 'force' not in run(me, 'query', d, q, '--raw').stdout
         meta = cli.read_meta(d)
         assert meta['bytecode_stale_files'] == ['src/p/A.java'], meta.get('bytecode_stale_files')
         assert cg_stale.source_only_note(meta, ['src/p/A.java']).startswith('[source only]')
@@ -316,7 +411,7 @@ def test_module_without_class_files():
         subprocess.run(['javac', '-cp', elsewhere, '-d', 'app/target/classes',
                         'app/src/main/java/p/App.java'], cwd=d, check=True, env=env)
         r = run(me, 'index', d)
-        q = lambda c: run(me, 'query', d, c).stdout
+        q = lambda c: run(me, 'query', d, c, '--raw').stdout
         got = q("MATCH (:Method {name:'run'})-[r]->(x) WHERE NOT x:External "
                 "RETURN type(r) + ' ' + x.fqn")
         for want in ('INVOKES q.Lib.work', 'INVOKES q.Base.inherited', 'INVOKES q.Lib.Lib',

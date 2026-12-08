@@ -21,7 +21,7 @@ CG = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'codegraph')
 
 
 def query(repo, q):
-    out = subprocess.run([CG, 'query', repo, q], capture_output=True, text=True).stdout
+    out = subprocess.run([CG, 'query', repo, q, '--raw'], capture_output=True, text=True).stdout
     rows, on = [], False
     for line in out.split('\n'):
         if line.startswith('rows['):

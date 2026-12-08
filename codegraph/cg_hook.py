@@ -292,7 +292,7 @@ def run(repo, p, relate_bin, ev):
         return ''
     import cg_mcp
     # Not a client of the shared server: it stays up for the next edit and is stopped
-    # by the last MCP session to exit (or runs on until then when no session uses it).
+    # by the last MCP session to exit, or by the idle watcher when no session uses it.
     db = (cg_mcp.Relate(relate_bin, p) if os.environ.get('CODEGRAPH_SHARED') == '0'
           else cg_mcp.SharedRelate(relate_bin, p, client=False))
     sid = re.sub(r'[^\w-]', '', str(ev.get('session_id') or ''))[:80]

@@ -74,7 +74,10 @@ and Neo4j Browser do not block each other. `index` builds a new store next
 to the old one and swaps it in; a running MCP server reopens it on its
 next call. All MCP servers of one repository share one graph process,
 which holds the whole graph in memory. It is capped
-(`CODEGRAPH_QUERY_MEM_GB`) and restarted when a query hits the cap.
+(`CODEGRAPH_QUERY_MEM_GB`) and restarted when a query hits the cap. The
+shell commands and the edit hook use the same process. It stops when the
+last MCP session exits, or, when none is running, after a while without a
+call (`CODEGRAPH_IDLE_MIN`).
 
 ## Installing into a repository
 
@@ -89,6 +92,9 @@ commit them or not.
   default.
 - With `codegraph` on the PATH, `.mcp.json` holds no paths of your machine,
   so it works for anyone who has codegraph installed.
+- `--cli` writes no `.mcp.json`. The section in CLAUDE.md then names the
+  shell commands (`codegraph usages` and the others) instead of the MCP
+  tools. `codegraph` has to be on the PATH for that.
 
 To remove codegraph from a repository, delete `.codegraph/`, the
 `codegraph` entry in `.mcp.json`, and the block between
@@ -163,7 +169,45 @@ nodes; the list comes from the class files (`CREATES` with
 An argument a tool does not have is named in an `[ignored]` line, and an
 empty `cypher` answer names relationship types that do not exist.
 
-`codegraph query "..."` runs any read-only statement.
+## From the shell
+
+The same tools are commands, for an agent that has a shell and for people.
+Run them inside the repository, or give `-C REPO`:
+
+```
+codegraph usages SYMBOL [statement|line|block|method|none|N]
+codegraph find NAME
+codegraph hierarchy TYPE
+codegraph path FROM TO
+codegraph impact [SYMBOL]
+codegraph query ["MATCH ..."]
+codegraph help [COMMAND]
+```
+
+The answers are the text the MCP tools give, with the same notes (stale
+graph, source only, ignored arguments), and are counted by `codegraph
+stats`. The tools' options are flags: `--receiver`, `--path`, `--args`,
+`--no-tests`, `--limit` and so on; `codegraph help usages` lists them.
+
+- `query` without a statement prints the schema. With one it answers from
+  the graph server as a table, capped at 200 rows (`--max-rows`). With
+  `--raw`, or a flag of `relate` such as `--json` or `--param n=v`, it runs
+  in `relate` itself: every row, Relate's output format, and it opens the
+  store first, which takes seconds on a large graph. Scripts that parse the
+  output want `--raw`.
+- The commands answer from the graph server that the MCP servers share. If
+  it is not running, the first command starts it and waits. When that took
+  noticeably long the answer ends with a `[cold start]` note that says so.
+  `codegraph start` starts it ahead of time, `codegraph stop` ends it.
+  Without an MCP session it stops by itself after `CODEGRAPH_IDLE_MIN`
+  minutes without a call.
+- Without an index the commands print a `[no index]` line that says how to
+  build one, and exit with status 3. They do not start an index run.
+- A one-shot command does not start a rebuild by itself; the stale note
+  names `codegraph refresh`. Set `CODEGRAPH_AUTO_REFRESH` to get the MCP
+  server's behaviour.
+- Exit status: 0 for an answer (also "no callers" or "ambiguous, pick one
+  of these"), 1 when the tool failed, 2 for wrong arguments, 3 for no index.
 
 ## `usages`: call sites with their source
 
@@ -239,7 +283,8 @@ All optional.
 | `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
 | `CODEGRAPH_HOOK_BUDGET_S` | `10` | seconds the post-edit hook (`install --hook`) may take before it names the files it did not check |
-| `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository |
+| `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository, and each shell command opens the graph itself |
+| `CODEGRAPH_IDLE_MIN` | `15` | minutes without a call after which the shared graph process stops, when no MCP session is running |
 | `CODEGRAPH_TRACE_MS` | unset | `N`: the MCP server prints each graph statement that took N ms or more on stderr |
 
 ## Limits

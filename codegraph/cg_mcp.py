@@ -514,7 +514,9 @@ class SharedRelate:
         self.state_file = os.path.join(p['base'], 'server.json')
         self.lock_file = os.path.join(p['base'], 'server.lock')
         self.clients = os.path.join(p['base'], 'clients')
+        self.last_use = os.path.join(p['base'], 'server.used')
         self.state = None
+        self.started_s = None    # set when this process had to start the server: how long it took
         if not client:   # a short-lived user (the edit hook): use the server, never stop it
             return
         os.makedirs(self.clients, exist_ok=True)
@@ -563,6 +565,7 @@ class SharedRelate:
             if not os.path.isdir(self.p['graph']):
                 raise RuntimeError('no graph yet; run `codegraph index` in the repository')
             import socket
+            t_start = time.time()
             with socket.socket() as so:
                 so.bind(('127.0.0.1', 0))
                 port = so.getsockname()[1]
@@ -591,6 +594,30 @@ class SharedRelate:
                 json.dump(st, f)
             os.replace(self.state_file + '.tmp', self.state_file)
             self.state = st
+            self.started_s = time.time() - t_start
+            self._touch()
+            self._spawn_reaper(proc.pid)
+
+    def _touch(self):
+        try:
+            with open(self.last_use, 'w'):
+                pass
+        except OSError:
+            pass
+
+    def _spawn_reaper(self, pid):
+        """The CLI and the edit hook use the server without being sessions of it, so nothing
+        would stop it after them: a detached watcher does, once it has been idle."""
+        try:
+            subprocess.Popen(
+                [sys.executable, '-c',
+                 'import sys; sys.path.insert(0, sys.argv[1]); import cg_mcp; '
+                 'cg_mcp.reap(sys.argv[2], int(sys.argv[3]))',
+                 os.path.dirname(os.path.realpath(__file__)), self.p['base'], str(pid)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
 
     def warm(self):
         try:
@@ -618,6 +645,7 @@ class SharedRelate:
         for attempt in (0, 1):
             try:
                 self._ensure()
+                self._touch()
                 t0 = time.time()
                 doc = self._post(statement, params or {}, timeout)
                 trace(statement, t0)
@@ -651,6 +679,46 @@ class SharedRelate:
                 os.kill(st['pid'], 15)
         except OSError:
             pass
+
+
+def idle_minutes():
+    try:
+        return float(os.environ.get('CODEGRAPH_IDLE_MIN', '') or 15)
+    except ValueError:
+        return 15.0
+
+
+def reap(base, pid, poll=20):
+    """Stop the shared graph server `pid` when no MCP session is alive and nothing has
+    queried it for CODEGRAPH_IDLE_MIN minutes (default 15). Ends when the server is gone
+    or another one has taken its place."""
+    idle = idle_minutes() * 60
+    alive = SharedRelate._alive
+    while True:
+        time.sleep(min(poll, max(idle, 0.2)))
+        try:
+            with open(os.path.join(base, 'server.json')) as f:
+                if json.load(f).get('pid') != pid:
+                    return
+        except (OSError, ValueError):
+            return
+        if not alive(pid):
+            return
+        try:
+            if any(c.isdigit() and alive(int(c)) for c in os.listdir(os.path.join(base, 'clients'))):
+                continue
+        except OSError:
+            pass
+        try:
+            used = os.stat(os.path.join(base, 'server.used')).st_mtime
+        except OSError:
+            used = 0
+        if time.time() - used > idle:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+            return
 
 
 def compact(v):
@@ -748,6 +816,7 @@ class Tools:
         self._last_auto = 0
         # off | commit (default: rebuild when the checkout moved to another commit) | always
         self.auto = os.environ.get('CODEGRAPH_AUTO_REFRESH', 'commit').lower()
+        self.cli = False     # answers go to a shell: name commands, not MCP tools
 
     # -- staleness
     def meta(self):
@@ -821,7 +890,8 @@ class Tools:
             hint = (f'A rebuild is running ({time.time() - run["started"]:.0f}s so far, '
                     f'{self.took()}); this note disappears when it is in.')
         else:
-            hint = f'Call `refresh` to rebuild in the background ({self.took()}).'
+            hint = (f'Run `codegraph refresh` to rebuild ({self.took()}).' if self.cli else
+                    f'Call `refresh` to rebuild in the background ({self.took()}).')
         mentioned = [f for f in st['files'] if f in text]
         if st['files'] and self.meta().get('bytecode_inputs'):
             hint += (' A rebuild re-reads the class files as they are: build first if the '
@@ -1884,6 +1954,52 @@ class Tools:
         return '\n'.join(out)
 
 
+def call_tool(tools, p, name, args, via=None):
+    """One tool call as the agent sees it: the answer, the notes that go with it (ignored
+    arguments, stale graph), a line in the usage log. Used by the MCP server and the CLI."""
+    fn = getattr(tools, name)
+    t0 = time.time()
+    try:
+        tools.copies = tools.also = None
+        text, is_err = fn(args), False
+        known = next(t for t in TOOLS if t['name'] == name)['inputSchema']['properties']
+        unknown = sorted(k for k in args if k not in known and k not in
+                         ('symbol', 'name', 'query', 'fqn', 'type', 'method', 'class',
+                          'target'))
+        ignored = (f'[ignored] {name} has no argument ' + ', '.join(f'`{k}`' for k in
+                   unknown) + '; it takes ' + ', '.join(known) + '.') if unknown else None
+        for extra in (tools.also, tools.copies, ignored):
+            if extra:
+                text += '\n\n' + extra
+    except Exception as e:  # noqa: BLE001 - report every failure to the agent
+        text, is_err = f'Error: {e}', True
+        if not isinstance(e, RuntimeError):     # not a query error: a bug here
+            try:        # where to look when an answer says "Error": the arguments stay local
+                import traceback
+                with open(os.path.join(p['base'], 'errors.log'), 'a') as f:
+                    f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {name} "
+                            f"{json.dumps(args, ensure_ascii=False)[:500]}\n"
+                            f"{traceback.format_exc()}\n")
+            except (OSError, KeyError):
+                pass
+    note = ''
+    if name not in ('refresh', 'impact'):
+        note = tools.stale_note(text)
+        if note:
+            text += '\n\n' + note
+    try:        # local usage log, read by `codegraph stats`; no arguments, no answers
+        row = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'tool': name,
+               'ms': round((time.time() - t0) * 1000), 'chars': len(text), 'error': is_err,
+               'stale': bool(note)}
+        if via:
+            row['via'] = via
+        with open(p['usage'], 'a') as f:
+            f.write(json.dumps(row) + '\n')
+    except (OSError, KeyError):
+        pass
+    return text, is_err
+
+
 def serve(repo, p, relate_bin):
     db = (Relate if os.environ.get('CODEGRAPH_SHARED') == '0' else SharedRelate)(relate_bin, p)
     tools = Tools(repo, p, db)
@@ -1917,48 +2033,11 @@ def serve(repo, p, relate_bin):
         elif method == 'tools/call':
             params = msg.get('params') or {}
             name, args = params.get('name'), params.get('arguments') or {}
-            fn = getattr(tools, name, None) if name in {t['name'] for t in TOOLS} else None
-            if fn is None:
+            if name not in {t['name'] for t in TOOLS}:
                 send({'jsonrpc': '2.0', 'id': mid,
                       'error': {'code': -32602, 'message': f'unknown tool {name}'}})
                 continue
-            t0 = time.time()
-            try:
-                tools.copies = tools.also = None
-                text, is_err = fn(args), False
-                known = next(t for t in TOOLS if t['name'] == name)['inputSchema']['properties']
-                unknown = sorted(k for k in args if k not in known and k not in
-                                 ('symbol', 'name', 'query', 'fqn', 'type', 'method', 'class',
-                                  'target'))
-                ignored = (f'[ignored] {name} has no argument ' + ', '.join(f'`{k}`' for k in
-                           unknown) + '; it takes ' + ', '.join(known) + '.') if unknown else None
-                for extra in (tools.also, tools.copies, ignored):
-                    if extra:
-                        text += '\n\n' + extra
-            except Exception as e:  # noqa: BLE001 - report every failure to the agent
-                text, is_err = f'Error: {e}', True
-                if not isinstance(e, RuntimeError):     # not a query error: a bug here
-                    try:        # where to look when an answer says "Error": the arguments stay local
-                        import traceback
-                        with open(os.path.join(p['base'], 'errors.log'), 'a') as f:
-                            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {name} "
-                                    f"{json.dumps(args, ensure_ascii=False)[:500]}\n"
-                                    f"{traceback.format_exc()}\n")
-                    except (OSError, KeyError):
-                        pass
-            note = ''
-            if name not in ('refresh', 'impact'):
-                note = tools.stale_note(text)
-                if note:
-                    text += '\n\n' + note
-            try:        # local usage log, read by `codegraph stats`; no arguments, no answers
-                with open(p['usage'], 'a') as f:
-                    f.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'tool': name,
-                                        'ms': round((time.time() - t0) * 1000),
-                                        'chars': len(text), 'error': is_err,
-                                        'stale': bool(note)}) + '\n')
-            except (OSError, KeyError):
-                pass
+            text, is_err = call_tool(tools, p, name, args)
             send({'jsonrpc': '2.0', 'id': mid,
                   'result': {'content': [{'type': 'text', 'text': text}], 'isError': is_err}})
         elif mid is not None:

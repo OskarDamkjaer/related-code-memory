@@ -1,17 +1,37 @@
 #!/usr/bin/env python3
 """codegraph - a code graph of a (JVM) repository in Relate.
 
+Ask the graph (from inside the repository, or with -C REPO):
+
+  codegraph usages SYMBOL [statement|line|block|method|none|N]
+                                who calls, overrides, implements, injects or depends on a
+                                method, type or field, with the source of each call site
+  codegraph find NAME           where a type, method or field is; its fully qualified name
+  codegraph hierarchy TYPE      all supertypes and subtypes
+  codegraph path FROM TO        a chain of calls from one method or type to another
+  codegraph impact [SYMBOL]     what the uncommitted diff (or a symbol) reaches, and its tests
+  codegraph query [CYPHER]      one read-only Cypher statement; without one: the schema
+  codegraph help [COMMAND]      this text, or the options of one command
+
+  SYMBOL is Type.member, Type.member(int, String), a fully qualified name, or a simple
+  name when there is only one. The first call starts a graph server in the background
+  (a few seconds) and says so; it stops by itself when idle.
+
+Manage:
+
   codegraph index [REPO]        build the graph                  (.codegraph/ in the repo)
   codegraph refresh [REPO]      rebuild with the options used last time (--if-stale: only when needed)
+  codegraph start [REPO]        start the graph server now, so the first question is fast
+  codegraph stop [REPO]         stop the graph server
   codegraph mcp [REPO]          MCP server on stdio for coding agents
   codegraph hook [REPO]         Claude Code PostToolUse hook: callers of a changed declaration (install --hook)
-  codegraph query [REPO] CYPHER run one read-only Cypher statement
   codegraph shell [REPO]        interactive read-only Cypher shell
   codegraph serve [REPO]        Bolt + HTTP for Neo4j Browser / drivers (read-only)
   codegraph check [REPO]        run architecture rules (.codegraph/rules/*.cypher)
-  codegraph install [REPO]      register the MCP server (.mcp.json) and tell the agent to use it (CLAUDE.md)
+  codegraph install [REPO]      register the MCP server (.mcp.json) and tell the agent to use it (CLAUDE.md);
+                                --cli: no MCP server, the instructions name the commands above
   codegraph status [REPO]       what is indexed, and is it stale
-  codegraph stats [REPO]        MCP tool calls so far: count, errors, time, answer size
+  codegraph stats [REPO]        tool calls so far (MCP and CLI): count, errors, time, answer size
 
 Everything opens the store read-only, so the agent's MCP server, your shell and
 Neo4j Browser can all use the same graph at the same time. `index` builds a new
@@ -588,12 +608,231 @@ def split_repo_arg(argv):
 
 
 def cmd_query(argv):
+    """Without a statement: the schema. A plain statement goes to the warm graph server and
+    comes back as the table the MCP tool gives (200 rows unless --max-rows says otherwise);
+    with --raw or flags of `relate` (--json, --param n=v) it runs in `relate` itself: every
+    row, in its output format, after opening the store (seconds on a large graph)."""
     repo, rest = split_repo_arg(argv)
-    p = need_store(repo)
-    if not rest:
-        die('usage: codegraph query [REPO] "MATCH ..." [relate flags, e.g. --json --param n=v]')
-    os.execve(find_relate(), ['relate', '-d', p['graph'], '--read-only', '--max-rows', '0']
-              + rest, ENV)
+    ours = ('-C', '--repo', '--max-rows', '--params')
+    if any(x.startswith('-') and x.split('=')[0] not in ours for x in rest):
+        p = need_store(repo)
+        os.execve(find_relate(), ['relate', '-d', p['graph'], '--read-only', '--max-rows', '0']
+                  + [x for x in rest if x != '--raw'], ENV)
+    cmd_tool('query', ['-C', repo] + rest)
+
+
+# ------------------------------------------------- the graph tools as commands
+# The same answers as the MCP tools, from the shared graph server, so that an agent with
+# a shell can ask without loading an MCP tool first, and pipe the answer.
+CLI_TOOLS = {   # command -> (tool, positional arguments, usage)
+    'usages': ('usages', ['symbol', 'context'],
+               'SYMBOL [statement|line|block|method|none|N] [--receiver TYPE] [--path DIR] '
+               '[--args N] [--no-tests] [--suspected] [--limit N]'),
+    'find': ('find', ['name'], 'NAME [--kind type|method|field] [--limit N]'),
+    'hierarchy': ('hierarchy', ['type'], 'TYPE [--limit N]'),
+    'path': ('path', ['from', 'to'], 'FROM TO [--max-depth N] [--include-tests]'),
+    'impact': ('impact', ['symbol'], '[SYMBOL] [--files A,B] [--depth N] [--limit N]'),
+    'query': ('cypher', ['query'], '["MATCH ..."] [--max-rows N] [--params JSON]'),
+}
+CLI_ALIASES = {'no-tests': ('include_tests', False), 'tests': ('include_tests', True)}
+
+
+def tool_usage(cmd):
+    return f'codegraph {cmd} [-C REPO] {CLI_TOOLS[cmd][2]}'
+
+
+def tool_help(cmd):
+    import cg_mcp
+    import textwrap
+    tool, _, _ = CLI_TOOLS[cmd]
+    spec = next(t for t in cg_mcp.TOOLS if t['name'] == tool)
+    out = [tool_usage(cmd), '', textwrap.fill(spec['description'], 88), '']
+    if cmd == 'query':
+        out += ['Without a statement: the schema (labels, properties, relationship types, '
+                'example queries).', '--raw, or a flag of `relate` such as --json or --param '
+                'n=v: run in `relate` itself,', '    every row, in its output format.', '']
+    for k, v in spec['inputSchema']['properties'].items():
+        if v.get('description'):
+            flag = '--' + k.replace('_', '-')
+            out.append(textwrap.fill(f'{flag}: {v["description"]}', 88,
+                                     subsequent_indent='    '))
+    return '\n'.join(out).rstrip()
+
+
+def parse_tool_args(cmd, argv):
+    """-> (repo or None, arguments of the tool). Raises ValueError with what was wrong."""
+    import cg_mcp
+    tool, positional, _ = CLI_TOOLS[cmd]
+    props = next(t for t in cg_mcp.TOOLS if t['name'] == tool)['inputSchema']['properties']
+    repo, args, pos, i = None, {}, [], 0
+    while i < len(argv):
+        x = argv[i]
+        i += 1
+        if x in ('-C', '--repo'):
+            if i >= len(argv):
+                raise ValueError(f'{x} needs a directory')
+            repo, i = argv[i], i + 1
+            continue
+        if not x.startswith('--') or x == '--':
+            pos.append(x)
+            continue
+        key, eq, val = x[2:].partition('=')
+        if key in CLI_ALIASES:
+            k, v = CLI_ALIASES[key]
+            args[k] = v
+            continue
+        k = key.replace('-', '_')
+        if k not in props and k.startswith('no_') and props.get(k[3:], {}).get('type') == 'boolean':
+            args[k[3:]] = False
+            continue
+        if k not in props:
+            raise ValueError(f'no option --{key}')
+        kind = props[k].get('type')
+        if kind == 'boolean':
+            args[k] = val.lower() not in ('false', '0', 'no') if eq else True
+            continue
+        if not eq:
+            if i >= len(argv):
+                raise ValueError(f'--{key} needs a value')
+            val, i = argv[i], i + 1
+        try:
+            if kind == 'integer':
+                val = int(val)
+            elif kind == 'array':
+                val = [v for v in val.split(',') if v]
+            elif kind == 'object':
+                val = json.loads(val)
+        except ValueError:
+            raise ValueError(f'--{key}: {val!r} is not {"a number" if kind == "integer" else "JSON"}')
+        args[k] = val
+    if len(pos) > len(positional):
+        raise ValueError('too many arguments: ' + ' '.join(pos[len(positional):])
+                         + ' (quote a symbol or statement that has spaces)')
+    for k, v in zip(positional, pos):
+        args[k] = v
+    if 'context' in args:
+        cg_mcp.parse_context(args['context'])     # a wrong word should not read as a symbol
+    return repo, args
+
+
+def no_graph_text(repo, p):
+    """What an agent needs to read when there is nothing to ask yet."""
+    run = index_running(p)
+    if run:
+        return (f'[no index yet] The code graph of {repo} is being built '
+                f'({time.time() - run["started"]:.0f}s so far). Use grep and file reads until '
+                'it is in.')
+    hint = build_hint(repo)
+    out = (f'[no index] There is no code graph for {repo} yet, so this command has nothing '
+           'to answer from. Use grep and file reads, or build the graph first: ')
+    out += (f'`{hint}` (the graph takes calls from the class files), then `codegraph index`.'
+            if hint else '`codegraph index`.')
+    last = read_last_index(p)
+    if last and not last['ok']:
+        out += f" The last index run failed: {last['error']}"
+    return out
+
+
+def open_graph(repo, p):
+    import cg_mcp
+    relate = find_relate()
+    return (cg_mcp.Relate(relate, p) if os.environ.get('CODEGRAPH_SHARED') == '0'
+            else cg_mcp.SharedRelate(relate, p, client=False))
+
+
+def cold_note(db):
+    import cg_mcp
+    s = getattr(db, 'started_s', None)
+    if s is None or s < 1 and not os.environ.get('CODEGRAPH_COLD_NOTE'):
+        return ''                # too short to explain
+    return (f'[cold start] The graph server was not running and took {s:.1f}s to start. '
+            f'It stays up until {cg_mcp.idle_minutes():g} minutes after the last call '
+            '(`codegraph stop` ends it), so the next calls are fast.')
+
+
+def cmd_tool(cmd, argv):
+    import cg_mcp
+    tool = CLI_TOOLS[cmd][0]
+    try:
+        repo, args = parse_tool_args(cmd, argv)
+        required = [] if cmd == 'query' else \
+            next(t for t in cg_mcp.TOOLS if t['name'] == tool)['inputSchema'].get('required', [])
+        missing = [k for k in required if k not in args]
+        if missing:
+            raise ValueError('missing ' + ', '.join(k.upper() for k in missing))
+    except ValueError as e:
+        print(f'codegraph {cmd}: {e}\nusage: {tool_usage(cmd)}\n'
+              f'       codegraph help {cmd}', file=sys.stderr)
+        sys.exit(2)
+    if repo and not os.path.isdir(repo):
+        die(f'{repo} is not a directory', 2)
+    repo = repo_root(repo or '.')
+    p = paths(repo)
+    if not os.path.isdir(p['graph']):
+        print(no_graph_text(repo, p))
+        sys.exit(3)
+    if cmd == 'query' and not args.get('query'):
+        tool = 'schema'
+    db = open_graph(repo, p)
+    tools = cg_mcp.Tools(repo, p, db)
+    tools.cli = True
+    if 'CODEGRAPH_AUTO_REFRESH' not in os.environ:
+        tools.auto = 'off'       # a one-shot command does not start rebuilds on its own
+    text, is_err = cg_mcp.call_tool(tools, p, tool, args, via='cli')
+    note = cold_note(db)
+    try:
+        print(text + ('\n\n' + note if note else ''))
+        sys.stdout.flush()
+    except BrokenPipeError:          # `codegraph usages X | head`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    sys.exit(1 if is_err else 0)
+
+
+def cmd_start(argv):
+    """Start the graph server (or say that it runs), so the first question does not wait."""
+    import cg_mcp
+    repo, _ = split_repo_arg(argv)
+    p = paths(repo)
+    if not os.path.isdir(p['graph']):
+        print(no_graph_text(repo, p))
+        sys.exit(3)
+    if os.environ.get('CODEGRAPH_SHARED') == '0':
+        die('CODEGRAPH_SHARED=0: every call opens the graph itself, there is no server to start')
+    db = open_graph(repo, p)
+    try:
+        db._ensure()
+    except RuntimeError as e:
+        die(str(e))
+    how = f'started in {db.started_s:.1f}s' if db.started_s is not None else 'already running'
+    print(f"graph server for {repo}: {how} (pid {db.state['pid']}). It stops "
+          f'{cg_mcp.idle_minutes():g} minutes after the last call when no MCP session uses '
+          'it, or with `codegraph stop`.')
+    meta = read_meta(repo)
+    if meta:
+        import cg_stale
+        st = cg_stale.state(repo, meta)
+        if st['stale']:
+            print(cg_stale.describe(st, refresh_hint='Run: codegraph refresh'))
+
+
+def cmd_stop(argv):
+    repo, _ = split_repo_arg(argv)
+    p = paths(repo)
+    try:
+        with open(os.path.join(p['base'], 'server.json')) as f:
+            pid = json.load(f).get('pid')
+        os.kill(pid, 0)
+    except (OSError, ValueError, TypeError):
+        print(f'no graph server is running for {repo}')
+        return
+    os.kill(pid, 15)
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            break
+        time.sleep(0.1)
+    print(f'stopped the graph server for {repo} (pid {pid}). The next question starts it again.')
 
 
 def cmd_shell(argv):
@@ -648,7 +887,7 @@ def cmd_stats(argv):
     except OSError:
         pass
     if not rows:
-        print('no MCP tool calls logged yet')
+        print('no tool calls logged yet')
         return
     by = {}
     for r in rows:
@@ -738,9 +977,35 @@ and to read the code the graph points to. When an answer ends with
 """
 
 
-def steer_file(path):
+STEER_CLI = """## Code graph
+
+This repository has a code graph: types, methods, calls, inheritance, injection,
+module dependencies and git history. Ask it from the shell with `codegraph`,
+before grep, when the question is about code structure:
+
+- Who calls, overrides, implements, injects or depends on something:
+  `codegraph usages Type.member` (or a type, or a field). The answer shows the
+  source of each call site with file and line, enough to edit from. A second
+  argument sets how much source: `line`, `statement`, `block`, `method`.
+  Do this before changing a signature or moving or deleting something.
+- Where something is: `codegraph find Name`. Supertypes and subtypes:
+  `codegraph hierarchy Type`. A chain of calls: `codegraph path From To`.
+- After editing: `codegraph impact` lists what the diff reaches and its tests.
+- Anything else, also git history: `codegraph query "MATCH ..."`. Without a
+  statement, `codegraph query` prints the schema.
+- `codegraph help` lists the commands, `codegraph help usages` the options.
+
+It finds what a grep for a name misses or cannot tell apart: calls through a
+supertype, a method name shared by many classes, method references, injection.
+Use grep and file reads for strings (messages, config keys, comments) and to
+read the code the graph points to. When an answer ends with `[stale graph]`,
+read the files it names or run `codegraph refresh`.
+"""
+
+
+def steer_file(path, text=None):
     """Put the instruction block into a project instruction file, replacing an older one."""
-    block = f'{STEER_BEGIN}\n{STEER}{STEER_END}\n'
+    block = f'{STEER_BEGIN}\n{text or STEER}{STEER_END}\n'
     old = open(path).read() if os.path.exists(path) else ''
     if STEER_BEGIN in old and STEER_END in old:
         new = old[:old.index(STEER_BEGIN)] + block + old[old.index(STEER_END) + len(STEER_END):].lstrip('\n')
@@ -753,12 +1018,13 @@ def steer_file(path):
 
 
 def cmd_install(argv):
+    cli = '--cli' in argv
     if '--print-instructions' in argv:
-        print(STEER, end='')
+        print(STEER_CLI if cli else STEER, end='')
         return
     no_steer = '--no-instructions' in argv
     hook = '--hook' in argv
-    argv = [x for x in argv if x not in ('--no-instructions', '--hook')]
+    argv = [x for x in argv if x not in ('--no-instructions', '--hook', '--cli')]
     repo, _ = split_repo_arg(argv)
     me = os.path.join(HERE, 'codegraph')
     # portable when codegraph is on PATH: no paths of this machine in .mcp.json, and
@@ -766,6 +1032,19 @@ def cmd_install(argv):
     on_path = shutil.which('codegraph')
     command = 'codegraph' if on_path and os.path.realpath(on_path) == os.path.realpath(me) \
         else me
+    if cli:
+        if not on_path:
+            print(f'codegraph is not on PATH: the instructions name the command `codegraph`, '
+                  f'so link {me} into a directory on PATH.')
+        if hook:
+            install_hook(repo, command)
+        if not no_steer:
+            files = [f for f in ('CLAUDE.md', 'AGENTS.md') if os.path.exists(os.path.join(repo, f))]
+            for f in files or ['CLAUDE.md']:
+                did = steer_file(os.path.join(repo, f), STEER_CLI)
+                print(f'{"wrote" if did else "kept"} the "Code graph" instructions in {f} '
+                      '(the `codegraph` commands, no MCP server).')
+        return
     cfg_path = os.path.join(repo, '.mcp.json')
     cfg = {}
     if os.path.exists(cfg_path):
@@ -848,9 +1127,12 @@ def install_hook(repo, command):
 
 
 SUBHELP = {
-    'query': ['Extra arguments go to `relate`, e.g. --json or --param name=value.'],
+    'query': ['--raw  run in `relate` itself: every row, its output format. Also with flags of',
+              '       `relate`, e.g. --json or --param name=value.'],
     'refresh': ['--if-stale  only rebuild when the graph is stale'],
-    'install': ['--hook                also write a Claude Code PostToolUse hook into .claude/settings.json',
+    'install': ['--cli                 no .mcp.json; the instructions tell the agent to run `codegraph usages`',
+                '                      and the other commands from its shell',
+                '--hook                also write a Claude Code PostToolUse hook into .claude/settings.json',
                 '--no-instructions     do not write the "Code graph" section into CLAUDE.md / AGENTS.md',
                 '--print-instructions  print that section and exit'],
     'serve': ['Default ports: Bolt 7687, HTTP 7474. Extra arguments go to `relate serve`.'],
@@ -859,10 +1141,18 @@ SUBHELP = {
 
 
 def main():
+    if len(sys.argv) > 2 and sys.argv[1] == 'help':     # codegraph help usages
+        sys.argv[1:] = [sys.argv[2], '--help']
     if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help', 'help'):
         print(__doc__)
         return
     cmd, argv = sys.argv[1], sys.argv[2:]
+    if cmd in CLI_TOOLS and ('-h' in argv or '--help' in argv):
+        print(tool_help(cmd))
+        return
+    if cmd in CLI_TOOLS and cmd != 'query':
+        cmd_tool(cmd, argv)
+        return
     if cmd != 'index' and ('-h' in argv or '--help' in argv):
         lines = [l for l in __doc__.splitlines() if l.startswith(f'  codegraph {cmd} ')]
         if lines:
@@ -880,7 +1170,8 @@ def main():
         return
     fn = {'index': cmd_index, 'query': cmd_query, 'shell': cmd_shell, 'serve': cmd_serve,
           'check': cmd_check, 'install': cmd_install, 'status': cmd_status,
-          'refresh': cmd_refresh, 'stats': cmd_stats}.get(cmd)
+          'refresh': cmd_refresh, 'stats': cmd_stats, 'start': cmd_start,
+          'stop': cmd_stop}.get(cmd)
     if not fn:
         die(f'unknown command {cmd!r}. Try: codegraph --help', 2)
     try:
