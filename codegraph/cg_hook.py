@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 
-EXT = ('.java', '.scala', '.kt')
+EXT = ('.java', '.scala', '.kt', '.rs')
 NOT_DECL = {'if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'throw', 'else', 'do',
             'try', 'synchronized', 'super', 'this', 'assert', 'case', 'yield'}
 # Java/Kotlin: `<mods/type> name(params)` then `{`, `;`, `throws`, `:` (Kotlin return type)
@@ -22,6 +22,9 @@ JAVA_DECL = re.compile(r'(?m)^[ \t]*(?:@[\w.]+(?:\([^)]*\))?\s+)*([\w<>\[\],.?@ 
                        r'\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(?:throws\b[^{;]*)?[{;:=]')
 SCALA_DECL = re.compile(r'\bdef\s+(\w+)\s*(\[[^\]]*\])?\s*((?:\([^()]*(?:\([^()]*\)[^()]*)*\)\s*)*)'
                         r'(:\s*[^=\n{]+)?')
+# Rust: `fn name<..>(params) -> Ret` up to the body, `;` or `where`
+RUST_DECL = re.compile(r'\bfn\s+(\w+)\s*(?:<[^(){};]*>)?\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)'
+                       r'\s*(->\s*[^{;]+?)?\s*(?=\bwhere\b|[{;])')
 MAX_ROWS = 25
 
 
@@ -32,6 +35,10 @@ def norm(s):
 def decls(text, path):
     """name -> set of normalized declaration texts found in `text`."""
     out = {}
+    if path.endswith('.rs'):
+        for m in RUST_DECL.finditer(text or ''):
+            out.setdefault(m.group(1), set()).add(norm(m.group(0)))
+        return out
     if path.endswith('.scala'):
         for m in SCALA_DECL.finditer(text or ''):
             out.setdefault(m.group(1), set()).add(norm(m.group(0)))
@@ -58,6 +65,9 @@ def changed_names(old, new, path):
 
 def param_count(decl):
     """Parameter count of a normalized declaration text `... name(params)`."""
+    if decl.startswith('fn '):                       # Rust: without self, as (:Method).arity
+        import cg_rust
+        return len(cg_rust.sig_params(decl)[0] or ())
     inner = decl[decl.find('(') + 1:decl.rfind(')')] if '(' in decl else ''
     if not inner.strip():
         return 0
@@ -87,6 +97,15 @@ def changed_arities(old, new, path):
 def changed_params(old, new, path):
     """name -> parameter types, as (:Method).params writes them, of its declarations in
     `old` that are gone or different in `new`. Java only."""
+    if path.endswith('.rs'):
+        import cg_rust
+        o, n = decls(old, path), decls(new, path)
+        out = {}
+        for name, texts in o.items():
+            gone = texts - n.get(name, set())
+            if gone:
+                out[name] = {'(' + ', '.join(cg_rust.sig_params(t)[0] or ()) + ')' for t in gone}
+        return out
     if not path.endswith('.java'):
         return {}
     import cg_mcp

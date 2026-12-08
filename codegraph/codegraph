@@ -189,6 +189,10 @@ def refresh_argv(repo, meta):
         argv += ['--bytecode'] + list(o['bytecode'])
     elif o.get('bytecode') is not None:          # stored [] = indexed without bytecode
         argv.append('--no-bytecode')
+    if o.get('scip'):
+        argv += ['--scip'] + list(o['scip'])
+    elif o.get('scip') is not None:              # stored [] = indexed without Rust
+        argv.append('--no-scip')
     return argv
 
 
@@ -283,6 +287,20 @@ def rust_scip(repo, base, timings, roots):
             '  rustup component add rust-analyzer rust-src\n'
             'then run codegraph index again, or leave Rust out: codegraph index --no-scip')
     out_dir = os.path.join(base, 'scip')
+    # rust-analyzer reads the whole workspace every time. When no Rust source and no
+    # manifest changed since the last run, its output is still right: use it again.
+    key = rust_state(repo, ra)
+    key_file = os.path.join(out_dir, 'state.json')
+    try:
+        with open(key_file) as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    if key and old.get('key') == key and old.get('files') and \
+            all(os.path.exists(os.path.join(out_dir, x)) for x in old['files']):
+        log('rust: no .rs or Cargo file changed since the last rust-analyzer run: using it again')
+        timings['scip_s'] = 0.0
+        return [os.path.join(out_dir, x) for x in old['files']]
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir)
     t = time.time()
@@ -306,7 +324,42 @@ def rust_scip(repo, base, timings, roots):
             continue
         files.append(out)
     timings['scip_s'] = round(time.time() - t, 1)
+    if key and files:
+        with open(key_file, 'w') as f:
+            json.dump({'key': key, 'files': [os.path.basename(x) for x in files]}, f)
     return files
+
+
+def rust_state(repo, ra):
+    """A hash of everything `rust-analyzer scip` reads from the repository: the tracked
+    and untracked .rs files, manifests and lock files, and the rust-analyzer version."""
+    import hashlib
+    pats = ['*.rs', 'Cargo.toml', '*/Cargo.toml', 'Cargo.lock', '*/Cargo.lock',
+            'rust-toolchain.toml', 'rust-toolchain', '.cargo/config.toml']
+    h = hashlib.sha256()
+    try:
+        v = subprocess.run([ra, '--version'], cwd=repo, capture_output=True, text=True,
+                           timeout=60, env=ENV)
+        h.update(v.stdout.encode())
+        r = subprocess.run(['git', 'ls-files', '-s', '--'] + pats, cwd=repo,
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return ''
+        h.update(r.stdout.encode())
+        r = subprocess.run(['git', 'ls-files', '-m', '-o', '-d', '--exclude-standard', '--']
+                           + pats, cwd=repo, capture_output=True, text=True)
+        for f in sorted(set(r.stdout.split('\n'))):
+            if not f:
+                continue
+            h.update(f.encode())
+            try:
+                with open(os.path.join(repo, f), 'rb') as fh:
+                    h.update(hashlib.sha256(fh.read()).digest())
+            except OSError:
+                h.update(b'gone')
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return h.hexdigest()
 
 
 def jvm_sources(repo):

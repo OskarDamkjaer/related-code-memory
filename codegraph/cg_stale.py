@@ -8,7 +8,7 @@ rows to distrust.
 import os
 import subprocess
 
-SOURCE_EXT = ('.java', '.kt', '.kts', '.scala', '.groovy')
+SOURCE_EXT = ('.java', '.kt', '.kts', '.scala', '.groovy', '.rs')
 
 
 def git(repo, *args, stdin=None):

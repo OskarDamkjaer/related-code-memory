@@ -1355,6 +1355,200 @@ def test_wiring():
                          ('handed to reflective code', 'w.Far', None, 'suspected', None)}, guess
 
 
+def test_rust_helpers():
+    import cg_rust as r
+    import cg_mcp as m
+    import cg_hook as h
+    d = r.descriptors
+    assert d('sink/Sink#matched().') == [('sink', '/'), ('Sink', '#'), ('matched', '(')]
+    assert d("sink/impl#[`&'a mut S`][Sink]matched().") == \
+        [('sink', '/'), ('impl', '#'), ("&'a mut S", '['), ('Sink', '['), ('matched', '(')]
+    assert d('macros/rgtest!') == [('macros', '/'), ('rgtest', '!')]
+    assert d('value/Value#Int#') == [('value', '/'), ('Value', '#'), ('Int', '#')]
+    s = r.Sym('rust-analyzer cargo grep-searcher 0.1.14 sink/sinks/impl#[`UTF8<F>`][Sink]matched().')
+    assert (s.crate, s.modpath, s.impl, s.chain, s.kind) == \
+        ('grep_searcher', ['sink', 'sinks'], ('UTF8<F>', 'Sink'), ['matched'], '(')
+    assert r.ext_fqn(r.Sym('rust-analyzer cargo core https://x/core option/impl#[`Option<T>`]map().')) \
+        == 'core.option.Option.map'
+    assert r.type_head("&'a mut Foo<T>") == 'Foo' and r.type_head('io::Error') == 'Error' \
+        and r.type_head('(A, B)') == ''
+    code = r.blank_code('let a = "impl X for Y {"; // impl Z\nlet c = \'{\'; let l: &\'a str;')
+    assert 'impl' not in code and "'a str" in code and len(code.split('\n')) == 2
+    src = ("impl<T: Shape> Shape for Box<T> where T: Clone {\n fn area(&self) {}\n}\n"
+           "impl Square {\n}\nunsafe impl<F> Send for W<F> where F: for<'a> Fn(&'a u8) {}\n")
+    blocks = r.impl_blocks(src)
+    cut = [(src[b[3][0]:b[3][1]].strip() if b[3] else '', src[b[4][0]:b[4][1]].strip())
+           for b in blocks]
+    assert cut == [('Shape', 'Box<T>'), ('', 'Square'), ('Send', 'W<F>')], cut
+    assert r.sig_params("pub fn f<'a, T: X>(&'a mut self, a: &str, b: Vec<(u8, T)>) -> Result<T, E> where T: Y") \
+        == (['&str', 'Vec<(u8, T)>'], 'Result<T, E>')
+    assert r.sig_params('fn g()') == ([], '') and r.sig_params('pub struct S')[0] is None
+    # symbols as an agent writes them
+    assert m.dots('Type::member(io::Error)') == 'Type.member(io::Error)'
+    assert m.symbol_params('Foo::new(&str, cap: usize)') == '(&str, usize)'
+    assert m.symbol_params('Fmt.fmt(int v, final boolean pad)') == '(int, boolean)'
+    # the edit hook
+    old = 'impl A {\n    pub fn open(&self, path: &str) -> Result<()> {\n        go(path)\n    }\n}'
+    new = old.replace('path: &str)', 'path: &str, mode: u8)')
+    assert h.changed_names(old, new, 'a.rs') == ['open']
+    assert h.changed_names(old, old.replace('go(path)', 'went(path)'), 'a.rs') == []
+    assert h.changed_arities(old, new, 'a.rs') == {'open': {1}}
+    assert h.changed_params(old, new, 'a.rs') == {'open': {'(&str)'}}
+
+
+def test_rust_graph():
+    """A small cargo crate through `codegraph index` and the tools: trait impls (blanket
+    and derived too), overrides, calls, struct literals, field writes, an integration
+    test, and a file behind a feature that is off (needs relate, the indexer and
+    rust-analyzer; skipped without them)."""
+    relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
+    indexer = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'c',
+                           'codebase-memory-mcp')
+    if not (os.path.exists(relate) and os.path.exists(indexer) and shutil.which('rust-analyzer')
+            and shutil.which('cargo')):
+        print('skip test_rust_graph: needs relate, the indexer, cargo and rust-analyzer')
+        return
+    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph')
+    files = {
+        'Cargo.toml': '[package]\nname = "shapes"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                      '[features]\noff = []\n',
+        'src/lib.rs': """pub mod geo;
+#[cfg(feature = "off")]
+mod gated;
+
+/// Something with an area.
+pub trait Shape {
+    fn area(&self) -> f64;
+    fn name(&self) -> String {
+        "shape".to_string()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Circle {
+    pub r: f64,
+}
+
+impl Shape for Circle {
+    fn area(&self) -> f64 {
+        geo::square(self.r) * 3.14
+    }
+}
+
+pub struct Square {
+    pub side: f64,
+}
+
+impl Square {
+    pub fn new(side: f64) -> Self {
+        Self { side }
+    }
+
+    pub fn grow(&mut self) {
+        self.side += 1.0;
+    }
+}
+
+impl Shape for Square {
+    fn area(&self) -> f64 {
+        geo::square(self.side)
+    }
+}
+
+impl<T: Shape> Shape for Box<T> {
+    fn area(&self) -> f64 {
+        (**self).area()
+    }
+}
+
+pub fn total(shapes: &[&dyn Shape]) -> f64 {
+    shapes.iter().map(|s| s.area()).sum()
+}
+
+pub fn demo() -> f64 {
+    let c = Circle { r: 1.0 };
+    let c2 = c.clone();
+    let mut s = Square::new(2.0);
+    s.grow();
+    total(&[&c2, &s])
+}
+""",
+        'src/geo.rs': 'pub fn square(x: f64) -> f64 {\n    x * x\n}\n',
+        'src/gated.rs': 'pub fn hidden() -> f64 {\n    crate::geo::square(2.0)\n}\n',
+        'tests/it.rs': '#[test]\nfn demo_runs() {\n    assert!(shapes::demo() > 0.0);\n}\n',
+    }
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)) or d, exist_ok=True)
+            with open(os.path.join(d, rel), 'w') as f:
+                f.write(text)
+        git = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t',
+                                         '-c', 'commit.gpgsign=false'] + list(a), cwd=d,
+                                        check=True, capture_output=True)
+        git('init', '-q')
+        git('add', '-A')
+        git('commit', '-qm', 'init')
+        env = dict(os.environ, CODEGRAPH_COLD_NOTE='0', CARGO_NET_OFFLINE='true')
+        env.pop('CODEGRAPH_HOME', None)
+
+        def run(*args):
+            r = subprocess.run([sys.executable, me] + list(args), cwd=d, capture_output=True,
+                               text=True, env=env)
+            return r.returncode, r.stdout, r.stderr
+
+        try:
+            rc, out, err = run('index', '--no-git')
+            assert rc == 0, err[-2000:]
+            assert '1 .rs files are not in what rust-analyzer read' in err, err
+            import json
+            with open(os.path.join(d, '.codegraph', 'meta.json')) as f:
+                meta = json.load(f)
+            assert meta['rust_uncovered_files'] == ['src/gated.rs'], meta['rust_uncovered_files']
+            rc, out, err = run('hierarchy', 'Shape')
+            assert rc == 0 and 'trait shapes.Shape' in out, out + err
+            for sub in ('shapes.Circle', 'shapes.Square', 'shapes.<Box<T> as Shape>'):
+                assert sub in out, out
+            assert 'Anonymous' not in out, out
+            rc, out, err = run('usages', 'Shape::area', 'none')
+            assert 'shapes.total' in out and 'shapes.<Box<T> as Shape>.area' in out, out + err
+            assert 'Overridden by (3)' in out and 'shapes.Circle.area | src/lib.rs:19' in out \
+                and 'compiled' in out, out
+            rc, out, err = run('usages', 'Circle::clone', 'none')       # from #[derive(Clone)]
+            assert 'shapes.demo' in out and 'src/lib.rs:56' in out, out + err
+            rc, out, err = run('usages', 'Square', 'none')
+            assert 'Instantiated in' in out and 'shapes.Square.new' in out, out + err
+            rc, out, err = run('usages', 'Circle', 'none')
+            assert 'Instantiated in' in out and 'shapes.demo' in out, out + err
+            rc, out, err = run('usages', 'Square.side', 'none')
+            written = out.split('Written by')[1]
+            assert 'shapes.Square.grow' in written and 'shapes.Square.new' in written, out + err
+            assert 'shapes.Square.area' in out.split('Written by')[0], out
+            rc, out, err = run('path', 'shapes::demo', 'shapes::geo::square')
+            assert rc == 0 and 'shapes.total' in out and 'shapes.geo.square' in out, out + err
+            rc, out, err = run('usages', 'geo::square', 'none')
+            assert 'shapes.gated.hidden' in out and '[source only] src/gated.rs' in out, out + err
+            assert 'shapes.Circle.area' in out and 'shapes.Square.area' in out, out
+            rc, out, err = run('find', 'demo_runs', 'none')
+            assert 'shapes.tests.it.demo_runs' in out, out + err
+            rc, out, err = run('usages', 'shapes::demo', 'line')
+            assert 'shapes.tests.it.demo_runs' in out and 'assert!(shapes::demo() > 0.0);' in out, \
+                out + err
+            # an edit: the stale note, and the hook names the callers of the changed fn
+            with open(os.path.join(d, 'src/geo.rs'), 'w') as f:
+                f.write('pub fn square(x: f64, _y: u8) -> f64 {\n    x * x\n}\n')
+            rc, out, err = run('usages', 'geo::square', 'none')
+            assert '[stale graph]' in out and 'src/geo.rs' in out, out + err
+            ev = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'sed -i s/a/b/ x'},
+                             'cwd': d, 'session_id': 's'})
+            r = subprocess.run([sys.executable, me, 'hook'], cwd=d, input=ev,
+                               capture_output=True, text=True, env=env)
+            assert 'shapes.geo.square' in r.stdout and 'called from src/lib.rs' in r.stdout, \
+                r.stdout + r.stderr
+        finally:
+            run('stop')
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_'):
