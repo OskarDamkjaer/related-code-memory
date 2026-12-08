@@ -56,13 +56,13 @@ Beliefs, strongest first:
    here and in the neo4j rounds. Nothing pushes the agent off grep, and no
    arm can come out ahead on these tasks. Held since round one.
 2. Reach was a separate problem, and the shell command solves it. Told
-   when to run `codegraph usages`, the agent ran it in its first command
-   in 24 of 24 runs; through MCP, where the tool must be loaded first, in
+   when to run `codegraph usages`, the agent ran it in all 28 runs, in
+   its first command in 26; through MCP, where the tool must be loaded first, in
    7 of 12. One sentence that names the moment and the command is enough.
    "Prefer codegraph" alone is not, for either.
 3. The agent asks both at once, and a better answer cannot change that.
    It writes `codegraph usages X; grep ...` as one command before it has
-   seen any answer (24 of 24). The grep costs it nothing. Half of those
+   seen any answer (26 of 28; in the other two a Grep came first). The grep costs it nothing. Half of those
    greps look at the declaring file, half search for callers.
 4. What a better answer does change is the step after. With the
    declaration in the answer, the extra command that printed it went away
@@ -71,7 +71,7 @@ Beliefs, strongest first:
    one; before, none did.
 5. The agent edits with `sed` and `perl` patterns over files, written on
    receiver names. A list of call sites is not what that habit needs; 2
-   runs of 24 edited by the line numbers of the answer. Guess, not tested:
+   runs of 28 edited by the line numbers of the answer. Guess, not tested:
    the answer would be used more if it were shaped for that edit.
 6. Agents cut the answer (`| head -50`, 4 of 8 runs on the long one). What
    matters has to be in the first lines.
