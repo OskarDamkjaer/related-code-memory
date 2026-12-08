@@ -84,6 +84,9 @@ Relationships
   (:Method)-[:OVERRIDDEN_BY]->(:Method)        OVERRIDES reversed: from an interface/base method to its
         implementations. A call to an interface method may run any of them, so "can A reach B at
         runtime" is a path over -[:INVOKES|OVERRIDDEN_BY]->
+  (:Method|:Field|:Type)-[:OVERRIDES_IN_ANONYMOUS {line}]->(:Method)   an anonymous class
+        (`new T() { ... }`, no node) written in the source member overrides the method; its
+        code and calls are on that member. From class files only.
   (:Method|:Type)-[:INVOKES {line, confidence, strategy}]->(:Method)
         The caller is a :Type for code outside any method: field initializers, static blocks and the
         whole body of a Scala class or object. Do not write (c:Method)-[:INVOKES]-> unless you mean to
@@ -1021,53 +1024,6 @@ class Tools:
                     return rows
         return []
 
-    def anonymous_subclasses(self, fqn, limit=60):
-        """Anonymous classes (`new T(...) { ... }`) of the type declaring method `fqn`, or of
-        its subtypes, whose body declares a method of the same name. They are not nodes in
-        the graph, so OVERRIDES misses them; the CREATES edge plus the source text finds
-        them. Rows: (enclosing method fqn, path, line, created type fqn)."""
-        name = fqn.rsplit('.', 1)[-1]
-        _, rows, _ = self.db.query('''
-            MATCH (:Method {fqn:$f})<-[:DECLARES]-(t:Type)
-            MATCH (t)<-[:EXTENDS|IMPLEMENTS]-*(s:Type)
-            MATCH (s)<-[r:CREATES]-(c)
-            RETURN DISTINCT c.fqn, c.path, r.line, s.fqn ORDER BY c.path, r.line
-            LIMIT 2000''', {'f': fqn})
-        out, files = [], {}
-        decl = re.compile(r'[\w>\]]\s+' + re.escape(name) + r'\s*\([^;{]*\)[^;{]*\{')
-        for cf, path, line, sf in rows:
-            if not path or not line:
-                continue
-            if path not in files:
-                try:
-                    with open(os.path.join(self.repo, path), errors='replace') as f:
-                        files[path] = f.read().split('\n')
-                except OSError:
-                    files[path] = []
-            src = files[path]
-            head = ' '.join(src[line - 1:line + 3])
-            simple = sf.rsplit('.', 1)[-1]
-            m = re.search(r'new\s+(?:[\w.]+\.)?' + re.escape(simple) +
-                          r'\s*(?:<[^>]*>)?\s*\([^;]*?\)\s*\{', head)
-            if not m:
-                continue
-            # the anonymous body: up to the matching brace, scanned on the following lines
-            body, depth, started = [], 0, False
-            for text in src[line - 1:line + 400]:
-                for ch in text:
-                    if ch == '{':
-                        depth, started = depth + 1, True
-                    elif ch == '}':
-                        depth -= 1
-                body.append(text)
-                if started and depth <= 0:
-                    break
-            if decl.search('\n'.join(body)):
-                out.append((cf, path, line, sf))
-                if len(out) >= limit:
-                    break
-        return out
-
     @staticmethod
     def kind_of(labels):
         for k in ('Constructor', 'Method', 'Field', 'Interface', 'Enum', 'Class', 'TypeAlias',
@@ -1289,13 +1245,26 @@ class Tools:
             made = {r[0]: (r[1], r[2]) for r in rows if r[0]}
             head += ', or where it is created'
             dst = dict(dst, **{k: None for k in made})
+        # an anonymous class is no node; its code is in the member it is written in
+        anon = ('MATCH (a:Method)<-[r:OVERRIDES_IN_ANONYMOUS]-(b:Method) WHERE a.sig IN $f ' + tf +
+                'RETURN a.sig, "ANON", b.sig, b.path AS at, min(r.line), b.path, b.startLine')
+        # a hand-off: the method creates an object of a class that extends a library type,
+        # and a method of that class that nothing in the repository calls (Runnable.run
+        # given to an executor). An assumption, tried only when calls alone find no chain.
+        handoff = ('MATCH (a:Method)-[r:CREATES]->(t:Type)-[:DECLARES]->(b:Method) '
+                   'WHERE a.sig IN $f AND b.name <> t.name ' + tf +
+                   'AND EXISTS { (t)-[:EXTENDS|IMPLEMENTS]->(:External) } '
+                   'AND NOT EXISTS { ()-[:INVOKES]->(b) } AND NOT EXISTS { (b)-[:OVERRIDES]->() } '
+                   'RETURN a.sig, "HANDOFF", b.sig, a.path, min(r.line), b.path, b.startLine')
+
         hit = next((f for f in src if f in dst), None)
         prev, where, frontier, d = {f: None for f in src}, dict(src), list(src), 0
-        while hit is None and frontier and d < depth and len(prev) < 200000:
-            d += 1
+
+        def expand(q, sigs):
+            nonlocal hit
             nxt = []
-            for i in range(0, len(frontier), 2000):
-                _, rows, _ = self.db.query(step, {'f': frontier[i:i + 2000]}, timeout=60)
+            for i in range(0, len(sigs), 2000):
+                _, rows, _ = self.db.query(q, {'f': sigs[i:i + 2000]}, timeout=60)
                 for afqn, typ, bfqn, apath, line, bpath, bline in rows:
                     if not bfqn or bfqn in prev:
                         continue
@@ -1304,7 +1273,24 @@ class Tools:
                     nxt.append(bfqn)
                     if bfqn in dst and (hit is None or (bfqn in made and hit not in made)):
                         hit = bfqn
-            frontier = nxt
+            return nxt
+
+        def search():
+            nonlocal frontier, d
+            while hit is None and frontier and d < depth and len(prev) < 200000:
+                d += 1
+                frontier = expand(step, frontier) + expand(anon, frontier)
+
+        search()
+        for _ in range(3):
+            if hit is not None or len(prev) >= 200000:
+                break
+            # no chain of calls: go on from the objects handed off by anything reached
+            handed = expand(handoff, list(prev))
+            if not handed:
+                break
+            frontier, d = handed, max(0, d - 5)
+            search()
         if hit is None:
             why = (f'within {depth} steps' if frontier else 'at any depth: the search ran out '
                    f'of callees after {d} calls')
@@ -1341,15 +1327,30 @@ class Tools:
             cur = afqn
         chain.reverse()
         calls = sum(1 for c in chain if c[1] == 'INVOKES')
+        hands = sum(1 for c in chain if c[1] == 'HANDOFF')
+        over = len(chain) - calls - hands
         out = [head, '', f'Shortest chain: {calls} call(s)'
-               + (f', {len(chain) - calls} step(s) into an overriding method' if calls != len(chain) else '')
+               + (f', {over} step(s) into an overriding method' if over else '')
+               + (f', {hands} hand-off(s)' if hands else '')
                + f' ({len(prev)} methods looked at).', '']
+        if hands:
+            out[3:3] = ['No chain of calls alone. This one assumes a hand-off: an object is '
+                        'created and a library calls it later (an executor, a listener). '
+                        'Check that step in the code.']
         first = chain[0][0] if chain else hit
         out.append(f'{first}  {self.at(*where.get(first, (None, None)))}')
         for afqn, typ, apath, line, bfqn in chain:
             if typ == 'INVOKES':
                 out.append(f'  calls {bfqn}  at {apath}:{line}' if apath and line
                            else f'  calls {bfqn}')
+            elif typ == 'HANDOFF':
+                out.append(f'  creates the object whose {bfqn} a library calls later'
+                           + (f'  at {apath}:{line}' if apath and line else '')
+                           + '  (hand-off, assumed: nothing in the repository calls it)')
+            elif typ == 'ANON':
+                out.append(f'  is overridden in an anonymous class written in {bfqn}'
+                           + (f'  at {apath}:{line}' if apath and line else '')
+                           + '  (the call above may land there at run time)')
             else:
                 out.append(f'  is overridden by {bfqn}  {self.at(*where.get(bfqn, (None, None)))}'
                            '  (the call above may land here at run time)')
@@ -1698,13 +1699,13 @@ class Tools:
             section('Overridden by', f'''MATCH (o:Method)-[:OVERRIDES]->+{M}
                 RETURN DISTINCT o.sig AS method, o.path + ':' + toString(o.startLine) AS at
                 ORDER BY method LIMIT $limit''')
-            anon = self.anonymous_subclasses(fqn, limit)
-            if anon:
-                out.append(f'\nOverridden in anonymous classes ({len(anon)}; not nodes in the '
-                           'graph, found from `new T() { ... }` in the source):')
-                out.append(table(['created in', 'at', 'type'],
-                                 [(c, f'{p}:{l}', t) for c, p, l, t in anon], limit,
-                                 total_note=False))
+            section('Overridden in anonymous classes (not nodes: listed by the member they '
+                    'are written in; from class files)', f'''
+                MATCH (s:Method)-[:OVERRIDES]->*{M}
+                MATCH (c)-[r:OVERRIDES_IN_ANONYMOUS]->(s)
+                RETURN DISTINCT coalesce(c.sig, c.fqn) AS `written in`,
+                       c.path + ':' + toString(r.line) AS at, s.sig AS overrides
+                ORDER BY at LIMIT $limit''')
             if not rf:
                 n += section('Callers of the overriding methods (they break too if the signature '
                         'changes)', f'''

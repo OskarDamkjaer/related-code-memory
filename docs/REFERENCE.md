@@ -158,7 +158,19 @@ Naming a symbol:
 `hierarchy`, and `usages` on a type, list anonymous subclasses where they
 are created (`new T() { }`, `object : T`, `new C with T`). They are not
 nodes; the list comes from the class files (`CREATES` with
-`strategy: 'anonymous'`).
+`strategy: 'anonymous'`). A method that an anonymous class overrides has
+an `OVERRIDES_IN_ANONYMOUS` edge from the member the class is written in;
+`usages` on the method lists those places after the named overriders, and
+`path` steps from a call to the method into that member.
+
+`path` follows calls and overrides. When they give no chain it tries once
+more with hand-offs: a method creates an object of a class that extends a
+library type, and that class has a method nothing in the repository calls
+(`Runnable.run` given to an executor, a listener). Such a step is an
+assumption and the answer says so. A lambda needs none of this where it is
+written, since its code belongs to the enclosing method; a chain that
+starts inside a framework and ends in a lambda registered with it is still
+not found.
 
 An argument a tool does not have is named in an `[ignored]` line, and an
 empty `cypher` answer names relationship types that do not exist.

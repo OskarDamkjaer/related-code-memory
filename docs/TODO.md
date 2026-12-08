@@ -197,14 +197,17 @@ two passes left:
   First step: pair the getters in the class files.
 - **A Kotlin constructor property and a method of one name** (`route` and
   `route()` in okhttp): reads of the property land on the method.
-- **`path` does not cross a registered lambda or an executor hand-off** (a
-  ktor handler passed to `get("/x") { }`; okhttp's `dispatcher.enqueue(call)`
-  to `AsyncCall.run`). The object is created and handed over, and something
-  else calls it. Not looked into. First step: when `path` finds nothing,
-  try from the methods of types the start creates.
-- **Anonymous subclasses** are listed where they are created, from class
-  files only. Their overriding methods are not `OVERRIDES` edges, and in
-  code without class files a Kotlin `object : T` is not found.
+- **`path` from a framework into a registered lambda** (from ktor's
+  pipeline to a handler passed to `get("/x") { }`): the framework calls a
+  function type, and which lambda that is the graph does not know. A named
+  class handed to an executor is covered by the hand-off step (FINDINGS).
+  Not looked into further.
+- **Anonymous subclasses in code without class files**: where they are
+  created and what they override comes from class files only. A Kotlin
+  `object : T` in an unbuilt module is not found.
+- **Anonymous overrides written at type level** (a Scala `implicit val x =
+  new Foldable { }` belongs to the type or the field): `usages` lists
+  them, `path` does not continue from them, since it walks methods.
 - **Specialized Scala methods** show as "N overloads share this node" on
   cats (`gt(int, int)`, `gt(long, long)`, ...). Noise in the answer; the
   edges are right. First step: fold `$mc..$sp` variants into the generic

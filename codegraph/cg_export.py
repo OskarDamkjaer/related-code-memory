@@ -2889,6 +2889,8 @@ class Exporter:
                                 groups[(a, b)].add(ln)
                 else:
                     tts = ts or [t]
+                    if ts and p.get('_odesc'):       # the overload an anonymous class overrides
+                        tts = by_desc(t, p['_odesc']) or ts
                     placed = False
                     for ln in lines:
                         a = decl_at(s, ln) if ss is not None else s

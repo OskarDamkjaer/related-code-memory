@@ -2959,6 +2959,38 @@ overrides inside anonymous instances are not `OVERRIDES` edges (cats,
 `foldLeft`: the graph lists 3 overriders, grep finds 9 declarations); a
 compiled caller listed twice on zio.
 
+### Overrides in anonymous classes and hand-offs in `path` (2026-12-08)
+
+Follow-up on two of those. One run, ten repositories indexed again, no
+traceback and a clean smoke run.
+
+- The cats case was two things. Named traits were missing too: a Scala
+  trait that narrows a type parameter (`EitherKFoldable extends
+  Foldable[EitherK[F, G, *]]`) has `foldLeft(EitherK, ..)` in its class
+  file against `foldLeft(Object, ..)`, and the bridge is in the classes
+  that mix it in. Such a method now overrides when exactly one supertype
+  method of that name fits with `Object` in those places: 222 more
+  `OVERRIDES` on cats, none on the other nine. `usages` on
+  `cats.Foldable.foldLeft` lists 13 overriders, before 3.
+- An override in an anonymous class is an `OVERRIDES_IN_ANONYMOUS` edge
+  from the member the class is written in, with the line. The methods a
+  Scala class gets as forwarders for every trait it mixes in are left out;
+  with them cats had 19,562 such edges, without 2,411. Others: zio 905,
+  jackson-databind 145, coroutines 80, okhttp 61, Gatling 45, exposed 34,
+  moshi 32, ktor 18. `usages` on `Foldable.foldLeft` lists 28 places.
+  The section in `usages` that did this from source text had been dead
+  since the first hardening pass (a second function of the same name
+  replaced it).
+- `path` from `RealCall.enqueue` to `RealInterceptorChain.proceed` in
+  okhttp found nothing. It now answers with 2 calls and one hand-off
+  through `AsyncCall.run`, and says the hand-off is assumed. The rule: a
+  reached method creates an object of a class that extends a library
+  type, and that class has a method nothing in the repository calls. How
+  often that rule is wrong has not been looked at; it is tried only when
+  calls give no chain.
+- The smoke run got slower with the extra step in `path`: okhttp 11 s to
+  15 s, coroutines 14 s to 18 s for the 398 calls.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
