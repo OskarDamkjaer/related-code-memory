@@ -397,6 +397,7 @@ class Exporter:
         self.parent = {}         # member/nested type id -> enclosing type id
         self.pkg_object_types = set()   # Scala `package object` type nodes (fqn = the package)
         self._lines = {}                # path -> source lines (node_text)
+        self._inner_spans = None        # type -> spans of its methods and nested types
         self.scala_ctor_params = set()  # Scala constructor parameters (Field nodes)
         self.type_by_fqn = {}
         self.types_by_name = defaultdict(list)
@@ -559,6 +560,30 @@ class Exporter:
         """(first line, code) of a method node; one per declaration when the node
         stands for several overloads in its file."""
         n = self.nodes[nid]
+        if self.kind.get(nid) == 'type':
+            # a class body: its own lines without the methods and types declared in it
+            # (a test suite is mostly this: `test("...") { ... }` in the body)
+            if self._inner_spans is None:
+                self._inner_spans = defaultdict(list)
+                for c, p in self.parent.items():
+                    cn = self.nodes[c]
+                    if self.kind.get(c) in ('method', 'type') and cn[4] and cn[5]:
+                        self._inner_spans[p].append((cn[4], cn[5]))
+                        for v in cn[6].get('variants') or ():
+                            if v.get('start_line') and v.get('end_line'):
+                                self._inner_spans[p].append((v['start_line'], v['end_line']))
+            if not n[4] or not n[5]:
+                return []
+            self.node_text(nid)
+            lines = list((self._lines.get(n[3]) or [])[n[4] - 1:n[5]])
+            for a, b in self._inner_spans.get(nid, ()):
+                for k in range(max(a, n[4]) - n[4], min(b, n[5]) - n[4] + 1):
+                    if 0 <= k < len(lines):
+                        lines[k] = ''
+            if lines:
+                lines[0] = ''                     # the head: `class A(x: X) extends B(f(x))`
+            return [(n[4], RE_SCALA_NOISE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)),
+                                              '\n'.join(lines)))]
         spans = sorted({(v['start_line'], v['end_line']) for v in n[6].get('variants') or ()
                         if (v.get('file_path') or n[3]) == n[3]
                         and 0 < (v.get('start_line') or 0) <= (v.get('end_line') or 0)})
@@ -1637,6 +1662,32 @@ class Exporter:
                         break
             return got
 
+        fields = {}                      # type node -> {name: field node}
+        for nid, k in self.kind.items():
+            if k == 'field' and N[nid][3].endswith('.scala') and nid in self.parent:
+                fields.setdefault(self.parent[nid], {}).setdefault(N[nid][1], nid)
+        val_cache = {}
+
+        def val_type(t, name):
+            """Type node of `val name: T` declared in `t` or a supertype (TestKit's
+            `system: ActorSystem`, an actor's `context`), None when no type is written."""
+            key = (t, name)
+            if key not in val_cache:
+                got = None
+                for c in [t] + list(self.super_closure(t)):
+                    f = fields.get(c, {}).get(name)
+                    if f is None:
+                        continue
+                    fi2, at = self.files.get(N[f][3]), N[f][4] or 0
+                    text = ' '.join(self.lines_of(N[f][3])[at - 1:at + 1]) if at else ''
+                    d = re.search(r'(?<![\w.$])' + re.escape(name) + r'\s*:\s*([A-Z][\w.]*)',
+                                  text)
+                    if d is not None and fi2 is not None:
+                        got = self.resolve_type_name(fi2, d.group(1), c)[0]
+                    break
+                val_cache[key] = got
+            return val_cache[key]
+
         ret_cache = {}
 
         def result_type(m):
@@ -1674,6 +1725,7 @@ class Exporter:
 
         re_use = re.compile(r'(?<![\w.$)\]}`])([a-z_][\w$]*)\s*\.\s*([A-Za-z_][\w$]*)')
         re_next = re.compile(r'\s*\.\s*([A-Za-z_][\w$]*)')
+        re_obj = re.compile(r'(?<![\w.$)\]}`])([A-Z][\w$]*)\s*\.\s*([a-z_][\w$]*)(?=\s*[(\[{])')
 
         def member(enc, name):
             e, hops = enc, 0
@@ -1723,8 +1775,9 @@ class Exporter:
             return t
         have = {(s, t) for s, t, _ in self.rel_rows['INVOKES']}
         st = self.stats
+        obj_calls = {}
         for s, k in list(self.kind.items()):
-            if k != 'method' or not N[s][3].endswith('.scala'):
+            if k not in ('method', 'type') or not N[s][3].endswith('.scala'):
                 continue
             fi = self.files.get(N[s][3])
             if fi is None:
@@ -1735,6 +1788,27 @@ class Exporter:
                 enc = self.enclosing_type(s)
                 outer = None                 # text of the enclosing type, read when needed
                 typed = {}                   # receiver name -> (type node | None, strategy)
+                # `Chain.fromSeq(x)`: a method of the object Chain, or of a trait the
+                # object extends (the indexer finds it only when the object declares it)
+                for m in re_obj.finditer(body):
+                    t = self.resolve_type_name(fi, m.group(1), enc)[0]
+                    if t is None:
+                        continue
+                    f = self.fqn.get(t, '')
+                    obj = t if f.endswith('$') else self.type_by_fqn.get(f + '$')
+                    callee = (lookup(obj, m.group(2)) if obj is not None else None) \
+                        or (lookup(t, m.group(2)) if N[t][3].endswith('.java') else None)
+                    ln = base + body[:m.start()].count('\n')
+                    if callee is not None and callee != s and (s, callee) not in have:
+                        obj_calls[(s, callee)] = p = dict(
+                            line=ln, confidence=0.8, strategy='scala_object_member')
+                        self.rel_rows['INVOKES'].append((s, callee, p))
+                        have.add((s, callee))
+                        st['scala_object_member_calls'] += 1
+                    elif (s, callee) in obj_calls:        # every line it is called on
+                        p = obj_calls[(s, callee)]
+                        if ln not in p.setdefault('lines', [p['line']]):
+                            p['lines'].append(ln)
                 for m in re_use.finditer(body):
                     recv, name = m.group(1), m.group(2)
                     if recv in ('this', 'super'):
@@ -1766,6 +1840,7 @@ class Exporter:
                                     if mem is not None:
                                         t = result_type(mem)
                                         break
+                                    t = val_type(e, recv)
                                     e, hops = self.parent.get(e), hops + 1
                             typed[recv] = (t, 'scala_member_receiver')
                     t, strategy = typed[recv]
@@ -1827,13 +1902,14 @@ class Exporter:
         re_bare = re.compile(r'(?<![\w.$`"])([a-z_][\w$]*)(?![\w$`"]|\s*[\[(=:])')
         added = bare = 0
         for s, k in list(self.kind.items()):
-            if k != 'method' or not N[s][3].endswith('.scala'):
+            if k not in ('method', 'type') or not N[s][3].endswith('.scala'):
                 continue
             fi = self.files.get(N[s][3])
             if fi is None:
                 continue
             for base, body in self.scala_spans(s):
-                head_end = body.find('=')    # skip the def's own name and parameter list
+                # skip the def's own name and parameter list
+                head_end = body.find('=') if k == 'method' else 0
                 seen = named.setdefault(s, set())
                 for m in re_bare.finditer(body, max(head_end, 0)):
                     name = m.group(1)
@@ -1900,7 +1976,7 @@ class Exporter:
         dropped when a typed rule above resolved a call to `name` from the same method
         to another callee: the guess picked a method that only shares the name."""
         N = self.nodes
-        typed = ('scala_declared_receiver', 'scala_member_receiver', 'scala_call_chain',
+        typed = ('scala_declared_receiver', 'scala_member_receiver', 'scala_call_chain', 'scala_object_member',
                  'scala_unqualified', 'scala_bare_member')
         resolved = {}
         for s, t, p in self.rel_rows['INVOKES']:

@@ -1238,8 +1238,9 @@ class Tools:
             trow, _ = self.pick(owner, ('Type',))
             if trow:
                 _, rows, _ = self.db.query(
-                    'MATCH p = (t:Type {fqn:$t})-[:EXTENDS|IMPLEMENTS]->+(s:Type)'
-                    '-[:DECLARES]->(m:Method {name:$n}) RETURN m.fqn ORDER BY length(p) LIMIT 1',
+                    'MATCH p = (t:Type)-[:EXTENDS|IMPLEMENTS]->+(s:Type)'
+                    '-[:DECLARES]->(m:Method {name:$n}) WHERE t.fqn IN [$t, $t + "$"] '
+                    'RETURN m.fqn ORDER BY length(p) LIMIT 1',   # the Scala object too
                     {'t': trow[1], 'n': member})
                 if rows:
                     row, err = self.pick(rows[0][0], ('Method',))
@@ -1532,8 +1533,9 @@ class Tools:
             trow, _ = self.pick(owner, ('Type',))
             if trow:
                 _, rows, _ = self.db.query(
-                    'MATCH p = (t:Type {fqn:$t})-[:EXTENDS|IMPLEMENTS]->+(s:Type)'
-                    '-[:DECLARES]->(m:Method {name:$n}) RETURN m.fqn ORDER BY length(p) LIMIT 1',
+                    'MATCH p = (t:Type)-[:EXTENDS|IMPLEMENTS]->+(s:Type)'
+                    '-[:DECLARES]->(m:Method {name:$n}) WHERE t.fqn IN [$t, $t + "$"] '
+                    'RETURN m.fqn ORDER BY length(p) LIMIT 1',   # the Scala object too
                     {'t': trow[1], 'n': member})
                 if rows:
                     row, err = self.pick(rows[0][0], ('Method',))
@@ -1572,12 +1574,14 @@ class Tools:
             _, has, _ = self.db.query('MATCH ()-[r:INVOKES]->(:Method {fqn:$f}) '
                                       'WHERE r.receiver IS NOT NULL RETURN count(r)', {'f': fqn})
             if has and has[0][0]:
-                rf = "AND any(x IN split(r.receiver, ' | ') WHERE x IN $family) "
+                rf = ("AND (any(x IN split(r.receiver, ' | ') WHERE x IN $family) "
+                      "OR r.receiver IS NULL AND r.origin IS NULL) ")
                 out.append(f'{inherited} Callers below are only the calls made on a '
                            f'{rrow[1]} or one of its {len(P["family"]) - 1} subtypes (static '
-                           'receiver type from bytecode; code without class files is not '
-                           'listed), including calls that bind to an override in a subtype.'
-                           .strip())
+                           'receiver type from bytecode), including calls that bind to an '
+                           'override in a subtype. Calls from code without class files have '
+                           'no receiver type and are all listed, labelled resolved or '
+                           'name-match.'.strip())
             else:
                 bc = self.meta().get('options', {}).get('bytecode')
                 out.append((f'{inherited} ' + (
