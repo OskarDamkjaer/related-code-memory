@@ -217,7 +217,9 @@ Rust (.rs files, labelled :Rust; from rust-analyzer, which `codegraph index` run
           repository only. strategy 'macro_body', confidence 0.5: a name in the body of a
           macro_rules! definition, matched by name from the :Macro.
           strategy 'question_mark' | 'into' (-> the From::from the conversion runs) and
-          'scope_end' (-> the Drop::drop of a local): no call is written; inferred from the
+          'scope_end' (-> the Drop::drop of a local), 'derive' (a derived method -> the same
+          method of a field's type), 'auto_deref' (-> the Deref::deref a method call on a
+          wrapper goes through): no call is written; inferred from the
           types rust-analyzer gives locals and the signatures. confidence 0.8, or 0.6 when
           one side's type was not known.
           receiver: the type a method is called on: the impl's type, or for a trait's own
@@ -2337,8 +2339,9 @@ class Tools:
                                                          + toString(x))
                          ELSE toString(line) END AS site,
                        CASE WHEN size(ls) > calls THEN size(ls) ELSE calls END AS calls,
-                       CASE WHEN 'question_mark' IN strs OR 'into' IN strs
-                                 OR 'scope_end' IN strs THEN 'inferred'
+                       CASE WHEN any(x IN strs WHERE x IN ['question_mark', 'into', 'scope_end',
+                                                           'derive', 'auto_deref'])
+                            THEN 'inferred'
                             WHEN 'both' IN origins OR 'bytecode' IN origins
                                  OR 'compiler' IN origins THEN 'compiled'
                             WHEN 'source' IN origins THEN 'unconfirmed'
@@ -2347,7 +2350,9 @@ class Tools:
                 ORDER BY how = 'unconfirmed', how = 'name-match', caller LIMIT $limit''',
                         '  [how: compiled = resolved by rust-analyzer; inferred = no call is '
                         'written there: the conversion behind a `?` or an `.into()`, or the '
-                        'drop of a local at the end of its scope, worked out from the types; '
+                        'drop of a local at the end of its scope, a derived method calling '
+                        'the same method of a field\'s type, or a `Deref` the method call '
+                        'goes through, worked out from the types; '
                         'resolved, name-match = from source parsing, in a file rust-analyzer '
                         'did not cover]'
                         if 'Rust' in labels else

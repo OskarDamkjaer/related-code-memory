@@ -121,6 +121,8 @@ def main():
     ap.add_argument('ll')
     ap.add_argument('--crate', required=True, help='crate name as in the graph, e.g. relate_storage')
     ap.add_argument('--show', type=int, default=12)
+    ap.add_argument('--depth', type=int, default=3,
+                    help='how many library generics deep a call is looked through')
     a = ap.parse_args()
     repo = os.path.abspath(a.repo)
     define = re.compile(r'^define .*?@(_R\w+)\(')
@@ -182,7 +184,7 @@ def main():
             continue
         ir.setdefault(cf, set())
         # an instance of a library generic (`from_residual` behind `?`, `Into::into`,
-        # `drop_in_place`, `Option::map`) is looked through, three levels deep
+        # `drop_in_place`, `Option::map`) is looked through, --depth levels deep
         seen, todo = set(), [(t, 0) for t in callees]
         while todo:
             t, depth = todo.pop()
@@ -197,7 +199,7 @@ def main():
                     ir[cf].add(tf)
                     ir_trait[(cf, tf)] = tr
                     via[(cf, tf)] = depth
-            elif depth < 3 and t in calls:
+            elif depth < a.depth and t in calls:
                 todo += [(x, depth + 1) for x in calls[t]]
     both = ir_only = g_only = as_value = 0
     miss, extra = [], []

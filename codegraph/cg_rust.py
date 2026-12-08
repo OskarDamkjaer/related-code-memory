@@ -1206,11 +1206,21 @@ class Rust:
         self.from_impls = defaultdict(list)  # self type node -> [(argument node, method)]
         self.from_by_arg = defaultdict(list)
         self.drop_of = {}
+        self.deref_of = {}
+        self.impl_method = {}                # (type, trait name, method name) -> method
+        self.fields_of = defaultdict(list)
+        for fid, row in self.fields.items():
+            o = self.owner.get(fid)
+            if o in self.types and row['kind'] == K_FIELD and ':' in row['sig']:
+                self.fields_of[o].append(row['sig'].split(':', 1)[1].strip())
         for nid, row in self.methods.items():
             blk = row.get('_blk')
             if not blk or not blk[5]:
                 continue
             ttext = blk[5]
+            self.impl_method.setdefault((blk[4], type_head(ttext), row['name']), nid)
+            if row['name'] == 'deref' and re.match(r'(?:\w+::)*Deref$', ttext):
+                self.deref_of[blk[4]] = nid
             if row['name'] == 'from' and re.match(r'(?:\w+::)*From\s*<', ttext):
                 arg = self.type_node(self._args(ttext)[1][0], row['crate']) \
                     if self._args(ttext)[1] else None
@@ -1219,6 +1229,64 @@ class Rust:
                     self.from_by_arg[arg].append((blk[4], nid))
             elif row['name'] == 'drop' and re.match(r'(?:\w+::)*Drop$', ttext):
                 self.drop_of[blk[4]] = nid
+
+    CONTAINERS = {'Option', 'Vec', 'Box', 'VecDeque', 'HashMap', 'BTreeMap', 'HashSet',
+                  'BTreeSet', 'SmallVec', 'Result'}
+
+    def element_types(self, text, crate, ft=None, depth=0):
+        """The repository types a value of this type holds by value: itself, or what a
+        collection or Option of it holds."""
+        t = self.strip_type(text, wrappers=False)
+        head, args = self._args(t)
+        if args and head.rsplit('::', 1)[-1] in self.CONTAINERS and depth < 3:
+            out = []
+            for a in args:
+                out += self.element_types(a, crate, ft, depth + 1)
+            return out
+        n = self.type_node(t, crate, ft)
+        return [n] if isinstance(n, str) else []
+
+    def trait_impl_method(self, t, trait, name):
+        """Method `name` of `impl trait for t`: written, or derived (a node is made)."""
+        m = self.impl_method.get((t, trait, name))
+        if m is not None:
+            return m
+        tr = self.trait_by_text(trait)
+        e = self.edges['IMPLEMENTS'].get((t, tr)) if tr else None
+        row = self.types.get(t)
+        if not e or e.get('via') != 'derive' or not row or not row.get('sym'):
+            return None
+        tsym = row['sym']
+        if not tsym.endswith(row['name'] + '#'):
+            return None
+        sym = f"{tsym[:-len(row['name']) - 1]}impl#[{row['name']}][{trait}]{name}()."
+        n = self.target_method(sym)
+        return n if n in self.methods else None
+
+    def derived_bodies(self):
+        """A derived method calls the same method on what the fields hold."""
+        work = [n for n, row in self.methods.items() if row.get('derived')]
+        seen = set(work)
+        while work:
+            m = work.pop()
+            row = self.methods[m]
+            t = self.owner.get(m)
+            trait = type_head(row['derived'])
+            if t not in self.types:
+                continue
+            for ftext in self.fields_of.get(t, ()):
+                for f in self.element_types(ftext, self.types[t]['crate']):
+                    if f == t:
+                        continue
+                    tm = self.trait_impl_method(f, trait, row['name'])
+                    if tm is None:
+                        continue
+                    self.edge('INVOKES', m, tm, self.types[t]['line'], origin='compiler',
+                              implicit=True, strategy='derive', confidence=0.8)
+                    self.stats['derived_method_calls'] += 1
+                    if self.methods[tm].get('derived') and tm not in seen:
+                        seen.add(tm)
+                        work.append(tm)
 
     def ret_type(self, nid):
         row = self.methods.get(nid)
@@ -1500,6 +1568,21 @@ class Rust:
                                   confidence=0.6)
                         st['conversions_into'] += 1
                     continue
+                xt0 = None
+                if code[a - 1:a] == '.' and self.deref_of:
+                    xt0 = texpr(a - 1, crate)
+                if xt0 and self.deref_of:
+                    # a method the receiver's type does not have: reached through Deref
+                    x0 = self.type_node(self.strip_type(xt0, wrappers=False), crate, ft)
+                    d0 = self.deref_of.get(x0) if isinstance(x0, str) else None
+                    if d0 and d0 != src and self.owner.get(n) != x0 and not (
+                            n in self.methods and self.methods[n].get('derived')):
+                        own = self.owner.get(n)
+                        impls = self.edges['IMPLEMENTS'].get((x0, own)) if own else None
+                        if not impls:
+                            self.edge('INVOKES', src, d0, l0 + 1, origin='compiler',
+                                      implicit=True, strategy='auto_deref', confidence=0.6)
+                            st['auto_derefs'] += 1
                 if n is None or self.kind_of[n] != 'method':
                     continue
                 e = self.edges['INVOKES'].get((src, n))
@@ -1525,6 +1608,8 @@ class Rust:
             # a local of a type with `impl Drop` is dropped by the function that holds it
             if self.drop_of:
                 for da, dz, dsym, dl in local_defs:
+                    if dsym in moved:
+                        continue
                     lt = ltype.get(dsym)
                     if not lt or lt.lstrip().startswith(('&', '*')) or dsym in moved:
                         continue
@@ -1538,6 +1623,8 @@ class Rust:
                         lt = ar[0]
                     elif h.rsplit('::', 1)[-1] in self.WRAPPERS:
                         continue
+                    # only the type's own `impl Drop`: following fields and collections
+                    # was right about half the time against the compiler's output
                     t = self.type_node(lt, crate_at(src), ft)
                     d = self.drop_of.get(t) if isinstance(t, str) else None
                     if d and d != src:
@@ -1891,6 +1978,7 @@ class Rust:
         self.adopt_stale()
         self.references()
         self.typed_pass()
+        self.derived_bodies()
         self.supertraits()
         self.macro_bodies()
         for typ, d in self.edges.items():

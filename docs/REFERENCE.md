@@ -113,7 +113,7 @@ count them and answers that use one end with `[source only]`.
 
 Calls nobody writes. rust-analyzer gives the inferred type of every local
 variable, and with the signatures of the functions called that is enough to
-add three kinds of call that have no name at the site. They are `INVOKES`
+add five kinds of call that have no name at the site. They are `INVOKES`
 edges with `implicit: true` and a `strategy`, and `usages` labels them
 `inferred`:
 
@@ -123,6 +123,10 @@ edges with `implicit: true` and a `strategy`, and `usages` labels them
   `From::from`.
 - `scope_end`: a local of a type with `impl Drop` that the function does
   not pass on, to that `drop`.
+- `derive`: a derived method (`clone`, `eq`, `fmt`) to the same method of
+  the types the fields hold.
+- `auto_deref`: a method call on a value whose type does not have the
+  method but has `impl Deref`, to that `deref`.
 
 How often these are right and how many the compiler has that they miss is
 in FINDINGS, "Rust: conversions, drops, receivers and a compiler view".
@@ -139,9 +143,9 @@ always listed.
 
 Not in the graph for Rust:
 
-- What a procedural macro writes, a derived method reached through a
-  collection (`Vec<T>::clone` calling `T::clone`), auto-deref to a
-  `Deref` impl, and the drops named above. `path` says so when it finds
+- What a procedural macro writes, a method reached through a collection
+  or an iterator adapter (`Vec<T>::clone` calling `T::clone`, a closure a
+  library calls), and the drops named above. `path` says so when it finds
   no chain.
 - A call on `T: Trait` or `dyn Trait` ends at the trait method; `usages`
   and `path` continue through `OVERRIDDEN_BY` to the impls, as for an
