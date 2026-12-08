@@ -119,16 +119,21 @@ Next steps, in this order:
   too short on commons-cli.
 - If the CLI holds up: the personal line in ONBOARDING.md becomes the
   `when` sentence, and `install` may default to `--cli`.
-- Belief 8, two arms on `bugfix_trial.py` (checkout and tasks ready to
-  rebuild from its docstring): the line in CLAUDE.md, where it reaches
-  the agent next to the task, instead of `--append-system-prompt`; and a
-  hook on the agent's grep that answers a grep for a name with the
+- Belief 8: a hook on the agent's grep that answers a grep for a name with the
   `codegraph` command for it. Read whether the first grep becomes a graph
   call, and whether T3 finds the leases.
-- `find` on a type gives its file only. In T2b the agent ran four greps to
-  list `HeapEstimator`'s static methods and one for `extends PathValue`.
-  First step: `find` on a type also prints its members with signatures
-  and its direct subtypes, cut to the first lines; check on that run.
+- `find` answers seen in round 4 of the bug-fix trial (FINDINGS, "Bug
+  fixes that need exploring"): a name several types share prints the
+  first match first, there a Scala trait in a testing module, so a
+  `| head -30` keeps little of the one wanted. And `Type.member` for a
+  member that does not exist falls back to full-text search, 20
+  unrelated matches. First step: order matches by how close they are to
+  what was asked (exact, Java main code, then the rest), and for a
+  missing member say "Type has no member m; members with a similar name:
+  ...", from the type's members only.
+- The line in the task text is read; in the system prompt or CLAUDE.md
+  its place is not tested. Next: the same line in CLAUDE.md, written by
+  `codegraph install`, to see whether it is read there as in the task.
 
 ## 3. `usages` context: what is left
 

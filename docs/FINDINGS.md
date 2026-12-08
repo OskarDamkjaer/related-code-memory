@@ -1590,6 +1590,36 @@ codeword, 2026-12-08). The trials so far gave the instruction as
 real use CLAUDE.md arrives next to the task in the first message. Not yet
 compared.
 
+Round 4, the same day: the same line as the last paragraph of the task
+text, no system-prompt addition (`results/bugfix/round4-usage-in-task/`):
+
+| task | runs | time | cost | graph calls | greps | tests |
+|---|---|---|---|---|---|---|
+| T1b | 2 | 121, 43 s | $0.24, $0.12 | 3, 2 | 9, 5 | pass, pass |
+| T2b | 2 | 40, 63 s | $0.14, $0.18 | 1, 2 | 7, 11 | pass, pass |
+| T3 | 2 | 168, 309 s | $0.35, $0.55 | 1, 1 | 16, 25 | schema map fixed, leases missed, both runs |
+
+"Graph calls" includes `codegraph --usage`, which all six ran first.
+After it, four runs asked the graph something, three of them usefully:
+
+- T1b run 1: `codegraph find Connection | head -30`. Four types have that
+  name; the first one printed was a Scala trait in a testing module, so
+  the cut kept little of the bolt `Connection`. It grepped for
+  `protocol()` in the same command. Later `codegraph usages
+  Connection.protocol --output grep`.
+- T1b run 2: `codegraph find Connection.selectedProtocolVersion`, a member
+  that does not exist. `find` fell back to full-text search and printed
+  20 unrelated matches; the grep in the same command answered.
+- T2b run 2: `codegraph usages VirtualValues.path`, which listed the
+  callers with their overloads; that is where the fix went.
+- T3: `--usage` only, in both runs; the rest was grep. Both fixed
+  `SchemaRuleMapifier` and missed the leases, as in round 2.
+
+Every graph call came in one shell command with a grep (belief 3 in TODO,
+item 2). One run each per setup before this, two here: a direction, not a
+rate. In the task text the line is read; in the system prompt it was
+mostly not.
+
 ### Post-edit hook: off by default, 10x faster (2026-12-07)
 
 Why the steer arm was slower on QS1 in the trial above: after the agent's

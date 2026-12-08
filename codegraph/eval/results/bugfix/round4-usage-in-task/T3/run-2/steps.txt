@@ -1,0 +1,336 @@
+  1 [graph] codegraph --usage | head -50
+  2 [grep] cd community; grep -rln "HashMap\|MutableMap\|LongObjectMap\|IntObjectMap" --include=*.java . | grep -i "command" | grep -v /test/ | head -40
+  3 [grep] cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; grep -n "Map" LogCommandSerializationV*.java | head -60; ls | grep -i "Command"
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; f=$(find . -name SchemaRuleMapifier.java); echo $f; grep -n "Map" $f | head -40; git log --oneline | head -3
+  5 [grep] cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 95,130p ../../../../../../../../storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; sed -n 150,200p ../../../../../../../../storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; grep -rn "Map\|Set<" Command.java | head -30
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; f=$(find . -name IndexConfig.java); echo $f; sed -n 20,200p $f
+  7 [grep] cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; grep -n "Map\|Set\b\|Set<" TransactionRecordState.java RecordChanges.java TransactionToRecordStateVisitor.java 2>/dev/null| head -60; ls ../../../../../../../../ | head -0
+  8 [grep] cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 160,260p TransactionRecordState.java; grep -n "changes()" -B2 -A8 RecordChanges.java | head -40; grep -n "newLongObjectMap" -A8 $(find /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community -name HeapTrackingCollections.java)
+  9 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 260,335p TransactionRecordState.java; find /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community -name "HeapTracking*Map*.java" | grep -v test
+ 10 [grep] cd collections/src/main/java/org/neo4j/collection/trackable; wc -l HeapTrackingLongObjectHashMap.java; grep -n "class\|public .*(\|extends" HeapTrackingLongObjectHashMap.java | head -80; ls ../../../../../../test/java/org/neo4j/collection/trackable 2>/dev/null
+ 11 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable; wc -l HeapTrackingLongObjectHashMap.java; grep -n "class\|public .*(\|extends" HeapTrackingLongObjectHashMap.java | head -80
+ 12 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable; sed -n 20,80p HeapTrackingLongObjectHashMap.java; find ~/.m2 -name "eclipse-collections-1*.jar" | head
+ 13 [grep] cd /tmp; javap -cp /root/.m2/repository/org/eclipse/collections/eclipse-collections/11.1.0/eclipse-collections-11.1.0.jar -protected org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap | grep -v "^  *static" | head -120; cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; grep -rln "HeapTrackingLongObjectHashMap\|newLongObjectMap" --include=*.java . | grep -v /test/
+ 14 [grep] cd community/kernel/src/main/java/org/neo4j/kernel/impl/api/state; grep -n "Map\b\|Map<\|Set<\|MutableSet\|HashSet" TxState.java | head -80
+ 15 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable; sed -n 20,100p HeapTrackingIntObjectHashMap.java; grep -rn "keySet()\|keysView()\|keyValuesView()" /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/{kernel,record-storage-engine}/src/main --include=*.java | grep -i "state\|record" | head
+ 16 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/kernel/src/main/java/org/neo4j/kernel/impl/api/state; grep -n "Map\|Set" EntityStateImpl.java | head -50
+ 17 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; grep -rn "newObjectMap\|newLongSet\|newLongObjectMap\|newLongSet" --include=*.java kernel/src/main collections/src/main | grep -v "^.*import" | head -30
+ 18 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection; ls trackable factory; sed -n 36,80p factory/OnHeapCollectionsFactory.java; sed -n 20,200p trackable/HeapTrackingLongHashSet.java
+ 19 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection; sed -n 20,120p HeapTrackingObjectMap.java; grep -n "visit\|forEach\|iterator\|values()\|keyValuesView" ../../../../../../../kernel/src/main/java/org/neo4j/kernel/impl/api/state/TxState.java | sed -n 1,60p
+ 20 [grep] cd /tmp; javap -cp /root/.m2/repository/org/eclipse/collections/eclipse-collections/11.1.0/eclipse-collections-11.1.0.jar -protected org.eclipse.collections.impl.set.mutable.primitive.LongHashSet 2>/dev/null| grep -i "iterator\|each\|toArray\|toList\|toString\|makeString\|appendString\|asLazy\|toSorted\|injectInto\|collect(" ; javap -cp /root/.m2/repository/org/eclipse/collections/eclipse-collections/11.1.0/eclipse-collections-11.1.0.jar -protected org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap 2>/dev/null| grep -i "view\|keySet\|values\|toArray\|appendString\|toString"
+ 21 [mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable
+cat > /tmp/gen.py <<'EOF'
+import sys,re
+for P,p,bits in (("Long","long",64),("Int","int",32)):
+    f=f"HeapTracking{P}ObjectHashMap.java"
+    s=open(f).read()
+    block=f'''
+    // Iteration order of the underlying open-addressing table depends on insertion order, removals and capacity.
+    // Everything that iterates is overridden here to go by ascending key, so that it is deterministic.
+
+    private {p}[] sortedKeys() {{
+        return super.keysView().toSortedArray();
+    }}
+
+    @Override
+    public Collection<V> values() {{
+        List<V> result = new ArrayList<>(size());
+        for ({p} key : sortedKeys()) {{
+            result.add(get(key));
+        }}
+        return Collections.unmodifiableList(result);
+    }}
+
+    @Override
+    public Iterator<V> iterator() {{
+        return values().iterator();
+    }}
+
+    @Override
+    public void each(Procedure<? super V> procedure) {{
+        forEachValue(procedure);
+    }}
+
+    @Override
+    public void forEachValue(Procedure<? super V> procedure) {{
+        for ({p} key : sortedKeys()) {{
+            procedure.value(get(key));
+        }}
+    }}
+
+    @Override
+    public void forEachKey({P}Procedure procedure) {{
+        for ({p} key : sortedKeys()) {{
+            procedure.value(key);
+        }}
+    }}
+
+    @Override
+    public void forEachKeyValue({P}ObjectProcedure<? super V> procedure) {{
+        for ({p} key : sortedKeys()) {{
+            procedure.value(key, get(key));
+        }}
+    }}
+
+    @Override
+    public LazyIterable<V> asLazy() {{
+        return Lists.immutable.<V>withAll(values()).asLazy();
+    }}
+
+    @Override
+    public Lazy{P}Iterable keysView() {{
+        return {P}Lists.immutable.of(sortedKeys()).asLazy();
+    }}
+
+    @Override
+    public RichIterable<{P}ObjectPair<V>> keyValuesView() {{
+        MutableList<{P}ObjectPair<V>> pairs = Lists.mutable.empty();
+        for ({p} key : sortedKeys()) {{
+            pairs.add(PrimitiveTuples.pair(key, get(key)));
+        }}
+        return pairs.asUnmodifiable();
+    }}
+
+    @Override
+    public String toString() {{
+        StringJoiner joiner = new StringJoiner(", ", "{{", "}}");
+        for ({p} key : sortedKeys()) {{
+            joiner.add(key + "=" + get(key));
+        }}
+        return joiner.toString();
+    }}
+'''
+    i=s.index("    @VisibleForTesting")
+    s=s[:i]+block.lstrip("\n")+"\n"+s[i:]
+    imports=f'''import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
+import java.util.StringJoiner;
+import org.eclipse.collections.api.LazyIterable;
+import org.eclipse.collections.api.Lazy{P}Iterable;
+import org.eclipse.collections.api.RichIterable;
+import org.eclipse.collections.api.block.procedure.Procedure;
+import org.eclipse.collections.api.block.procedure.primitive.{P}ObjectProcedure;
+import org.eclipse.collections.api.block.procedure.primitive.{P}Procedure;
+import org.eclipse.collections.api.list.MutableList;
+import org.eclipse.collections.api.tuple.primitive.{P}ObjectPair;
+import org.eclipse.collections.impl.factory.Lists;
+import org.eclipse.collections.impl.factory.primitive.{P}Lists;
+import org.eclipse.collections.impl.tuple.primitive.PrimitiveTuples;
+'''
+    s=s.replace("import org.eclipse.collections.impl.map",imports+"import org.eclipse.collections.impl.map",1)
+    open(f,"w").write(s)
+EOF
+python3 -I /tmp/gen.py && cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j && mvn -o -q -pl community/collections compile 2>&1 | tail -20
+ 22 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable
+cat > /tmp/gen2.py <<'EOF'
+for P,p in (("Long","long"),("Int","int")):
+    f=f"HeapTracking{P}HashSet.java"
+    s=open(f).read()
+    block=f'''    // Iteration order of the underlying open-addressing table depends on insertion order, removals and capacity.
+    // Everything that iterates is overridden here to go by ascending value, so that it is deterministic.
+
+    @Override
+    public {p}[] toArray() {{
+        {p}[] array = super.toArray();
+        Arrays.sort(array);
+        return array;
+    }}
+
+    @Override
+    public {p}[] toArray({p}[] target) {{
+        {p}[] sorted = toArray();
+        if (target.length < sorted.length) {{
+            return sorted;
+        }}
+        System.arraycopy(sorted, 0, target, 0, sorted.length);
+        if (target.length > sorted.length) {{
+            target[sorted.length] = 0;
+        }}
+        return target;
+    }}
+
+    @Override
+    public void each({P}Procedure procedure) {{
+        for ({p} value : toArray()) {{
+            procedure.value(value);
+        }}
+    }}
+
+    @Override
+    public Mutable{P}Iterator {p}Iterator() {{
+        {p}[] sorted = toArray();
+        return new Mutable{P}Iterator() {{
+            private int next;
+
+            @Override
+            public boolean hasNext() {{
+                return next < sorted.length;
+            }}
+
+            @Override
+            public {p} next() {{
+                if (next >= sorted.length) {{
+                    throw new NoSuchElementException();
+                }}
+                return sorted[next++];
+            }}
+
+            @Override
+            public void remove() {{
+                if (next == 0) {{
+                    throw new IllegalStateException();
+                }}
+                HeapTracking{P}HashSet.this.remove(sorted[next - 1]);
+            }}
+        }};
+    }}
+
+    @Override
+    public void appendString(Appendable appendable, String start, String separator, String end) {{
+        try {{
+            appendable.append(start);
+            boolean first = true;
+            for ({p} value : toArray()) {{
+                if (!first) {{
+                    appendable.append(separator);
+                }}
+                first = false;
+                appendable.append(String.valueOf(value));
+            }}
+            appendable.append(end);
+        }} catch (IOException e) {{
+            throw new UncheckedIOException(e);
+        }}
+    }}
+
+'''
+    i=s.index("    @VisibleForTesting")
+    s=s[:i]+block+s[i:]
+    imports=f'''import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.Arrays;
+import java.util.NoSuchElementException;
+import org.eclipse.collections.api.block.procedure.primitive.{P}Procedure;
+import org.eclipse.collections.api.iterator.Mutable{P}Iterator;
+'''
+    s=s.replace("import org.eclipse.collections.api.set",imports+"import org.eclipse.collections.api.set",1)
+    open(f,"w").write(s)
+EOF
+grep -n "^import" HeapTrackingIntHashSet.java; python3 -I /tmp/gen2.py && cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j && mvn -o -q -pl community/collections compile 2>&1 | grep -v Picked | tail -20
+ 23 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 636,675p TransactionRecordState.java
+ 24 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage
+python3 -I - <<'EOF'
+f="TransactionRecordState.java"
+s=open(f).read()
+s=s.replace("degrees = LongObjectMaps.mutable.empty();","// iterated into commands, so must have a deterministic (key ordered) iteration\n                degrees = HeapTrackingCollections.newLongObjectMap(EmptyMemoryTracker.INSTANCE);")
+s=s.replace("import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;\n","")
+open(f,"w").write(s)
+EOF
+grep -n "LongObjectMaps\|^import org.neo4j.\(collection\|memory\)" TransactionRecordState.java
+ 25 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community
+sed -i 's/^import org.neo4j.memory.MemoryTracker;/import org.neo4j.collection.trackable.HeapTrackingCollections;\nimport org.neo4j.memory.EmptyMemoryTracker;\nimport org.neo4j.memory.MemoryTracker;/' record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+f=storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+sed -i '106s/new HashMap<>()/new TreeMap<>()/; s/^import java.util.Map.Entry;/import java.util.Map.Entry;\nimport java.util.TreeMap;/' $f
+sed -n 104,108p $f; grep -n "HashMap" $f
+cd ..; mvn -o -q -pl community/collections install -DskipTests 2>&1 | grep -v Picked | tail; mvn -o -q -pl community/storage-engine-util,community/record-storage-engine compile 2>&1 | grep -v Picked | tail -20
+ 26 [grep,mvn] mvn -o -q -pl community/collections spotless:apply 2>&1 | grep -v Picked | tail -5; git status --short; mvn -o -q -pl community/collections install -DskipTests 2>&1 | grep -v Picked | tail; mvn -o -q -pl community/storage-engine-util,community/record-storage-engine spotless:apply compile 2>&1 | grep -v Picked | tail -20
+ 27 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/test/java/org/neo4j/collection/trackable; ls | head -30; sed -n 20,50p HeapTrackingLongObjectHashMapTest.java 2>/dev/null
+ 28 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/test/java/org/neo4j/collection/trackable
+{ sed -n 1,19p HeapTrackingOrderedAppendSetTest.java; cat <<'EOF'
+package org.neo4j.collection.trackable;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.eclipse.collections.api.iterator.MutableLongIterator;
+import org.junit.jupiter.api.Test;
+import org.neo4j.memory.EmptyMemoryTracker;
+
+class DeterministicIterationOrderTest {
+    private static final long[] KEYS = {97, 3, 1_000_000, 16, 32, 48, 1, 64, 5, 33, 17};
+
+    @Test
+    void longObjectMapIteratesInKeyOrderRegardlessOfHistory() {
+        var a = HeapTrackingCollections.<String>newLongObjectMap(EmptyMemoryTracker.INSTANCE);
+        var b = HeapTrackingCollections.<String>newLongObjectMap(EmptyMemoryTracker.INSTANCE, 1024);
+        for (long k : KEYS) {
+            a.put(k, "v" + k);
+        }
+        for (int i = KEYS.length - 1; i >= 0; i--) {
+            b.put(KEYS[i] + 7, "x");
+            b.put(KEYS[i], "v" + KEYS[i]);
+        }
+        for (long k : KEYS) {
+            b.remove(k + 7);
+        }
+        assertThat(a.values()).containsExactlyElementsOf(b.values());
+        List<Long> keys = new ArrayList<>();
+        a.forEachKeyValue((k, v) -> keys.add(k));
+        assertThat(keys).isSorted().hasSameSizeAs(KEYS);
+        assertThat(b.keysView().toArray()).isSorted();
+        assertThat(a.toString()).isEqualTo(b.toString());
+    }
+
+    @Test
+    void intObjectMapIteratesInKeyOrder() {
+        var a = HeapTrackingCollections.<String>newIntObjectHashMap(EmptyMemoryTracker.INSTANCE);
+        for (long k : KEYS) {
+            a.put((int) k, "v" + k);
+        }
+        List<Integer> keys = new ArrayList<>();
+        a.forEachKeyValue((k, v) -> keys.add(k));
+        assertThat(keys).isSorted().hasSameSizeAs(KEYS);
+        assertThat(a.values()).hasSameSizeAs(KEYS);
+    }
+
+    @Test
+    void longSetIteratesInOrder() {
+        var set = HeapTrackingCollections.newLongSet(EmptyMemoryTracker.INSTANCE);
+        for (long k : KEYS) {
+            set.add(k);
+        }
+        assertThat(set.toArray()).isSorted();
+        List<Long> seen = new ArrayList<>();
+        set.each(seen::add);
+        assertThat(seen).isSorted().hasSameSizeAs(KEYS);
+        MutableLongIterator it = set.longIterator();
+        long prev = Long.MIN_VALUE;
+        while (it.hasNext()) {
+            long next = it.next();
+            assertThat(next).isGreaterThan(prev);
+            prev = next;
+        }
+    }
+
+    @Test
+    void intSetIteratesInOrder() {
+        var set = HeapTrackingCollections.newIntSet(EmptyMemoryTracker.INSTANCE);
+        for (long k : KEYS) {
+            set.add((int) k);
+        }
+        assertThat(set.toArray()).isSorted();
+        assertThat(set.toString()).isEqualTo("[1, 3, 5, 16, 17, 32, 33, 48, 64, 97, 1000000]");
+    }
+}
+EOF
+} > DeterministicIterationOrderTest.java
+cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; mvn -o -q -pl community/collections spotless:apply test 2>&1 | grep -v Picked | tail -40
+ 29 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable
+python3 -I - <<'EOF'
+for P,p in (("Long","long"),("Int","int")):
+    f=f"HeapTracking{P}ObjectHashMap.java"
+    s=open(f).read()
+    s=s.replace(f"        return super.keysView().toSortedArray();",f'''        {p}[] keys = new {p}[size()];
+        int[] index = {{0}};
+        super.forEachKey(key -> keys[index[0]++] = key);
+        Arrays.sort(keys);
+        return keys;''')
+    s=s.replace("import java.util.ArrayList;","import java.util.ArrayList;\nimport java.util.Arrays;")
+    open(f,"w").write(s)
+EOF
+cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; mvn -o -q -pl community/collections spotless:apply install 2>&1 | grep -v Picked | tail -30
+ 30 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; mvn -o -q -pl community/storage-engine-util install -DskipTests 2>&1 | grep -v Picked|tail -5; (mvn -o -q -pl community/kernel test -Dtest='TxState*Test,*DiffSets*Test' -Dsurefire.failIfNoSpecifiedTests=false 2>&1; mvn -o -q -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,*Command*Test,SchemaRuleMapifier*' -Dsurefire.failIfNoSpecifiedTests=false 2>&1) | grep -E "Tests run|ERROR|FAIL" | tail -20

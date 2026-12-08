@@ -1,0 +1,16 @@
+{
+ "task": "T1b",
+ "arm": "usage-task",
+ "model": "sonnet",
+ "wall_s": 43,
+ "cost": 0.1211227,
+ "turns": 7,
+ "hidden_tests": {
+  "AtomicSchedulingConnectionTest": true
+ },
+ "files": 3,
+ "graph": 2,
+ "grep": 5,
+ "read": 0,
+ "mvn": 1
+}

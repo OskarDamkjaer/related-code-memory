@@ -1,0 +1,135 @@
+diff --git a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java
+index c64a5ed8fff..964975e50f6 100644
+--- a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java
++++ b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java
+@@ -67,6 +67,10 @@ public final class HeapTrackingCollections {
+         return HeapTrackingLongHashSet.createLongHashSet(memoryTracker, set);
+     }
+ 
++    public static <V> HeapTrackingLongObjectSortedMap<V> newLongObjectSortedMap(MemoryTracker memoryTracker) {
++        return HeapTrackingLongObjectSortedMap.create(memoryTracker);
++    }
++
+     public static <V> HeapTrackingLongObjectHashMap<V> newLongObjectMap(MemoryTracker memoryTracker) {
+         return HeapTrackingLongObjectHashMap.createLongObjectHashMap(memoryTracker);
+     }
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/DirectRecordAccess.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/DirectRecordAccess.java
+index edb6304d1b7..fe7fecff504 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/DirectRecordAccess.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/DirectRecordAccess.java
+@@ -23,9 +23,9 @@ import static org.neo4j.memory.EmptyMemoryTracker.INSTANCE;
+ 
+ import java.util.ArrayList;
+ import java.util.Collection;
+-import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
++import java.util.TreeMap;
+ import org.apache.commons.lang3.mutable.MutableInt;
+ import org.neo4j.io.pagecache.PageCursor;
+ import org.neo4j.io.pagecache.context.CursorContext;
+@@ -49,7 +49,7 @@ public class DirectRecordAccess<RECORD extends AbstractBaseRecord, ADDITIONAL>
+     private final CursorType cursorType;
+     private final MemoryTracker memoryTracker;
+ 
+-    private final Map<Long, DirectRecordProxy> batch = new HashMap<>();
++    private final Map<Long, DirectRecordProxy> batch = new TreeMap<>();
+     private final MutableInt changeCounter = new MutableInt();
+ 
+     public DirectRecordAccess(
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
+index 4e48cefd0b3..9f960a884a1 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
+@@ -19,12 +19,12 @@
+  */
+ package org.neo4j.internal.recordstorage;
+ 
+-import static org.neo4j.collection.trackable.HeapTrackingCollections.newLongObjectMap;
++import static org.neo4j.collection.trackable.HeapTrackingCollections.newLongObjectSortedMap;
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+ 
+ import java.util.Collection;
+ import org.apache.commons.lang3.mutable.MutableInt;
+-import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
++import org.neo4j.collection.trackable.HeapTrackingLongObjectSortedMap;
+ import org.neo4j.io.pagecache.context.CursorContext;
+ import org.neo4j.kernel.impl.store.record.AbstractBaseRecord;
+ import org.neo4j.kernel.impl.store.record.RecordLoad;
+@@ -43,7 +43,7 @@ public class RecordChanges<RECORD extends AbstractBaseRecord, ADDITIONAL> implem
+     public static final long SHALLOW_SIZE =
+             shallowSizeOfInstance(RecordChanges.class) + shallowSizeOfInstance(LocalIntCounter.class);
+ 
+-    private final MutableLongObjectMap<RecordProxy<RECORD, ADDITIONAL>> recordChanges;
++    private final HeapTrackingLongObjectSortedMap<RecordProxy<RECORD, ADDITIONAL>> recordChanges;
+     private final Loader<RECORD, ADDITIONAL> loader;
+     private final MutableInt changeCounter;
+     private final MemoryTracker memoryTracker;
+@@ -67,7 +67,7 @@ public class RecordChanges<RECORD extends AbstractBaseRecord, ADDITIONAL> implem
+             LoadMonitor loadMonitor,
+             StoreCursors storeCursors) {
+         this.loader = loader;
+-        this.recordChanges = newLongObjectMap(memoryTracker);
++        this.recordChanges = newLongObjectSortedMap(memoryTracker);
+         this.changeCounter = new LocalIntCounter(globalCounter);
+         this.memoryTracker = memoryTracker;
+         this.loadMonitor = loadMonitor;
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+index 509ea1f3a6e..7d9c3142b3d 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+@@ -35,8 +35,8 @@ import java.util.EnumMap;
+ import java.util.List;
+ import java.util.function.Function;
+ import org.apache.commons.lang3.mutable.MutableLong;
+-import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
+-import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;
++import org.neo4j.collection.trackable.HeapTrackingCollections;
++import org.neo4j.collection.trackable.HeapTrackingLongObjectSortedMap;
+ import org.neo4j.internal.counts.DegreeUpdater;
+ import org.neo4j.internal.helpers.collection.Iterables;
+ import org.neo4j.internal.id.IdSequence;
+@@ -74,6 +74,7 @@ import org.neo4j.kernel.impl.store.record.SchemaRecord;
+ import org.neo4j.kernel.impl.store.record.TokenRecord;
+ import org.neo4j.lock.LockTracer;
+ import org.neo4j.lock.ResourceLocker;
++import org.neo4j.memory.EmptyMemoryTracker;
+ import org.neo4j.memory.MemoryTracker;
+ import org.neo4j.storageengine.api.RelationshipDirection;
+ import org.neo4j.storageengine.api.StorageCommand;
+@@ -638,12 +639,12 @@ public class TransactionRecordState implements RecordState {
+     }
+ 
+     private static class DegreesUpdater implements DegreeUpdater {
+-        private MutableLongObjectMap<MutableLong> degrees;
++        private HeapTrackingLongObjectSortedMap<MutableLong> degrees;
+ 
+         @Override
+         public void increment(long groupId, RelationshipDirection direction, long delta) {
+             if (degrees == null) {
+-                degrees = LongObjectMaps.mutable.empty();
++                degrees = HeapTrackingCollections.newLongObjectSortedMap(EmptyMemoryTracker.INSTANCE);
+             }
+             degrees.getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), MutableLong::new)
+                     .add(delta);
+diff --git a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+index 8e944ca8306..31e46f922a5 100644
+--- a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
++++ b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+@@ -27,6 +27,7 @@ import java.util.Map;
+ import java.util.Map.Entry;
+ import java.util.Optional;
+ import java.util.OptionalLong;
++import java.util.TreeMap;
+ import org.neo4j.common.EntityType;
+ import org.neo4j.internal.kernel.api.exceptions.schema.MalformedSchemaRuleException;
+ import org.neo4j.internal.schema.constraints.ConstrainableType;
+@@ -103,7 +104,7 @@ public class SchemaRuleMapifier {
+      * @see #unmapifySchemaRule(long, Map)
+      */
+     public static Map<String, Value> mapifySchemaRule(SchemaRule rule) {
+-        Map<String, Value> map = new HashMap<>();
++        Map<String, Value> map = new TreeMap<>();
+         putStringProperty(map, PROP_SCHEMA_RULE_NAME, rule.getName());
+ 
+         // Schema

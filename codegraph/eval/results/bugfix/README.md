@@ -10,6 +10,7 @@ that need exploring".
 | `round1/T1`, `T2`, `T3` | issues that name the classes |
 | `round2/T1b`, `T2b` | the same bugs, described as symptoms only |
 | `round2/T3` | T3 again |
+| `round4-usage-in-task/TASK/run-N` | the same line as the last paragraph of the task text, two runs per task |
 | `round3-usage/TASK/run-N` | the one line that points to `codegraph --usage`, two runs per task; `why.txt`: three agents asked afterwards why they did not use it |
 | `*/transcript.jsonl.gz` | the full `claude -p --output-format stream-json` trace: every message, tool call and tool result |
 | `*/steps.txt` | the tool calls in order, with the shell command; `bugfix_trial.py log DIR` rebuilds it from the transcript |

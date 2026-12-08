@@ -4,11 +4,12 @@
 Each task is a real neo4j fix, reverted in the checkout, given to the agent as an issue
 (symptoms, not the place). One headless agent per run, with `codegraph` on PATH and an
 instruction as --append-system-prompt: `cli` the section `install --cli` wrote until
-2026-12-08, `usage` the one line it writes since. Scored by the fix's own
+2026-12-08, `usage` the one line it writes since; `usage-task` that line at the end of the
+task text instead. Scored by the fix's own
 tests (HIDDEN/TASK.patch), applied after the run. What we read is the transcript: where the
 agent greps, and which sequences of graph calls one query could have answered.
 
-    bugfix_trial.py run REPO OUT TASK [TASK ...]     [--model sonnet] [--arm cli|usage|baseline] [--runs N]
+    bugfix_trial.py run REPO OUT TASK [TASK ...]     [--model sonnet] [--arm cli|usage|usage-task|baseline] [--runs N]
     bugfix_trial.py log OUT/TASK/ARM                 the tool calls of one run, in order
 
 REPO must be built (`mvn install -DskipTests`) and indexed; it is reset between runs, so
@@ -120,7 +121,9 @@ TASKS['T2b'] = dict(TASKS['T2'], prompt=(
 # arm -> instruction given with --append-system-prompt (None: no graph on PATH)
 ARMS = {'cli': cli.STEER_CLI_SECTION,     # the section `install --cli` wrote until 2026-12-08
         'usage': cli.STEER_CLI,           # one line that points to `codegraph --usage`
+        'usage-task': cli.STEER_CLI,      # the same line, as the last paragraph of the task
         'baseline': None}
+STEER_LINE = cli.STEER_CLI.split('\n', 2)[2].strip()     # the line without its heading
 
 
 def sh(cmd, cwd, env=None, **kw):
@@ -220,12 +223,15 @@ def run(repo, out, task, arm, model, hidden, n=None):
     cfg = os.path.join(d, 'mcp.json')
     with open(cfg, 'w') as f:
         json.dump({'mcpServers': {}}, f)
-    cmd = ['claude', '-p', TASKS[task]['prompt'], '--output-format', 'stream-json', '--verbose',
+    prompt = TASKS[task]['prompt']
+    if arm == 'usage-task':
+        prompt += '\n\n' + STEER_LINE
+    cmd = ['claude', '-p', prompt, '--output-format', 'stream-json', '--verbose',
            '--model', model, '--max-turns', '200', '--mcp-config', cfg, '--strict-mcp-config',
            '--permission-mode', 'acceptEdits',
            '--allowedTools', 'Read,Grep,Glob,Bash,Edit,Write',
            '--disallowedTools', 'Agent,Task,WebSearch,WebFetch,Skill,TodoWrite,NotebookEdit']
-    if ARMS[arm]:
+    if ARMS[arm] and arm != 'usage-task':
         cmd += ['--append-system-prompt', ARMS[arm]]
     env = dict(os.environ)
     env.pop('CLAUDE_PROJECT_DIR', None)

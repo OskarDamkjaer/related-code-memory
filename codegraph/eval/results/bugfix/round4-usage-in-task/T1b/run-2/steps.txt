@@ -1,0 +1,51 @@
+  1 [graph,grep] codegraph --usage | head -40; cd community/bolt; grep -rn "protocolVersion" --include=*.java src/main | head -40
+  2 [graph,grep] codegraph find Connection.selectedProtocolVersion; codegraph find AtomicSchedulingConnection.selectedProtocolVersion; grep -rn "selectedProtocolVersion\|selectProtocol" --include=*.java /tmp/claude-0/s/435988024475/scratchpad/w/neo4j -l | head -40
+  3 [grep] cd src/main/java/org/neo4j/bolt/protocol/common/connector/connection; grep -n "protocol\|Protocol" AbstractConnection.java; sed -n 565,615p AtomicSchedulingConnection.java; grep -rn "\.protocol()" /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community --include=*.java | grep -v "/test/"
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src; sed -n 255,262p main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java; sed -n 318,326p main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java; sed -n 400,430p main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java; sed -n 35,70p main/java/org/neo4j/bolt/protocol/io/reader/ConnectionPackstreamValueReader.java; grep -rn "protocol()" . | grep -v "^./main/java/org/neo4j/bolt/protocol/common/fsm/transition/negotiation/Hello"
+  5 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; python3 - <<'E'
+p='community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java'
+s=open(p).read()
+s=s.replace("""    public BoltProtocol protocol() {
+        return this.protocol.get();""","""    public BoltProtocol protocol() {
+        var protocol = this.protocol.get();
+        if (protocol == null) {
+            throw new IllegalStateException("Connection has yet to select a protocol version");
+        }
+        return protocol;""")
+open(p,'w').write(s)
+p='community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java'
+s=open(p).read()
+s=s.replace("""        BoltProtocol protocol;
+        do {
+            protocol = this.protocol.get();
+        } while (!this.protocol.compareAndSet(protocol, null));
+
+""","")
+open(p,'w').write(s)
+E
+grep -n "BoltProtocol" community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+grep -rn "\.protocol()\|connection.protocol\b" --include=*.java --include=*.scala . | grep -v "^./community/bolt/" | grep -i bolt | head; sed -n 700,715p community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
+  6 [mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt; sed -i '/^import org.neo4j.bolt.protocol.common.BoltProtocol;$/d' src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+python3 - <<'E'
+p='src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java'
+s=open(p).read()
+s=s.replace("""        Assertions.assertThat(this.connection.protocol()).isNull();
+
+        this.selectProtocol();
+
+        Assertions.assertThat(this.connection.protocol()).isSameAs(this.protocol);
+    }""","""        Assertions.assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> this.connection.protocol())
+                .withMessage("Connection has yet to select a protocol version");
+
+        this.selectProtocol();
+
+        Assertions.assertThat(this.connection.protocol()).isSameAs(this.protocol);
+
+        this.connection.close();
+
+        Assertions.assertThat(this.connection.protocol()).isSameAs(this.protocol);
+    }""")
+open(p,'w').write(s)
+E
+cd ../..; mvn -o -q -pl community/bolt test -Dtest=AtomicSchedulingConnectionTest 2>&1 | tail -30

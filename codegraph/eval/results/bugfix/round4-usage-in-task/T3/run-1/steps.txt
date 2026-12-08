@@ -1,0 +1,216 @@
+  1 [graph] codegraph --usage | head -50
+  2 [grep] cd community; grep -rl "HashMap\|MutableMap\|Map<" --include=*.java . | xargs grep -l "Command" | grep -v test | grep -i "storage\|command\|transaction" | head -50
+  3 [grep] cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; grep -n "Map\|Set" TransactionRecordState.java | head -60; grep -n "Map" LogCommandSerializationV5_0.java | head
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 160,260p TransactionRecordState.java; sed -n 630,700p TransactionRecordState.java; grep -rn "Map" ../../../../../../../../../../community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RelationshipModifier.java | head -20
+  5 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 260,345p TransactionRecordState.java; grep -rn "changes()" --include=*.java .. | grep -v "recordChangeSet\." | head; grep -rn "degrees" TransactionRecordState.java
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage; sed -n 20,60p RecordChanges.java; sed -n 60,200p RecordChanges.java | grep -n "Map\|changes" ; grep -rn "LongObjectMap\|HashMap" RecordChanges.java DirectRecordAccess.java
+  7 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 120,140p record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java; grep -rn "newLongObjectMap" --include=*.java . | grep -v "/test/" | head -20; find . -name "HeapTrackingLongObjectHashMap*.java"; grep -n "combinedKeyOnGroupAndDirection" -A6 record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/Command.java | head -30
+  8 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/collections/src/main/java/org/neo4j/collection/trackable; wc -l HeapTrackingLongObjectHashMap.java; ls; sed -n 20,140p HeapTrackingLongObjectHashMap.java
+  9 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 275,310p record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV5_0.java; grep -n "Map" -B2 -A25 record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV4_2.java | grep -n "writeStringValueMap" ; grep -rn "Map" --include=SchemaRuleMapifier.java -l .
+ 10 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; grep -n "Map" storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java; grep -rn "writeStringValueMap\|schemaRule\b" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/LogCommandSerializationV4_2.java | head
+ 11 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; f=$(find . -name IndexConfig.java); echo $f; grep -n "Map" $f; sed -n 150,160p storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+ 12 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; grep -n "recordChanges" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java; grep -n "newLongObjectMap" -B2 -A6 collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java | head -30; grep -rn "TreeMap\|Sorted\|SkipList" collections/src/main/java --include=*.java -l
+ 13 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; git log --oneline | head -3; ls collections/src/test/java/org/neo4j/collection/trackable/ | head -30; grep -n "Sorted\|SkipList" collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java
+ 14 [grep] cd /tmp; J=$(find ~/.m2 -name "eclipse-collections-1*.jar" | head -3); echo $J; mkdir -p /tmp/ec && cd /tmp/ec && for j in $J; do javap -cp $j -p org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap | grep -v "^  private" | head -120; break; done
+ 15 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; head -19 collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java > /tmp/hdr.txt; cat /tmp/hdr.txt | head -3
+cat /tmp/hdr.txt > collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectSortedMap.java
+cat >> collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectSortedMap.java <<'EOF'
+package org.neo4j.collection.trackable;
+
+import static java.util.Objects.requireNonNull;
+import static org.neo4j.memory.HeapEstimator.ARRAY_HEADER_BYTES;
+import static org.neo4j.memory.HeapEstimator.OBJECT_REFERENCE_BYTES;
+import static org.neo4j.memory.HeapEstimator.alignObjectSize;
+import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+
+import java.util.AbstractCollection;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
+import org.eclipse.collections.api.block.procedure.primitive.LongObjectProcedure;
+import org.neo4j.memory.MemoryTracker;
+
+/**
+ * A heap tracking map from primitive long keys to object values, whose iteration order is always ascending key order.
+ * The order depends only on the keys currently in the map, never on insertion order or on earlier removals.
+ * Backed by sorted parallel arrays, so lookups are O(log n) and insertion of a key larger than all existing keys is O(1) amortised.
+ * Not thread safe. Iterating while modifying the map is not supported.
+ */
+public class HeapTrackingLongObjectSortedMap<V> implements AutoCloseable {
+    private static final long SHALLOW_SIZE = shallowSizeOfInstance(HeapTrackingLongObjectSortedMap.class);
+    private static final int DEFAULT_INITIAL_CAPACITY = 16;
+
+    private final MemoryTracker memoryTracker;
+    private long[] keys;
+    private Object[] values;
+    private int size;
+    private long trackedCapacity;
+
+    public static <V> HeapTrackingLongObjectSortedMap<V> create(MemoryTracker memoryTracker) {
+        memoryTracker.allocateHeap(SHALLOW_SIZE + arraysHeapSize(DEFAULT_INITIAL_CAPACITY));
+        return new HeapTrackingLongObjectSortedMap<>(memoryTracker);
+    }
+
+    private HeapTrackingLongObjectSortedMap(MemoryTracker memoryTracker) {
+        this.memoryTracker = requireNonNull(memoryTracker);
+        this.keys = new long[DEFAULT_INITIAL_CAPACITY];
+        this.values = new Object[DEFAULT_INITIAL_CAPACITY];
+        this.trackedCapacity = DEFAULT_INITIAL_CAPACITY;
+    }
+
+    public int size() {
+        return size;
+    }
+
+    public boolean isEmpty() {
+        return size == 0;
+    }
+
+    public boolean containsKey(long key) {
+        return Arrays.binarySearch(keys, 0, size, key) >= 0;
+    }
+
+    @SuppressWarnings("unchecked")
+    public V get(long key) {
+        int index = Arrays.binarySearch(keys, 0, size, key);
+        return index >= 0 ? (V) values[index] : null;
+    }
+
+    /**
+     * @return the previous value for the key, or {@code null} if there was none.
+     */
+    @SuppressWarnings("unchecked")
+    public V put(long key, V value) {
+        int index = Arrays.binarySearch(keys, 0, size, key);
+        if (index >= 0) {
+            V previous = (V) values[index];
+            values[index] = value;
+            return previous;
+        }
+        int insertAt = -index - 1;
+        ensureCapacity(size + 1);
+        if (insertAt < size) {
+            System.arraycopy(keys, insertAt, keys, insertAt + 1, size - insertAt);
+            System.arraycopy(values, insertAt, values, insertAt + 1, size - insertAt);
+        }
+        keys[insertAt] = key;
+        values[insertAt] = value;
+        size++;
+        return null;
+    }
+
+    /**
+     * Gets the value for the key, or creates and stores one from the supplier if absent.
+     */
+    public V getIfAbsentPut(long key, java.util.function.Supplier<? extends V> supplier) {
+        V value = get(key);
+        if (value == null) {
+            value = supplier.get();
+            put(key, value);
+        }
+        return value;
+    }
+
+    /**
+     * Iterates the entries in ascending key order.
+     */
+    @SuppressWarnings("unchecked")
+    public void forEachKeyValue(LongObjectProcedure<? super V> procedure) {
+        for (int i = 0; i < size; i++) {
+            procedure.value(keys[i], (V) values[i]);
+        }
+    }
+
+    /**
+     * @return a read-only view of the values, ordered by ascending key.
+     */
+    public Collection<V> values() {
+        return new AbstractCollection<>() {
+            @Override
+            public Iterator<V> iterator() {
+                return new Iterator<>() {
+                    private int next;
+
+                    @Override
+                    public boolean hasNext() {
+                        return next < size;
+                    }
+
+                    @Override
+                    @SuppressWarnings("unchecked")
+                    public V next() {
+                        if (next >= size) {
+                            throw new NoSuchElementException();
+                        }
+                        return (V) values[next++];
+                    }
+                };
+            }
+
+            @Override
+            public int size() {
+                return size;
+            }
+        };
+    }
+
+    @Override
+    public void close() {
+        memoryTracker.releaseHeap(SHALLOW_SIZE + arraysHeapSize(trackedCapacity));
+    }
+
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder("{");
+        for (int i = 0; i < size; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(keys[i]).append("=").append(values[i]);
+        }
+        return sb.append('}').toString();
+    }
+
+    private void ensureCapacity(int required) {
+        if (required <= keys.length) {
+            return;
+        }
+        int newCapacity = Math.max(required, keys.length + (keys.length >> 1));
+        memoryTracker.allocateHeap(arraysHeapSize(newCapacity));
+        memoryTracker.releaseHeap(arraysHeapSize(trackedCapacity));
+        trackedCapacity = newCapacity;
+        keys = Arrays.copyOf(keys, newCapacity);
+        values = Arrays.copyOf(values, newCapacity);
+    }
+
+    private static long arraysHeapSize(long arrayLength) {
+        long keyArray = alignObjectSize(ARRAY_HEADER_BYTES + arrayLength * Long.BYTES);
+        long valueArray = alignObjectSize(ARRAY_HEADER_BYTES + arrayLength * OBJECT_REFERENCE_BYTES);
+        return keyArray + valueArray;
+    }
+}
+EOF
+python3 - <<'EOF'
+import re
+p='collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java'
+s=open(p).read()
+s=s.replace("    public static <V> HeapTrackingLongObjectHashMap<V> newLongObjectMap(MemoryTracker memoryTracker) {","    public static <V> HeapTrackingLongObjectSortedMap<V> newLongObjectSortedMap(MemoryTracker memoryTracker) {\n        return HeapTrackingLongObjectSortedMap.create(memoryTracker);\n    }\n\n    public static <V> HeapTrackingLongObjectHashMap<V> newLongObjectMap(MemoryTracker memoryTracker) {",1)
+open(p,'w').write(s)
+EOF
+grep -n "recordChanges\|MutableLongObjectMap" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java | head -3; grep -n "close\|AutoCloseable" record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
+ 16 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 17,21p collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectSortedMap.java
+R=record-storage-engine/src/main/java/org/neo4j/internal/recordstorage
+sed -i 's/import static org.neo4j.collection.trackable.HeapTrackingCollections.newLongObjectMap;/import static org.neo4j.collection.trackable.HeapTrackingCollections.newLongObjectSortedMap;/; s/import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;/import org.neo4j.collection.trackable.HeapTrackingLongObjectSortedMap;/; s/private final MutableLongObjectMap</private final HeapTrackingLongObjectSortedMap</; s/= newLongObjectMap(memoryTracker)/= newLongObjectSortedMap(memoryTracker)/' $R/RecordChanges.java
+sed -i 's/import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;/import org.neo4j.collection.trackable.HeapTrackingLongObjectSortedMap;/; /import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;/d; s/private MutableLongObjectMap<MutableLong> degrees;/private HeapTrackingLongObjectSortedMap<MutableLong> degrees;/; s/degrees = LongObjectMaps.mutable.empty();/degrees = HeapTrackingCollections.newLongObjectSortedMap(memoryTracker);/' $R/TransactionRecordState.java
+grep -n "memoryTracker\|DegreesUpdater\|^import org.neo4j.collection" $R/TransactionRecordState.java | head -30
+sed -i 's/new HashMap<>();/new TreeMap<>();/; s/import java.util.HashMap;/import java.util.TreeMap;/; s/Map<Long, DirectRecordProxy> batch/Map<Long, DirectRecordProxy> batch/' $R/DirectRecordAccess.java
+sed -i '106s/new HashMap<>()/new TreeMap<>()/' storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+sed -i 's/^import java.util.HashMap;/import java.util.HashMap;\nimport java.util.TreeMap;/' storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+git diff $R/DirectRecordAccess.java storage-engine-util | grep '^[+-]'
+ 17 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; R=record-storage-engine/src/main/java/org/neo4j/internal/recordstorage
+sed -i 's/HeapTrackingCollections.newLongObjectSortedMap(memoryTracker)/HeapTrackingCollections.newLongObjectSortedMap(EmptyMemoryTracker.INSTANCE)/; s/^import org.neo4j.collection.trackable.HeapTrackingLongObjectSortedMap;/import org.neo4j.collection.trackable.HeapTrackingCollections;\n&/' $R/TransactionRecordState.java
+grep -n "import org.neo4j.memory" $R/TransactionRecordState.java
+sed -i 's/^import org.neo4j.memory.MemoryTracker;/import org.neo4j.memory.EmptyMemoryTracker;\n&/' $R/TransactionRecordState.java
+cd ..; mvn -o -q -pl community/collections,community/storage-engine-util install -DskipTests 2>&1 | tail -20; mvn -o -q -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,RecordChangesTest,*Command*Test' 2>&1 | tail -30
+ 18 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; mvn -o -q -pl community/collections,community/storage-engine-util,community/record-storage-engine spotless:apply 2>&1 | grep -v "Picked up" | tail; git status --short; mvn -o -q -pl community/collections,community/storage-engine-util install -DskipTests 2>&1 | grep -v "Picked up"| tail -20; mvn -o -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,RecordChangesTest,*Command*Test,*Degree*Test' 2>&1 | grep -E "Tests run|ERROR|BUILD" | tail -15

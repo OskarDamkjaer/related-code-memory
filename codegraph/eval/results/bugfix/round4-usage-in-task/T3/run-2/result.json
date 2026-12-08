@@ -1,0 +1,17 @@
+{
+ "task": "T3",
+ "arm": "usage-task",
+ "model": "sonnet",
+ "wall_s": 309,
+ "cost": 0.5451178000000001,
+ "turns": 31,
+ "hidden_tests": {
+  "PropertyShardLeasesTest": true,
+  "SchemaStoreMapificationTest": true
+ },
+ "files": 6,
+ "graph": 1,
+ "grep": 25,
+ "read": 0,
+ "mvn": 7
+}
