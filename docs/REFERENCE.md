@@ -352,6 +352,19 @@ All optional.
 | `CODEGRAPH_IDLE_MIN` | `15` | minutes without a call after which the shared graph process stops, when no MCP session is running |
 | `CODEGRAPH_TRACE_MS` | unset | `N`: the MCP server prints each graph statement that took N ms or more on stderr |
 
+## What leaves the machine
+
+Nothing from `codegraph` itself: indexing, queries, the MCP server and the
+edit hook talk only to a Relate server on loopback and to `git`, `javap` and
+the indexer. Two things can reach the network:
+
+- Relate has usage telemetry (an install id, OS, version, the kind of
+  command; no query text or paths). `codegraph` sets `RELATE_TELEMETRY=0` on
+  every call it makes. Running `relate` by hand does not, unless you set it.
+- `index` and `refresh` run `mvn` or `./gradlew` in the repository to read
+  the classpath, offline first and online if that fails. That executes the
+  repository's build files, so index code you trust, or pass `--no-libs`.
+
 ## Limits
 
 - Tested on Java with Maven. Gradle builds work, including `--libs` and

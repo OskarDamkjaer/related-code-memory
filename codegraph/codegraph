@@ -98,7 +98,7 @@ def check_relate_version(p):
     import re
     try:
         out = subprocess.run([p, '--version'], capture_output=True, text=True,
-                             timeout=30).stdout
+                             timeout=30, env=ENV).stdout
     except (OSError, subprocess.TimeoutExpired):
         out = ''
     m = re.search(r'v?(\d+)\.(\d+)\.(\d+)', out)
