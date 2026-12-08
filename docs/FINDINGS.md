@@ -3174,19 +3174,26 @@ indexer binary changed and starts from scratch.
 
 ## Known gaps
 
-As of 2026-12-07. Numbers are in the sections named.
+As of 2026-12-08. Numbers are in the sections named.
 
 - Overloads are one `Method` node per declaration. A call the compiler
   does not have (no class file, or a file edited since the build) has an
-  edge to every overload that takes its number of arguments, in Scala and
-  Kotlin to every overload ("One node per overload"). JDK and library
+  edge to every overload that takes its number of arguments, in Scala to
+  every overload ("One node per overload", "Hardening on larger
+  repositories"). JDK and library
   methods are one node per name.
 - Java from source misses a few percent of calls: inherited type
   variables, `var` locals, JDK seed gaps and many small shapes ("Java
   misses, 2026-12-07"). With class files this does not matter, except for
   files edited since the build.
 - Scala and Kotlin from source alone have about half the calls ("Kotlin
-  and Scala", "Scala calls from source"). The build requirement covers it.
+  and Scala", "Scala calls from source", and per repository in "Hardening
+  on larger repositories"). The build requirement covers it, except for
+  tests when released jars stand in for a build.
+- Anonymous classes are not nodes. Where they are created, what they
+  override and the hand-off step in `path` come from class files only;
+  the hand-off is a guess. A chain from a framework into a lambda
+  registered with it is not found.
 - Reflection and dependency injection are edges only where the code names
   the class or member in an annotation or as a constant, or as a labelled
   guess, and never calls ("Dependency injection and reflection").

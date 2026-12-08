@@ -9,9 +9,10 @@ Add new items in the same shape. When one is done or dropped, move its
 conclusion to [FINDINGS.md](FINDINGS.md) and delete it here. Items that are
 large and that nothing asks for yet go to [PARKED.md](PARKED.md).
 
-Test repositories: neo4j/neo4j (Java and Scala, the baseline) and
-scala/scala-xml (small Scala). Costs are guesses in working sessions of a
-few hours.
+Test repositories: neo4j/neo4j (Java and Scala, the baseline),
+scala/scala-xml (small Scala), and the fifteen of the hardening passes
+(FINDINGS, "Hardening on larger repositories": tags and how they were
+indexed). Costs are guesses in working sessions of a few hours.
 
 ## 1. Onboarding and installation
 
@@ -61,14 +62,15 @@ Cost: one session.
 What we know: `usages` shows the source of each call site (REFERENCE,
 "`usages`: call sites with their source"). Open after the first step:
 
-- Kotlin and Scala are covered by the `extents` command and a unit test on
-  hand-written files, not tried on a project. Scala calls without
-  parentheses and infix calls are matched by name; how often the stored
-  line and the parsed call disagree on real code is not known.
-- Sections without a call-site line get no source: overriders, readers and
-  writers of a field, method references. The graph stores the line of the
-  declaration for those, not of the use. Field access would need the line
-  on `READS`/`WRITES`.
+- Kotlin and Scala: agents used the snippets on real projects during the
+  hardening passes and two wrong lines were fixed (`f(a) { block }` in
+  Scala, an inlined Kotlin call). Nobody has read snippets against the
+  files systematically. Scala calls without parentheses and infix calls
+  are matched by name; how often the stored line and the parsed call
+  disagree is not known.
+- Overriders and method references get no source, only the line of the
+  declaration. Field reads and writes carry lines since the hardening
+  pass and are listed with them, without a snippet.
 - `path` and `impact` list call sites too and show no source.
 - The size limit has not met a method with hundreds of callers. On neo4j,
   `usages` on a widely called method with `context: method` would show
@@ -78,9 +80,9 @@ What we know: `usages` shows the source of each call site (REFERENCE,
   happening, `line` could be the default, or the description could say
   when `statement` differs.
 
-First step: index a small Kotlin project and scala/scala-xml, call `usages`
-on five methods each and read the snippets against the files. Then the
-neo4j fan-out check.
+First step: on okhttp and cats as indexed for the hardening pass, call
+`usages` on five methods each and read the snippets against the files.
+Then the neo4j fan-out check.
 
 ## 4. Overloads: what the split left
 
@@ -166,9 +168,10 @@ questions, one run each with and without.
 Cost: each a few hours unless said.
 
 What we know: FINDINGS, "Hardening on larger repositories" (2026-12-07 and
-2026-12-08, one run each). The last rounds still found about one thing per
-ten questions, so this list is what is known, not what is there. What the
-two passes left:
+2026-12-08, one run each). The last round of ten questions found nothing
+new, and a follow-up on one of its known limits then found a plain bug
+(overrides in Scala traits), so this list is what is known, not what is
+there. What the passes left:
 
 - **Code without class files is the weak side.** Tests are not in released
   jars, and a partly built checkout has modules like that. Seen:
@@ -202,6 +205,13 @@ two passes left:
   function type, and which lambda that is the graph does not know. A named
   class handed to an executor is covered by the hand-off step (FINDINGS).
   Not looked into further.
+- **The hand-off step in `path` is a guess** (a created class that extends
+  a library type and has a method nothing calls). Checked on one chain in
+  okhttp. First step: on three repositories, list every hand-off the rule
+  would take and read twenty.
+- **No unit test** for `OVERRIDES_IN_ANONYMOUS`, overrides by erasure or
+  the hand-off step. First step: a small graph in `test_units.py` next to
+  `test_path_tool`.
 - **Anonymous subclasses in code without class files**: where they are
   created and what they override comes from class files only. A Kotlin
   `object : T` in an unbuilt module is not found.

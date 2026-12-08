@@ -63,9 +63,13 @@ FINDINGS says how many.
 - **Coverage.** Dependency injection and reflection are edges of their
   own, where the code names the class or member in an annotation or as a
   constant, plus a few labelled guesses. One agent question so far. Gradle
-  support is checked on a small fixture only.
+  support is checked on a small fixture only. Kotlin and Scala were tried
+  with released jars as class files, not from their own builds.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
-  by one user.
+  by one user. Separately, the answers were checked for correctness with
+  agent questions on a set of Java, Kotlin and Scala repositories
+  (FINDINGS, "Hardening on larger repositories"); that says the graph is
+  right more often, not that it helps.
 
 ## Housekeeping
 

@@ -2,8 +2,8 @@
 
 > **Status: an idea-stage prototype.** One person has used it. It is not a
 > product, has no releases and no support, and installs by building from
-> source. It is tested on a handful of open-source Java repositories on
-> Linux. Expect rough edges, and expect things to change or stop. If you
+> source. It is tested on a handful of open-source Java, Kotlin and Scala
+> repositories on Linux. Expect rough edges, and expect things to change or stop. If you
 > try it, treat its answers as a strong hint and check what matters.
 
 codegraph turns a JVM repository (Java, with Kotlin and Scala as far as
@@ -32,8 +32,9 @@ affects, what changes together.
   instructions is needed; see [ONBOARDING.md](ONBOARDING.md), step 7.
 - **Partly covered:** dependency injection and reflection, where the code
   names the class or member in an annotation or as a constant; what it
-  half-names is listed as a guess. Maven is
-  the tested build tool; Gradle and sbt are much less so.
+  half-names is listed as a guess. Maven is the tested build tool; Gradle
+  and sbt are much less so. Released jars of the checked-out tag work as
+  class files without a build.
 
 Where it stands and what was learned: [docs/OVERVIEW.md](docs/OVERVIEW.md).
 Every measurement, with date and number of runs:
@@ -101,8 +102,8 @@ itself in git.
 | `find` | locate a type/method/field by name, `Type.member`, fqn or free text |
 | `usages` | callers / implementors / dependents / readers+writers of a symbol; call sites with their source (`context`) |
 | `hierarchy` | all supertypes and subtypes of a type |
-| `path` | the shortest call chain from one method or type to another, following overrides |
-| `impact` | what the current diff reaches: changed members, callers, tests to run, modules |
+| `path` | the shortest call chain from one method or type to another, following overrides, also those in anonymous classes; an object handed to a library is an assumed step |
+| `impact` | what the current diff, or a symbol you name, reaches: changed members, callers, tests to run, modules |
 | `refresh` | rebuild the graph in the background after edits |
 
 ## What you get

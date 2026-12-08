@@ -77,9 +77,9 @@ tree at index time.
   rebuild: the project's own build, then minutes of indexing on a large
   repository. It runs in the background, and by itself when the
   checkout moves to another commit.
-- Java with Maven or Gradle is the tested case. Kotlin and Scala work
-  only as far as their build succeeds. Gradle is supported but barely
-  tried.
+- Java with Maven is the tested case. Kotlin and Scala work only as far
+  as their build succeeds, and were tried on libraries only. Gradle is
+  supported but barely tried.
 - A call made through reflection or dependency injection is not a call in
   the graph. Injection points, bindings and reflection with constant names
   are edges of their own, best effort; `usages` lists them with a

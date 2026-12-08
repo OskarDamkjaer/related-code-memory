@@ -322,10 +322,12 @@ TOOLS = [
     {'name': 'path',
      'description': 'A chain of calls from one method (or any method of a type) to another: '
                     'the shortest one, each step with its call site. Follows calls and '
-                    'continues into the methods that override a called one, so a chain that '
-                    'goes through an interface is found. Use it for "how does A end up '
-                    'calling B", "can X reach Y". Says so when there is no chain within '
-                    '`max_depth` calls.',
+                    'continues into the methods that override a called one (anonymous classes '
+                    'included), so a chain that goes through an interface is found. When '
+                    'calls give no chain it tries an object handed to a library (a Runnable '
+                    'given to an executor) and marks that step as assumed. Use it for "how '
+                    'does A end up calling B", "can X reach Y". Says so when there is no '
+                    'chain within `max_depth` calls.',
      'inputSchema': {'type': 'object', 'properties': {
          'from': {'type': 'string', 'description': 'Start: a method (Type.method or fqn) or a '
                                                    'type (any of its methods).'},

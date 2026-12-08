@@ -35,7 +35,8 @@ What the class files give, read with `javap`:
   so a call edge points at the overload the compiler bound it to.
   `INVOKES.receiver` is the static type it is called on.
 - **Lambdas and anonymous classes.** Their calls belong to the enclosing
-  method.
+  method, or to the type or field for one written outside a method. They
+  are not nodes.
 
 A source file that is newer than its class files, or has none, keeps its
 edges from source parsing. `index` and `status` count those files, and
@@ -100,6 +101,7 @@ To remove codegraph from a repository, delete `.codegraph/`, the
 (:Artifact)-[:CONTAINS]->(:File {path})-[:DECLARES]->(:Type:Class|Interface|Enum)-[:DECLARES]->(:Method|:Field)
 (:Package)-[:CONTAINS]->(:Type)
 (:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)        (:Method)-[:OVERRIDES|OVERRIDDEN_BY]->(:Method)
+(:Method|:Field|:Type)-[:OVERRIDES_IN_ANONYMOUS {line, ranges}]->(:Method)   (an anonymous class written there overrides it)
 (:Method)-[:INVOKES {line, confidence}]->(:Method)   (:Method)-[:CREATES|USES]->(:Type)
 (:Method)-[:READS|WRITES]->(:Field)           (:File)-[:IMPORTS]->(:Type)
 (:Method)-[:REFERENCES]->(:Method)            (a method reference such as Foo::bar, no call)
@@ -260,7 +262,10 @@ All optional.
 
 - Tested on Java with Maven. Gradle builds work, including `--libs` and
   `build/generated`, but that is checked on a small fixture only. Kotlin
-  and Scala rely on class files.
+  and Scala rely on class files; they were tried on libraries with their
+  released jars, not from a Gradle or sbt build of their own.
+- Anonymous subclasses, what they override, and the hand-off step in
+  `path` come from class files only.
 - Overloads of one method share `fqn`; `params` and `sig` tell them
   apart, and tools take `Type.name(int, String)`, with or without type
   arguments. A call the compiler does not have, from code without class
