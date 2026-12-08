@@ -83,9 +83,14 @@ call (`CODEGRAPH_IDLE_MIN`).
 ## Installing into a repository
 
 `codegraph install` writes a "Code graph" section into CLAUDE.md (and
-AGENTS.md if there is one). The section tells the agent which `codegraph`
-command to run when; the agent runs them in its shell, so `codegraph` has
-to be on the PATH. It shows up in `git status`; commit it or not.
+AGENTS.md if there is one): one line that says to prefer `codegraph` for
+exploring code and to run `codegraph --usage` once. That prints a dozen
+lines: the main commands with their options, defaults in bold, and one
+query to adapt. The agent runs the commands in its shell, so `codegraph`
+has to be on the PATH. The section shows up in `git status`; commit it or
+not. Until 2026-12-08 the section was a longer list of which command to
+run when (`STEER_CLI_SECTION` in the script; FINDINGS, "Bug fixes that
+need exploring").
 
 - `--no-instructions` leaves CLAUDE.md alone, `--print-instructions` shows
   the section.
@@ -196,13 +201,25 @@ Run them inside the repository, or give `-C REPO`:
 
 ```
 codegraph usages SYMBOL [statement|line|block|method|none|N]
-codegraph find NAME
+codegraph find NAME [statement|line|block|method|none|N]
 codegraph hierarchy TYPE
 codegraph path FROM TO
 codegraph impact [SYMBOL]
 codegraph query ["MATCH ..."]
 codegraph help [COMMAND]
+codegraph --usage
 ```
+
+`codegraph` alone, or `codegraph --usage`, prints the short version meant
+for an agent; `codegraph --help` the full list, management commands
+included.
+
+`find` shows the source of each declaration it finds (the first five), at
+the same levels as `usages`: `statement` (default) is the declaration with
+its comment and annotations, and for a type also one line per member and
+its direct subtypes; `line` the declaring line; `block` and `method` the
+whole declaration, body included, up to 150 lines; `none` the list only.
+`--output grep` prints the lines as `grep -n` does.
 
 The answers are the text the MCP tools give, with the same notes (stale
 graph, source only, ignored arguments), and are counted by `codegraph
@@ -245,12 +262,12 @@ from its answer. The `context` parameter says how much:
 | `method` | the enclosing method or constructor. A call in a field initializer has none: the block or statement is shown |
 | `none` | no source: a table of caller and `file:line` |
 
-`lines` (`--lines` on the command) sets how those source lines are
-printed:
+`output` (`--output` on the command; `lines` is its older name, with
+`numbered` for `table`) sets how those source lines are printed:
 
-| `lines` | a call site looks like |
+| `output` | a call site looks like |
 | --- | --- |
-| `numbered` (default) | the caller with its file on one line, then `   371 \|     foo.bar(x);` under it; among several lines the call is marked `>` |
+| `table` (default) | the caller with its file on one line, then `   371 \|     foo.bar(x);` under it; among several lines the call is marked `>` |
 | `grep` | the caller on one line, then `src/main/java/p/A.java:371:    foo.bar(x);`, as `grep -n` prints a match; lines around the call as `path-370-...`, as `grep -n -C` does |
 
 `grep` is for piping the answer into `grep`, `cut`, `sed` or `xargs`. It
@@ -260,7 +277,7 @@ pipe that keeps only the `path:line:` lines drops the caller lines, which
 carry the certainty (`compiled`, `name-match`). `CODEGRAPH_LINES=grep`
 makes it the default. It was tried on agents and changed nothing they
 did (FINDINGS, "Source lines shaped like `grep -n` output"), which is why
-`numbered` is the default.
+`table` is the default.
 
 For a method the answer starts with its declaration under "Declared": the
 comment above it, its annotations and the signature to its end, so that a

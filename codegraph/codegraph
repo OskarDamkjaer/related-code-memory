@@ -6,12 +6,15 @@ Ask the graph (from inside the repository, or with -C REPO):
   codegraph usages SYMBOL [statement|line|block|method|none|N]
                                 who calls, overrides, implements, injects or depends on a
                                 method, type or field, with the source of each call site
-  codegraph find NAME           where a type, method or field is; its fully qualified name
+  codegraph find NAME [statement|line|block|method|none|N]
+                                where a type, method or field is declared, with its source;
+                                a type with its members and direct subtypes
   codegraph hierarchy TYPE      all supertypes and subtypes
   codegraph path FROM TO        a chain of calls from one method or type to another
   codegraph impact [SYMBOL]     what the uncommitted diff (or a symbol) reaches, and its tests
   codegraph query [CYPHER]      one read-only Cypher statement; without one: the schema
   codegraph help [COMMAND]      this text, or the options of one command
+  codegraph --usage             the short version, for agents (also: codegraph alone)
 
   SYMBOL is Type.member, Type.member(int, String), a fully qualified name, or a simple
   name when there is only one. The first call starts a graph server in the background
@@ -612,8 +615,10 @@ def cmd_query(argv):
 CLI_TOOLS = {   # command -> (tool, positional arguments, usage)
     'usages': ('usages', ['symbol', 'context'],
                'SYMBOL [statement|line|block|method|none|N] [--receiver TYPE] [--path DIR] '
-               '[--args N] [--no-tests] [--lines grep] [--suspected] [--limit N]'),
-    'find': ('find', ['name'], 'NAME [--kind type|method|field] [--limit N]'),
+               '[--args N] [--no-tests] [--output table|grep] [--suspected] [--limit N]'),
+    'find': ('find', ['name', 'context'],
+             'NAME [statement|line|block|method|none|N] [--output table|grep] '
+             '[--kind type|method|field] [--limit N]'),
     'hierarchy': ('hierarchy', ['type'], 'TYPE [--limit N]'),
     'path': ('path', ['from', 'to'], 'FROM TO [--max-depth N] [--include-tests]'),
     'impact': ('impact', ['symbol'], '[SYMBOL] [--files A,B] [--depth N] [--limit N]'),
@@ -939,6 +944,22 @@ def cmd_check(argv):
 
 # -------------------------------------------------------------------- install
 STEER_BEGIN, STEER_END = '<!-- codegraph:begin -->', '<!-- codegraph:end -->'
+USAGE = """codegraph answers questions about this repository's code from what the compiler resolved: callers through interfaces and overrides, field writers, subtypes, call chains.
+
+codegraph usages Type.method [line|**statement**|block|method] [--output **table**|grep]
+                                        # callers and overriders, with source; also Type.field, Type
+codegraph find Name [line|**statement**|block|method] [--output **table**|grep]
+                                        # where it is declared, with source; a type with its members
+codegraph hierarchy Type                # all supertypes and subtypes
+codegraph path Type.from Type.to        # a chain of calls from one to the other
+codegraph query                         # prints the schema
+codegraph query "MATCH (:Method {fqn:'pkg.Type.method'})-[:INVOKES|OVERRIDDEN_BY*1..3]->(m)-[r:INVOKES]->(c:Method) WHERE c.name STARTS WITH 'close' RETURN m.fqn, c.fqn, r.receiver, r.line"
+                                        # what a method reaches within 3 calls, through overrides
+
+codegraph --help for all commands and options.
+"""
+
+
 STEER = """## Code graph
 
 This repository has a code graph, the MCP server `codegraph`: types, methods,
@@ -962,6 +983,12 @@ and to read the code the graph points to. When an answer ends with
 
 
 STEER_CLI = """## Code graph
+
+Prefer using `codegraph` to explore source code, as it knows what the compiler resolved: callers through interfaces and overrides, field writers, subtypes, call chains. Run `codegraph --usage` once for usage.
+"""
+
+# what `install --cli` wrote until 2026-12-08; the trials before then used it
+STEER_CLI_SECTION = """## Code graph
 
 This repository has a code graph: types, methods, calls, inheritance, injection,
 module dependencies and git history. Ask it from the shell with `codegraph`,
@@ -1129,7 +1156,10 @@ SUBHELP = {
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == 'help':     # codegraph help usages
         sys.argv[1:] = [sys.argv[2], '--help']
-    if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help', 'help'):
+    if len(sys.argv) < 2 or sys.argv[1] == '--usage':
+        print(USAGE, end='')
+        return
+    if sys.argv[1] in ('-h', '--help', 'help'):
         print(__doc__)
         return
     cmd, argv = sys.argv[1], sys.argv[2:]

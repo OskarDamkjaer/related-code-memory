@@ -85,8 +85,8 @@ codegraph install
 
 `index` reads the class files your build left and stops, naming a build
 command, when there are none. After later edits: build, then
-`codegraph refresh`. `install` writes a "Code graph" section into CLAUDE.md that
-tells the agent which `codegraph` command to run when. Any agent with a
+`codegraph refresh`. `install` writes a one-line "Code graph" section into CLAUDE.md that
+tells the agent to prefer `codegraph` and to run `codegraph --usage` once. Any agent with a
 shell can use it; nothing has to be restarted. The graph is in
 `.codegraph/`, which ignores itself in git.
 
@@ -104,13 +104,14 @@ Shell commands, run inside the repository:
 | Command | For |
 | --- | --- |
 | `codegraph usages SYMBOL [line\|statement\|block\|method]` | callers / implementors / dependents / readers+writers of a symbol; the declaration and each call site with its source |
-| `codegraph find NAME` | locate a type/method/field by name, `Type.member`, fqn or free text |
+| `codegraph find NAME [line\|statement\|block\|method]` | locate a type/method/field by name, `Type.member`, fqn or free text, with its source; a type with its members |
 | `codegraph hierarchy TYPE` | all supertypes and subtypes of a type |
 | `codegraph path FROM TO` | the shortest call chain from one method or type to another, following overrides, also those in anonymous classes; an object handed to a library is an assumed step |
 | `codegraph impact [SYMBOL]` | what the current diff, or a symbol you name, reaches: changed members, callers, tests to run, modules |
 | `codegraph query ["MATCH ..."]` | any read-only Cypher statement; without one, the schema |
 | `codegraph refresh` | rebuild the graph after edits |
 | `codegraph help [COMMAND]` | the commands, or the options of one |
+| `codegraph --usage` (or `codegraph`) | the short version, for an agent |
 
 The first command starts a graph server in the background and later ones
 answer from it; it stops by itself when idle. The same tools are also an

@@ -220,8 +220,8 @@ def test_path_tool():
         p = cli.paths(d)
         os.makedirs(p['base'])
         subprocess.run([relate, '-d', p['graph'],
-                        "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1})"
-                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', sig:'p.A.run', path:'A.java', startLine:3}),"
+                        "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1, endLine:7})"
+                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', sig:'p.A.run', path:'A.java', startLine:3, endLine:6}),"
                         "(b:Method {name:'step', fqn:'p.B.step', sig:'p.B.step', path:'B.java', startLine:5}),"
                         "(c:Method {name:'done', fqn:'p.C.done', sig:'p.C.done', path:'C.java', startLine:7}),"
                         "(a)-[:INVOKES {line:4}]->(b), (b)-[:INVOKES {line:6}]->(c)"],
@@ -290,17 +290,37 @@ def test_cli_commands():
         p = cli.paths(os.path.realpath(d))
         os.makedirs(p['base'])
         subprocess.run([relate, '-d', p['graph'],
-                        "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1})"
-                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', sig:'p.A.run', path:'A.java', startLine:3}),"
+                        "CREATE (t:Type:Class {name:'A', fqn:'p.A', path:'A.java', startLine:1, endLine:7})"
+                        "-[:DECLARES]->(a:Method {name:'run', fqn:'p.A.run', sig:'p.A.run', path:'A.java', startLine:3, endLine:6}),"
                         "(b:Method {name:'step', fqn:'p.B.step', sig:'p.B.step', path:'B.java', startLine:5}),"
                         "(c:Method {name:'done', fqn:'p.C.done', sig:'p.C.done', path:'C.java', startLine:7}),"
                         "(a)-[:INVOKES {line:4}]->(b), (b)-[:INVOKES {line:6}]->(c)"],
                        check=True, capture_output=True, env=cli.ENV)
         with open(p['meta'], 'w') as f:
             f.write('{}')
+        with open(os.path.join(d, 'A.java'), 'w') as f:
+            f.write('public class A {\n    // runs\n    @Override\n    public void run() {\n'
+                    '        new B().step();\n    }\n}\n')
         try:
+            rc, out, _ = run(d)                       # codegraph alone: the short usage
+            assert rc == 0 and out.startswith('codegraph answers') and '--help' in out, out
+            rc, out2, _ = run(d, '--usage')
+            assert out2 == out, out2
+            rc, out, _ = run(d, '--help')
+            assert 'Manage:' in out, out
+            rc, out, err = run(d, 'find', 'p.A.run', 'line')
+            assert rc == 0 and '    4 |     public void run() {' in out and '@Override' not in out, out + err
+            assert '[cold start]' in out, out          # the first call starts the server
+            rc, out, err = run(d, 'find', 'p.A.run', 'block', '--output', 'grep')
+            assert 'A.java-3-    @Override' in out and 'A.java:4:    public void run() {' in out \
+                and 'A.java-6-    }' in out, out + err
+            rc, out, err = run(d, 'find', 'A')        # a type: declaration and members
+            assert '     1 | public class A {' in out and 'Members (1):' in out \
+                and '    4 |     public void run() {' in out, out + err
+            rc, out, err = run(d, 'find', 'A', 'none')
+            assert 'Members' not in out and 'p.A' in out, out + err
             rc, out, err = run(d, 'path', 'p.A.run', 'p.C.done')
-            assert rc == 0 and 'Shortest chain: 2 call(s)' in out and '[cold start]' in out, out + err
+            assert rc == 0 and 'Shortest chain: 2 call(s)' in out, out + err
             rc, out, err = run(d, 'path', 'p.A.run', 'p.C.done')
             assert rc == 0 and 'Shortest chain' in out and '[cold start]' not in out, out + err
             rc, out, err = run(d, 'query', 'MATCH (m:Method) RETURN count(m) AS n')
@@ -1017,7 +1037,8 @@ def test_usages_context():
             assert want in out, (want, out)
         assert ' | ' not in out.split('Callers')[1].split('\n', 1)[1], out
         assert '    11 |' in tools.usages({'symbol': 'p.Util.isEmpty'})
-        assert 'not one of numbered, grep' in tools.usages({'symbol': 'p.Util.isEmpty', 'lines': 'x'})
+        assert 'not one of table, grep' in tools.usages({'symbol': 'p.Util.isEmpty', 'lines': 'x'})
+        assert 'not one of table, grep' in tools.usages({'symbol': 'p.Util.isEmpty', 'output': 'x'})
         out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'line'})
         assert '    16 |                         .isEmpty(' in out and 'boolean e' not in out, out
         out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 1})

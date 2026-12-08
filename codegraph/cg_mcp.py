@@ -253,9 +253,21 @@ TOOLS = [
      'description': 'Locate types, methods or fields by name. Accepts a simple name '
                     '("PageCache"), Type.member ("PageCache.map"), a fully qualified name, or '
                     'free text (falls back to full-text search over names and docs). Returns '
-                    'kind, fqn, path:line, signature.',
+                    'kind, fqn, path:line, and the source of each declaration; a type also '
+                    'with its members and direct subtypes.',
      'inputSchema': {'type': 'object', 'properties': {
          'name': {'type': 'string'},
+         'context': {'type': ['string', 'integer'],
+                     'description': 'Source shown with each declaration (the first 5 '
+                                    'matches). `statement` (default): the '
+                                    'declaration with its comment and annotations; for a type '
+                                    'also one line per member. `line`: only its first line. A '
+                                    'number N: N lines around it. `block` or `method`: the whole '
+                                    'declaration, body included. `none`: the list only.'},
+         'output': {'type': 'string', 'enum': ['table', 'grep'],
+                    'description': 'How source lines are printed. `table` (default): '
+                                   '`  371 | code`. `grep`: `path:371:code`, as `grep -n` '
+                                   'prints it.'},
          'kind': {'type': 'string', 'enum': ['any', 'type', 'method', 'field'],
                   'description': 'Restrict the kind (default any).'},
          'limit': {'type': 'integer', 'description': 'Default 20.'}},
@@ -297,8 +309,16 @@ TOOLS = [
                                     'after. `block`: the enclosing { } block. `method`: the '
                                     'whole enclosing method. `none`: a table of file:line '
                                     'only.'},
+         'output': {'type': 'string', 'enum': ['table', 'grep'],
+                    'description': 'How source lines are printed. `table` (default): the '
+                                   'file once per caller, then `  371 | code`, the call line '
+                                   'marked `>`. `grep`: every line as `grep -n` prints it, '
+                                   '`path:371:code` for a call and `path-370-code` for a line '
+                                   'around it, so the answer pipes into grep, cut, sed and '
+                                   'xargs.'},
          'lines': {'type': 'string', 'enum': ['numbered', 'grep'],
-                   'description': 'How source lines are printed. `numbered` (default): the '
+                   'description': 'Older name of `output` (`numbered` is `table`). '
+                                  'How source lines are printed. `numbered` (default): the '
                                   'file once per caller, then `  371 | code`, the call line '
                                   'marked `>` among others. `grep`: every line as `grep -n` '
                                   'prints it, `path:371:code` for a call and '
@@ -779,6 +799,9 @@ def table(cols, rows, cap=200, total_note=True):
 USAGES_CANDIDATES = 4        # `usages` of an ambiguous name answers for up to this many declarations
 CONTEXT_CHARS = 24000        # source shown per `usages` answer; sites after that are listed bare
 DECLARATION_LINES = 30       # a method's declaration with its comment in a `usages` answer
+FIND_SOURCE_MATCHES = 5      # `find` shows the source of this many matches
+FIND_BLOCK_LINES = 150       # and at most this many lines of one declaration
+FIND_MEMBERS = 80            # and of a type's members
 CONTEXT_SNIPPET_LINES = 80   # one block/method snippet; longer ones are cut around the call
 
 
@@ -816,6 +839,15 @@ def source_extents(indexer, requests):
         out.append({'status': x[0], 'line': n[0], 'statement': pair(n[1], n[2]),
                     'block': pair(n[3], n[4]), 'method': pair(n[5], n[6]), 'calls': n[7]})
     return out
+
+
+def decl_line(text, n):
+    """From where the graph has a declaration (its first annotation or comment) to the line
+    that declares it."""
+    k = n
+    while k < len(text) and k - n < 20 and re.match(r'\s*(@|//|/\*|\*)', text[k - 1]):
+        k += 1
+    return k if k - n < 20 else n
 
 
 def parse_context(v):
@@ -1252,6 +1284,13 @@ class Tools:
         name = arg(a, 'name')
         if not name:
             return 'Give `name`: a simple name, Type.member, fully qualified name or free text.'
+        try:
+            mode = parse_context(a.get('context'))
+        except ValueError as e:
+            return str(e)
+        err = self.set_output(a)
+        if err:
+            return err
         kind = a.get('kind') or 'any'
         limit = int(a.get('limit') or 20)
         kinds = {'type': ('Type',), 'method': ('Method',), 'field': ('Field',)}.get(
@@ -1283,7 +1322,115 @@ class Tools:
             how = 'full-text'
         if not rows:
             return f'Nothing found for {name!r}.'
-        return f'{len(rows)} match(es) ({how}):\n' + self.fmt_candidates(rows)
+        out = f'{len(rows)} match(es) ({how}):'
+        if mode == 'none' or len(rows) > FIND_SOURCE_MATCHES:
+            out += '\n' + self.fmt_candidates(rows)
+        if mode == 'none':
+            return out
+        budget = [12000]
+        for r in rows[:FIND_SOURCE_MATCHES]:
+            src = self.find_source(r, mode, budget)
+            out += f'\n\n{self.fmt_candidates([r])}' + (f'\n{src}' if src else '')
+        if len(rows) > FIND_SOURCE_MATCHES:
+            out += (f'\n\nSource of the first {FIND_SOURCE_MATCHES} only; ask for one of the '
+                    'others by its full name.')
+        return out
+
+    def set_output(self, a):
+        """`output` (table|grep), or its older name `lines` (numbered|grep)."""
+        style = str(a.get('output') or a.get('lines') or '').strip().lower()
+        if style not in ('', 'table', 'numbered', 'grep'):
+            return f'output: {style!r} is not one of table, grep'
+        self.grep_lines = style == 'grep' if style else self.grep_default
+        return None
+
+    def read_source(self, path, line):
+        """(lines of the file as indexed, the line now) or (None, None): a file edited since
+        indexing is read where its lines still map to the indexed ones."""
+        if not path or not line:
+            return None, None
+        try:
+            if path in self.stale_state()['files']:
+                h = cg_stale.line_hunks(self.repo, self.meta().get('commit'), [path]).get(path)
+                if h is None:
+                    return None, None
+                line, exact, _ = cg_stale.map_line(h, line)
+                if not exact:
+                    return None, None
+            with open(os.path.join(self.repo, path), errors='replace') as f:
+                text = f.read().split('\n')
+        except Exception:  # noqa: BLE001 - the answer does not depend on it
+            return None, None
+        return (text, line) if line <= len(text) else (None, None)
+
+    def find_source(self, r, mode, budget):
+        """The source of one `find` match at the level `mode`."""
+        labels, fqn, path, line = r[0], r[1], r[2], r[3]
+        if mode == 'statement':
+            out = [self.declaration_source(path, line, budget)]
+            if 'Type' in labels:
+                out.append(self.type_outline(fqn, path, budget))
+            return '\n'.join(x for x in out if x)
+        text, line = self.read_source(path, line)
+        if text is None:
+            return ''
+        line = decl_line(text, line)
+        if mode == 'line':
+            a = b = line
+        elif isinstance(mode, int):
+            a, b = max(1, line - mode), min(len(text), line + mode)
+        else:                      # block, method: the whole declaration
+            _, rows, _ = self.db.query(
+                'MATCH (n {fqn:$f}) WHERE n.path = $p AND n.startLine = $l '
+                'RETURN max(n.endLine)', {'f': fqn, 'p': path, 'l': r[3]})
+            end = rows[0][0] if rows and rows[0][0] else None
+            if end is None:        # a field: to the end of its statement
+                end = r[3]
+                while end < len(text) and not re.search(r';\s*(//.*)?$', text[end - 1]):
+                    end += 1
+            a, b = min(r[3], line), min(len(text), max(end, line))
+        more = b - a + 1 - FIND_BLOCK_LINES
+        if more > 0:
+            b = a + FIND_BLOCK_LINES - 1
+        out = [self.src_line(path, n, text[n - 1], n == line, b > a) for n in range(a, b + 1)]
+        if more > 0:
+            out.append(f'       ... {more} more lines, to {b + more}')
+        size = sum(len(x) + 1 for x in out)
+        if size > budget[0]:
+            return ''
+        budget[0] -= size
+        return '\n'.join(out)
+
+    def type_outline(self, fqn, path, budget):
+        """A type's members, one source line each, and its direct subtypes."""
+        _, rows, _ = self.db.query(
+            'MATCH (t:Type {fqn:$f})-[:DECLARES]->(m) WHERE (m:Method OR m:Field) '
+            'AND m.path = $p AND m.startLine IS NOT NULL '
+            'RETURN DISTINCT m.startLine ORDER BY m.startLine', {'f': fqn, 'p': path})
+        out = []
+        text, _ = self.read_source(path, 1)
+        if rows and text is not None:
+            out.append(f'Members ({len(rows)}):')
+            for (n,) in rows[:FIND_MEMBERS]:
+                if n is None or n > len(text):
+                    continue
+                k = decl_line(text, n)
+                out.append(self.src_line(path, k, text[k - 1].rstrip(), True, False))
+            if len(rows) > FIND_MEMBERS:
+                out.append(f'       ... {len(rows) - FIND_MEMBERS} more members')
+        _, subs, _ = self.db.query(
+            'MATCH (s:Type)-[:EXTENDS|IMPLEMENTS]->(t:Type {fqn:$f}) '
+            'RETURN s.fqn ORDER BY coalesce(s.isTest, false), s.fqn', {'f': fqn})
+        if subs:
+            names = ', '.join(x[0] for x in subs[:10])
+            out.append(f'Direct subtypes ({len(subs)}): {names}'
+                       + (', ...' if len(subs) > 10 else '')
+                       + (' (all: codegraph hierarchy)' if self.cli else ' (all: `hierarchy`)'))
+        size = sum(len(x) + 1 for x in out)
+        if size > budget[0]:
+            return ''
+        budget[0] -= size
+        return '\n'.join(out)
 
     def _endpoints(self, sym):
         """A method (each of its overloads, or the one the symbol names), or every method
@@ -1706,10 +1853,9 @@ class Tools:
             mode = parse_context(a.get('context'))
         except ValueError as e:
             return str(e)
-        style = str(a.get('lines') or '').strip().lower()
-        if style not in ('', 'numbered', 'grep'):
-            return f'lines: {style!r} is not one of numbered, grep'
-        self.grep_lines = style == 'grep' if style else self.grep_default
+        err = self.set_output(a)
+        if err:
+            return err
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
         recv, inherited = (a.get('receiver') or '').strip(), ''
         if err and err.startswith('No symbol') and '.' in sym \

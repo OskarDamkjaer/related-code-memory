@@ -2,12 +2,13 @@
 """Bug fixes that need exploring, on a built and indexed neo4j, with `codegraph` in the shell.
 
 Each task is a real neo4j fix, reverted in the checkout, given to the agent as an issue
-(symptoms, not the place). One headless agent per run, with `codegraph` on PATH and the
-section `codegraph install --cli` writes as --append-system-prompt. Scored by the fix's own
+(symptoms, not the place). One headless agent per run, with `codegraph` on PATH and an
+instruction as --append-system-prompt: `cli` the section `install --cli` wrote until
+2026-12-08, `usage` the one line it writes since. Scored by the fix's own
 tests (HIDDEN/TASK.patch), applied after the run. What we read is the transcript: where the
 agent greps, and which sequences of graph calls one query could have answered.
 
-    bugfix_trial.py run REPO OUT TASK [TASK ...]     [--model sonnet] [--arm cli|baseline]
+    bugfix_trial.py run REPO OUT TASK [TASK ...]     [--model sonnet] [--arm cli|usage|baseline] [--runs N]
     bugfix_trial.py log OUT/TASK/ARM                 the tool calls of one run, in order
 
 REPO must be built (`mvn install -DskipTests`) and indexed; it is reset between runs, so
@@ -116,7 +117,10 @@ TASKS['T2b'] = dict(TASKS['T2'], prompt=(
     'data fails early with a memory limit error. Find why paths are under-counted and fix '
     'it, so that a path is estimated with its nodes and relationships however the runtime '
     'builds it. Building paths is a hot path; keep it cheap. ' + MVN))
-ARMS = {'cli': True, 'baseline': False}
+# arm -> instruction given with --append-system-prompt (None: no graph on PATH)
+ARMS = {'cli': cli.STEER_CLI_SECTION,     # the section `install --cli` wrote until 2026-12-08
+        'usage': cli.STEER_CLI,           # one line that points to `codegraph --usage`
+        'baseline': None}
 
 
 def sh(cmd, cwd, env=None, **kw):
@@ -201,9 +205,9 @@ def steps(transcript):
     return rows, cost, turns
 
 
-def run(repo, out, task, arm, model, hidden):
+def run(repo, out, task, arm, model, hidden, n=None):
     reset(repo)
-    d = os.path.join(out, task, arm)
+    d = os.path.join(out, task, arm, f'run-{n}') if n else os.path.join(out, task, arm)
     os.makedirs(d, exist_ok=True)
     cfg = os.path.join(d, 'mcp.json')
     with open(cfg, 'w') as f:
@@ -214,7 +218,7 @@ def run(repo, out, task, arm, model, hidden):
            '--allowedTools', 'Read,Grep,Glob,Bash,Edit,Write',
            '--disallowedTools', 'Agent,Task,WebSearch,WebFetch,Skill,TodoWrite,NotebookEdit']
     if ARMS[arm]:
-        cmd += ['--append-system-prompt', cli.STEER_CLI]
+        cmd += ['--append-system-prompt', ARMS[arm]]
     env = dict(os.environ)
     env.pop('CLAUDE_PROJECT_DIR', None)
     path = [x for x in env.get('PATH', '').split(os.pathsep) if os.path.realpath(x) != BIN]
@@ -261,6 +265,7 @@ def main():
     ap.add_argument('args', nargs='+')
     ap.add_argument('--model', default='sonnet')
     ap.add_argument('--arm', default='cli', choices=list(ARMS))
+    ap.add_argument('--runs', type=int, default=1)
     a = ap.parse_args()
     if a.cmd == 'log':
         d = a.args[0]
@@ -272,7 +277,8 @@ def main():
     repo, out, tasks = os.path.abspath(a.args[0]), os.path.abspath(a.args[1]), a.args[2:]
     hidden = os.environ.get('HIDDEN', os.path.join(os.path.dirname(repo), 'hidden'))
     for t in tasks:
-        run(repo, out, t, a.arm, a.model, hidden)
+        for n in range(1, a.runs + 1):
+            run(repo, out, t, a.arm, a.model, hidden, n if a.runs > 1 else None)
 
 
 if __name__ == '__main__':

@@ -71,7 +71,7 @@ ARMS = {
     'mcp-line': (True, False, LINE_MCP),
     'cli-line': (False, True, LINE_CLI),
     'mcp-block': (True, False, cli.STEER),
-    'cli-block': (False, True, cli.STEER_CLI),
+    'cli-block': (False, True, cli.STEER_CLI_SECTION),
     'mcp-when': (True, False, WHEN_MCP),
     'cli-when': (False, True, WHEN_CLI),
     # source lines as `grep -n` prints them (CODEGRAPH_LINES=grep), and the sentence says so
