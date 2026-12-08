@@ -205,9 +205,6 @@ two passes left:
 - **Anonymous subclasses in code without class files**: where they are
   created and what they override comes from class files only. A Kotlin
   `object : T` in an unbuilt module is not found.
-- **Anonymous overrides written at type level** (a Scala `implicit val x =
-  new Foldable { }` belongs to the type or the field): `usages` lists
-  them, `path` does not continue from them, since it walks methods.
 - **Specialized Scala methods** show as "N overloads share this node" on
   cats (`gt(int, int)`, `gt(long, long)`, ...). Noise in the answer; the
   edges are right. First step: fold `$mc..$sp` variants into the generic

@@ -2988,8 +2988,16 @@ traceback and a clean smoke run.
   type, and that class has a method nothing in the repository calls. How
   often that rule is wrong has not been looked at; it is tried only when
   calls give no chain.
-- The smoke run got slower with the extra step in `path`: okhttp 11 s to
-  15 s, coroutines 14 s to 18 s for the 398 calls.
+- An anonymous class written at type level (a Scala `implicit val x = new
+  Align { }` belongs to the type or the field, not to a method): the edge
+  carries the first and last line of each override, and `path` goes on
+  with the calls of that type or field that are on those lines. On cats,
+  `Align.padZip` to `Ior.right` is found through the instance in
+  `OptionInstances`. Checked on that one chain.
+- Speed of the tools is unchanged within what one run shows: the 398
+  smoke calls on Gatling took 16 s with the tool code from before these
+  changes and 17 s after, run one after the other. (An earlier 11 s was
+  measured when the machine was doing nothing else.)
 
 ## Staleness and refresh
 

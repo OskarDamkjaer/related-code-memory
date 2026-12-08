@@ -161,7 +161,9 @@ nodes; the list comes from the class files (`CREATES` with
 `strategy: 'anonymous'`). A method that an anonymous class overrides has
 an `OVERRIDES_IN_ANONYMOUS` edge from the member the class is written in;
 `usages` on the method lists those places after the named overriders, and
-`path` steps from a call to the method into that member.
+`path` steps from a call to the method into that member. Where the member
+is a type or a field, it goes on with the calls on the lines of the
+override only.
 
 `path` follows calls and overrides. When they give no chain it tries once
 more with hand-offs: a method creates an object of a class that extends a

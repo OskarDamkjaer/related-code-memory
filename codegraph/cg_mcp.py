@@ -86,7 +86,8 @@ Relationships
         runtime" is a path over -[:INVOKES|OVERRIDDEN_BY]->
   (:Method|:Field|:Type)-[:OVERRIDES_IN_ANONYMOUS {line}]->(:Method)   an anonymous class
         (`new T() { ... }`, no node) written in the source member overrides the method; its
-        code and calls are on that member. From class files only.
+        code and calls are on that member. `ranges` holds first and last line of each such
+        override, flat. From class files only.
   (:Method|:Type)-[:INVOKES {line, confidence, strategy}]->(:Method)
         The caller is a :Type for code outside any method: field initializers, static blocks and the
         whole body of a Scala class or object. Do not write (c:Method)-[:INVOKES]-> unless you mean to
@@ -1248,6 +1249,15 @@ class Tools:
         # an anonymous class is no node; its code is in the member it is written in
         anon = ('MATCH (a:Method)<-[r:OVERRIDES_IN_ANONYMOUS]-(b:Method) WHERE a.sig IN $f ' + tf +
                 'RETURN a.sig, "ANON", b.sig, b.path AS at, min(r.line), b.path, b.startLine')
+        # written at type level (a Scala `implicit val x = new Foldable { }` belongs to the
+        # type or the field): go on with what that type or field calls
+        anon_t = ('MATCH (a:Method)<-[r:OVERRIDES_IN_ANONYMOUS]-(c) WHERE a.sig IN $f '
+                  'AND NOT c:Method MATCH (c)-[i:INVOKES]->(b:Method) '
+                  'WHERE any(l IN coalesce(i.lines, [i.line]) WHERE any(k IN '
+                  'range(0, size(r.ranges) / 2 - 1) WHERE l >= r.ranges[2 * k] '
+                  'AND l <= r.ranges[2 * k + 1])) ' + tf +
+                  'RETURN a.sig, "ANONT " + c.fqn, b.sig, c.path AS at, min(r.line), b.path, '
+                  'b.startLine')
         # a hand-off: the method creates an object of a class that extends a library type,
         # and a method of that class that nothing in the repository calls (Runnable.run
         # given to an executor). An assumption, tried only when calls alone find no chain.
@@ -1257,6 +1267,13 @@ class Tools:
                    'AND NOT EXISTS { ()-[:INVOKES]->(b) } AND NOT EXISTS { (b)-[:OVERRIDES]->() } '
                    'RETURN a.sig, "HANDOFF", b.sig, a.path, min(r.line), b.path, b.startLine')
 
+        # the methods some anonymous class overrides: few, read once per graph
+        key = self.meta().get('indexed_at')
+        if getattr(self, '_anon_targets', (0,))[0] != key:
+            _, rows, _ = self.db.query(
+                'MATCH ()-[:OVERRIDES_IN_ANONYMOUS]->(a:Method) RETURN DISTINCT a.sig')
+            self._anon_targets = (key, {r[0] for r in rows})
+        anon_targets = self._anon_targets[1]
         hit = next((f for f in src if f in dst), None)
         prev, where, frontier, d = {f: None for f in src}, dict(src), list(src), 0
 
@@ -1279,7 +1296,10 @@ class Tools:
             nonlocal frontier, d
             while hit is None and frontier and d < depth and len(prev) < 200000:
                 d += 1
-                frontier = expand(step, frontier) + expand(anon, frontier)
+                over = [f for f in frontier if f in anon_targets]
+                frontier = expand(step, frontier)
+                if over:
+                    frontier += expand(anon, over) + expand(anon_t, over)
 
         search()
         for _ in range(3):
@@ -1326,7 +1346,7 @@ class Tools:
             chain.append((afqn, typ, apath, line, cur))
             cur = afqn
         chain.reverse()
-        calls = sum(1 for c in chain if c[1] == 'INVOKES')
+        calls = sum(1 for c in chain if c[1] == 'INVOKES' or c[1].startswith('ANONT '))
         hands = sum(1 for c in chain if c[1] == 'HANDOFF')
         over = len(chain) - calls - hands
         out = [head, '', f'Shortest chain: {calls} call(s)'
@@ -1351,6 +1371,11 @@ class Tools:
                 out.append(f'  is overridden in an anonymous class written in {bfqn}'
                            + (f'  at {apath}:{line}' if apath and line else '')
                            + '  (the call above may land there at run time)')
+            elif typ.startswith('ANONT '):
+                out.append(f'  is overridden in an anonymous class written in {typ[6:]}'
+                           + (f'  at {apath}:{line}' if apath and line else '')
+                           + '  (the call above may land there at run time)')
+                out.append(f'  which calls {bfqn}')
             else:
                 out.append(f'  is overridden by {bfqn}  {self.at(*where.get(bfqn, (None, None)))}'
                            '  (the call above may land here at run time)')

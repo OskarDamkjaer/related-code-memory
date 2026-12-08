@@ -1536,6 +1536,16 @@ def merge(ex, classes):
                                     st['bytecode_overrides_in_anonymous'] += 1
                                 if ln:
                                     q.setdefault('_lines', set()).add(ln)
+                                    # the lines of the override, its lambdas included: which
+                                    # of the member's calls are made from it
+                                    body = [m for m in own if 'ACC_BRIDGE' not in m['flags']] + [
+                                        m for k2, ms2 in c['methods'].items() for m in ms2
+                                        if k2.startswith((f'$anonfun${name}$', f'lambda${name}$'))]
+                                    ls_ = [l for m in body for l in
+                                           [m.get('line')] + [x[1] for x in m['calls']]
+                                           + [x[2] for x in m['fields']] if l]
+                                    q.setdefault('_ranges', {})[ln] = max(
+                                        q.get('_ranges', {}).get(ln, 0), max(ls_))
                             else:
                                 put('OVERRIDES', mine, theirs)
                         continue
@@ -1735,6 +1745,9 @@ def merge(ex, classes):
         ls = sorted(q.pop('_lines', ()))
         if ls:
             q['lines'] = ls[:200]
+        rg = q.pop('_ranges', None)
+        if rg:
+            q['ranges'] = [x for a_ in sorted(rg)[:200] for x in (min(a_, rg[a_]), rg[a_])]
     dropped = set()
     wrong_supers = set()
     dropped_access = set()
