@@ -3876,13 +3876,50 @@ symbol-mangling-version=v0" cargo build` on ripgrep took 25 s and wrote 33
 files, dependencies included, and the index over them gave the same
 counts within one (1925 confirmed, 227 added). One run.
 
+The whole of Relate that way: `cargo build --workspace` with those flags
+took 2 min 15 s here with the dependencies already downloaded, wrote 305
+`.ll` files (292 after keeping the newest per crate) and a 20 GB target
+directory. The index over them: 12,384 functions, 23,299 calls confirmed,
+1790 added, 790 not in the IR; 120 s in all, against 93 s with two crates.
+One run. So "only the crates that were built" is a matter of running one
+build command, as "only the classes that were compiled" is for JVM code.
+
 So the state is the same as on the JVM side: rust-analyzer alone gives
 what Java from source gives, and with a build's output next to it the
-compiler's direct calls are in the graph. Two differences remain. The IR
-has calls only, where class files also give fields read and written,
-supertypes and overrides (rust-analyzer already has those right). And it
-covers the crates and features that were built, where a JVM build covers
-every compiled class.
+compiler's direct calls are in the graph. What is the same on both sides
+and sometimes read as a Rust gap: a call through a trait object is an
+edge to the trait method, exactly as a call through a Java interface is
+an edge to the interface method (the bytecode says `invokeinterface
+Shape.area`, not which class); `usages`, `path` and `impact` go on to the
+implementations through `OVERRIDES` in both languages. And the build's
+output speaks for what was built: the features that were on for Rust,
+the classes that were compiled for the JVM. Differences that remain: the
+IR has calls only, where class files also give fields read and written,
+supertypes and overrides (rust-analyzer already has those); the IR step
+is optional and `index` does not ask for it; and it is one day old,
+tried on two repositories.
+
+**A change task on Rust.** On copies of Relate: give the trait method
+`PatternStats::label_rows` a second parameter and update every
+implementation and call in the repository, test code included, without
+running cargo. Scored afterwards by `cargo check --all-targets` on the
+three crates that use it. Two runs with the graph (edits in the copy,
+graph of the same commit) and two with grep only.
+
+| | With the graph, run 1 and 2 | With grep, run 1 and 2 |
+| --- | --- | --- |
+| `cargo check`, errors | 0 and 0 | 0 and 0 |
+| Implementations and calls changed | 21 and 16, both | 21 and 16, both |
+| Files edited | 17, both | 17, both |
+| Tool calls, seconds, tokens | 3, 19 s, 70k and 3, 21 s, 69k | 2, 23 s, 65k and 3, 19 s, 68k |
+
+The four results are the same edit, byte for byte. It is the change-task
+version of question 1 (a method with a unique name), so it shows that an
+agent can finish a Rust change with the graph and that the build accepts
+it, not that the graph helps; the JVM change tasks ended the same way
+("What helps: the agent evaluation"). A change where the name is common
+or the callers are implicit is the one that could separate the arms and
+was not tried.
 
 **Scala, measured in the same session** for the third leg of the
 comparison: scala-parser-combinators at tag v2.4.0 with the released

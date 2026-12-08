@@ -386,25 +386,24 @@ mostly one run each): the graph is built from
 `rust-analyzer scip`, every tool answers on it, and it has most of the
 direct calls the compiler emits. Open, in the order it would matter:
 
-- **No question separates the arms on correctness.** Six question shapes
-  on Relate and five on commons-compress, two runs each for most (FINDINGS,
-  "Rust and Java measured the same way"): all right with and without the
-  graph, including call closures of 24, 29 and 127 functions. The graph
-  is cheaper on closures since `impact --all`. First step: a change task
-  scored by `cargo check` and the tests, where a missed caller breaks
-  the build.
+- **No question or task separates the arms.** Six question shapes on
+  Relate, five on commons-compress and one change task on Relate, two runs
+  each for most (FINDINGS, "Rust and Java measured the same way" and the
+  section after it): all right with and without the graph. The graph is
+  cheaper on closures since `impact --all`. First step: a change where
+  the callers are not found by name, such as changing what
+  `From<io::Error> for Error` does for one call path, scored by the tests.
 - **A variable-length match over `INVOKES` does not finish on Relate.**
   `MATCH (c)-[:INVOKES*1..15]->(t)` ran for minutes; agents reach for it.
   First step: see whether Relate has a reachability form that does not
   enumerate paths, and put it in the `query` tool's description.
 - **The LLVM IR step is manual.** `index` reads `.ll` files when a build
-  wrote them (FINDINGS, "Rust: the build's calls merged into the graph")
-  but does not ask for the build. `RUSTFLAGS="--emit=llvm-ir -C
-  symbol-mangling-version=v0" cargo build` writes them for a whole
-  workspace (25 s on ripgrep, one run; not tried on Relate, where it is a
-  full rebuild with other flags than the normal build). First step: time
-  it on Relate, then decide whether setup should offer it the way it
-  offers a build command for JVM code.
+  wrote them but does not ask for the build. One `cargo build` with
+  `RUSTFLAGS` covers a workspace (2 min 15 s and 20 GB on Relate, FINDINGS,
+  "Rust: the build's calls merged into the graph"). First step: have
+  setup offer that command the way it offers a build command for JVM
+  code, with its own target directory so the normal build is not
+  invalidated.
 - **Edges to one of several functions of the same name.** The merge adds
   an edge to the first node of a fqn; 33 pairs on Relate went to the wrong
   cfg variant or impl. First step: pick by the impl's trait and type text,

@@ -63,8 +63,8 @@ FINDINGS says how many.
   (FINDINGS, "Rust and Java measured the same way"). Where a debug build
   has written its LLVM IR, the index takes the compiler's calls from it,
   as it takes them from class files for JVM code (FINDINGS, "Rust: the
-  build's calls merged into the graph"). No agent has used it on a change
-  task.
+  build's calls merged into the graph"). One change task was done on it
+  by agents, with and without the graph, with the same result.
 
 ## Where it is weak
 
