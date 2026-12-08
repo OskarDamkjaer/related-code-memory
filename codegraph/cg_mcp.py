@@ -884,8 +884,10 @@ class Tools:
         if not st['stale']:
             return '\n\n'.join(x for x in (src_only, failed) if x)
         run = self.running()
-        if not run and (self.auto == 'always' or (self.auto == 'commit'
-                                                  and st['head'] != st['commit'])):
+        # a command is a new process each time: it must not start the same failing
+        # rebuild on every call
+        if not run and not (self.cli and failed) and (
+                self.auto == 'always' or (self.auto == 'commit' and st['head'] != st['commit'])):
             last = (self.meta().get('timings') or {}).get('total_s') or 60
             if time.time() - self._last_auto > max(60, 3 * last):
                 self._last_auto = time.time()

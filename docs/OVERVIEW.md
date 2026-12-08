@@ -15,9 +15,10 @@ Original goals: [VISION.md](VISION.md). How to use it:
 One command builds a JVM repository and indexes it into a Relate store:
 types, methods, calls, inheritance, field access and module dependencies,
 parsed from source and then replaced by what the compiler wrote into the
-class files, joined with git history. A second command gives a coding
-agent an MCP server on that graph: read-only Cypher plus a few shortcut
-tools. A person can use the same graph at the same time, through a shell
+class files, joined with git history. A coding agent asks that graph
+from its shell: a few commands (`codegraph usages` and others) and
+read-only Cypher. The same tools are an MCP server for an agent without a
+shell. A person can use the same graph at the same time, through a shell
 or Neo4j Browser.
 
 ## The stance for trials

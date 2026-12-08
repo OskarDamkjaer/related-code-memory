@@ -30,14 +30,14 @@ in order, one at a time.
   Then go on. Stop only where a step says "ask".
 - Keep state in `<their repo>/.codegraph/onboarding-state.md` once that
   directory exists (it ignores itself in git): the step reached, the paths,
-  the build command, their test task, and every problem you hit. Step 5
-  ends with a restart of the agent; the state file is how you resume. When
-  asked to "continue the codegraph onboarding", read it first.
+  the build command, their test task, and every problem you hit. If the
+  session ends before the guide does, the state file is how you resume.
+  When asked to "continue the codegraph onboarding", read it first.
 - Write problems down as they happen, with the command and the message.
   Step 8 hands them back. This guide has not been run on a clean machine
   yet, so expect some.
 - The person may be running any coding agent. Where this guide names
-  something of Claude Code (`.mcp.json`, `~/.claude/CLAUDE.md`,
+  something of Claude Code (`~/.claude/CLAUDE.md`,
   `~/.claude/projects/`, subagents), use the equivalent of the agent you
   are, and tell the person which file or feature you used instead. If your
   agent has no equivalent, say so and write it down as a problem.
@@ -52,9 +52,9 @@ Tell them this, briefly, in your own words. Do not paste the section.
 
 **What it is.** codegraph turns a JVM repository into a graph: types,
 methods, calls, inheritance, field access, module dependencies and git
-history. It is stored in Relate. The agent queries it over MCP with eight
-tools (`find`, `usages`, `hierarchy`, `path`, `impact`, `schema`, `cypher`,
-`refresh`); a person can query the same graph with Cypher.
+history. It is stored in Relate. The agent asks it from its shell with a
+few commands (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`,
+`query`); a person can query the same graph with Cypher.
 
 **What it is for.** Questions that take grep several steps: who calls this
 through overrides, what implements this interface, can this method reach
@@ -227,33 +227,31 @@ off, stop and show both numbers.
 
 ## Step 5/8: Connect the agent
 
+There is nothing to register and nothing to restart: the agent runs
+`codegraph` in its shell, inside their repository. Check that it works
+from your own shell, the way a later session will use it:
+
 ```bash
-codegraph install --no-instructions
+codegraph help
+codegraph query "MATCH (t:Type) WHERE NOT t:External RETURN t.fqn LIMIT 3"
 ```
 
-This writes `.mcp.json` into their repository, which is what makes Claude
-Code start the codegraph MCP server. `--no-instructions` leaves their
-CLAUDE.md alone; the instruction is handled in step 7.
+Take one of the types it prints and run:
 
-If you are another agent: register an MCP server over stdio in your own
-configuration instead, command `codegraph`, arguments
-`["mcp", "<repository path>"]`, and skip the `.mcp.json` checks below.
+```bash
+codegraph usages <that type>
+```
 
-Check `git status --short`. If `.mcp.json` shows as untracked, offer to add
-it to `.git/info/exclude` so it stays out of their commits. If it shows as
-modified (the repository already tracks one), tell them, and let them
-decide whether to keep the change local.
+The answer should list what uses the type, with files and lines. Open one
+of the files and check that the line is there. If the first call ends
+with a `[cold start]` note, that is the graph server starting; it stops by
+itself when idle. If a command prints `[no index]`, you are not in the
+repository that step 4 indexed. If `codegraph` is not found, step 3 did
+not put it on the PATH of the shell your agent uses: fix that, and write
+it down as a problem.
 
-The running agent does not have the new server yet. Write the state file,
-then tell them:
-
-> Restart your agent in this repository, approve the `codegraph` MCP server
-> when asked, and say: "continue the codegraph onboarding".
-
-After the restart: read the state file, then call the `schema` tool once.
-Some agents load MCP tools on demand; look the codegraph tools up with
-your tool search first. If you have no codegraph tools, the server did not start: check `.mcp.json`,
-run `codegraph mcp` by hand to see its error, and report.
+Nothing is written into their repository by this step. The instruction
+that makes the agent use the commands is step 7.
 
 ## Step 6/8: Verify with a real task
 
@@ -269,7 +267,7 @@ have none, propose two from their code. Prefer a task where grep is
 noisy, because that is where the graph can show a difference: a method
 whose name many unrelated types also declare (`close`, `get`, `apply`),
 or one overridden in a hierarchy. A method with a unique name is solved
-by one grep, with or without the graph. The `cypher` tool can list
+by one grep, with or without the graph. `codegraph query "..."` can list
 candidates, methods with 10 to 50 callers whose name is declared in
 several other types:
 
@@ -281,7 +279,8 @@ WITH m, same_name, count(DISTINCT c) AS callers WHERE callers >= 10 AND callers 
 RETURN m.fqn, callers, same_name ORDER BY same_name DESC LIMIT 40
 ```
 
-If nothing comes back, drop the `same_name` condition. Confirm a pick with `usages` before proposing it.
+If nothing comes back, drop the `same_name` condition. Confirm a pick with
+`codegraph usages` before proposing it.
 
 **Set up.** Note the current branch and commit as the base. Note the line
 count of `.codegraph/usage.jsonl` now. It is not zero: your own calls so
@@ -294,7 +293,10 @@ subagent (or the equivalent in your agent: a second session or a headless
 run; if there is none, do the run yourself and say so) with the task, word
 for word as they gave it, plus this line:
 
-> Prefer using codegraph over grep, awk, etc for code exploration.
+> Before changing a signature, or when you need the callers of something,
+> run `codegraph usages Type.member` in the shell instead of grep. It
+> returns every call site with file, line and source. `codegraph help`
+> lists the other commands.
 
 For a change, tell it to commit on the branch when done. When it returns,
 note where its transcript is (for step 8), and note its tool calls, tokens and time, and the new line count of
@@ -306,19 +308,17 @@ again, so the class files match the base.
 
 **Run B, without.** For a change: `git worktree add` a second checkout
 outside the repository on a new branch `codegraph-trial/baseline` from the
-same base. It has no `.mcp.json` and no graph. Start a second subagent in
-that directory, with the same task text and this line instead:
+same base. It has no graph: `.codegraph/` is not part of a worktree, so
+`codegraph` answers `[no index]` there. Start a second subagent in that
+directory, with the same task text and this line instead:
 
-> Do not use the codegraph MCP tools or the `codegraph` command.
+> Do not use the `codegraph` command.
 
 Do not tell it what run A found or changed. When it returns, note the same
 numbers and its transcript, and check that `usage.jsonl` did not grow during run B. If it
 grew, say so: the comparison is then not clean.
 
-If your agent can start a subagent with a restricted tool list, or a
-headless run without MCP servers (Claude Code: `claude -p` with
-`--strict-mcp-config`), use that for run B instead of the instruction. A
-headless run needs a permission mode that lets it edit and run the build
+If you use a headless run for either (Claude Code: `claude -p`), it needs a permission mode that lets it edit and run the build
 without prompts: ask the person which one they accept, do not pick one
 for them. For a question instead of a change,
 skip the branches and keep both answers as text.
@@ -339,8 +339,10 @@ skip the branches and keep both answers as text.
   file one run changed and the other did not, and say which is right.
 - For a question: list what one answer has and the other lacks, and check
   each difference in the code.
-- If run A made no codegraph calls, say so first. Then the server works
+- If run A made no codegraph calls, say so first. Then the commands work
   but the instruction did not take, and that is the finding.
+- If run A ran `codegraph` and a grep for the same thing, say which of the
+  two its edit followed, as far as the transcript shows.
 - Any `[stale graph]` or `[source only]` notes run A saw.
 - Say that this is one run of one task. It shows that the installation
   works and what the two ways look like on their code. It does not show
@@ -358,32 +360,33 @@ git worktree remove <path> && git branch -D codegraph-trial/graph codegraph-tria
 ## Step 7/8: The personal note
 
 Tell them this plainly: without an instruction of their own, the agent
-mostly will not use codegraph. The MCP server describes itself to the
-agent, but that has not been enough: it keeps to grep and file reads. In a small trial, the line
-below made the agent use the graph on some tasks; when the line did not
-reach the agent, it mostly did not.
+will not use codegraph. It keeps to grep and file reads. In a small trial
+a general line ("prefer codegraph over grep") did close to nothing, and a
+sentence that says when to run which command made the agent run it every
+time, usually together with a grep
+([docs/FINDINGS.md](docs/FINDINGS.md), "The tools as shell commands,
+against MCP").
 
-The line:
+The note:
 
 ```
-Prefer using codegraph over grep, awk, etc for code exploration.
+In repositories that have a .codegraph directory: before changing a
+signature, or when you need the callers, implementations or users of
+something, run `codegraph usages Type.member` in the shell instead of
+grep. It returns every call site with file, line and source.
+`codegraph help` lists the other commands.
 ```
 
 It goes into their personal agent instructions, not into the repository,
 so it does not land in a commit their team did not ask for. For Claude
 Code that is `~/.claude/CLAUDE.md`; for another agent, its user-level
-instruction file (for example a global `AGENTS.md` or rules file). Worded
-so it only applies where the tool is there:
+instruction file (for example a global `AGENTS.md` or rules file). The
+first words make it apply only where there is a graph.
 
-```
-In repositories that have a codegraph MCP server: prefer using codegraph
-over grep, awk, etc for code exploration.
-```
-
-Show the file and the line, and ask before you write it. If they would
-rather have it per repository and shared with the team,
-`codegraph install` (without `--no-instructions`) writes a longer "Code
-graph" section into the repository's CLAUDE.md.
+Show the file and the note, and ask before you write it. If they would
+rather have it per repository and shared with the team, `codegraph
+install` writes a longer "Code graph" section into the repository's
+CLAUDE.md.
 
 **Check that it is seen.** This has failed before: the line was in a
 CLAUDE.md that the agent process never loaded. Ask them to open a new
@@ -391,11 +394,9 @@ agent session in the repository and ask:
 
 > What do your instructions say about codegraph?
 
-The session will also mention the MCP server's own description of
-itself; that does not count. If it does not quote their line ("prefer
-using codegraph over grep, awk, etc"), the note is in the wrong place for
-their setup. Find out where their agent reads instructions from before
-going on.
+If it does not quote their note ("run `codegraph usages` ... instead of
+grep"), the note is in the wrong place for their setup. Find out where
+their agent reads instructions from before going on.
 
 ## Step 8/8: Judge it
 
@@ -444,7 +445,8 @@ from the tool calls the two runs reported.
   `codegraph refresh` rebuilds now. `codegraph stats` summarises the call
   log: calls, errors, stale answers and time per tool. The log holds tool
   names, times and sizes only, no arguments and no answers.
-- To remove it from a repository: delete `.codegraph/` and `.mcp.json`.
+- To remove it from a repository: delete `.codegraph/`, and the "Code
+  graph" section in CLAUDE.md if `codegraph install` wrote one.
 
 **Close.** The last message, in this order:
 

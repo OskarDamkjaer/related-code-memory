@@ -100,7 +100,7 @@ def run(repo, work, sha, setup):
     if setup in ('graph', 'hook'):
         if not os.path.isdir(os.path.join(wt, '.codegraph', 'graph')):
             sh(CODEGRAPH, 'index', '--no-bytecode', wt)
-            sh(CODEGRAPH, 'install', wt, *(['--hook'] if setup == 'hook' else []))
+            sh(CODEGRAPH, 'install', '--mcp', wt, *(['--hook'] if setup == 'hook' else []))
         with open(os.path.join(wt, '.mcp.json')) as f:
             cfg = json.load(f)
         cfg['mcpServers']['codegraph']['args'] = ['mcp', wt]

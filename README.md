@@ -9,8 +9,9 @@
 codegraph turns a JVM repository (Java, with Kotlin and Scala as far as
 they compile) into a graph of types, methods, calls, inheritance and field
 access, joined with its git history, and stores it in
-[Relate](https://github.com/relatedb/relate). A coding agent queries that
-graph over MCP, and a person can query the same graph with Cypher.
+[Relate](https://github.com/relatedb/relate). A coding agent asks that
+graph from its shell (`codegraph usages Type.member`), and a person can
+query the same graph with Cypher.
 
 It is for questions that take grep several steps: call chains through
 overrides, type hierarchies, what reaches a JDK method, what a diff
@@ -28,8 +29,10 @@ affects, what changes together.
   repository.
 - **It helps on exploration, not on routine edits.** Where one grep
   answers the question, agents do as well without it.
-- **Agents do not use it unless told to.** One line in the agent's
-  instructions is needed; see [ONBOARDING.md](ONBOARDING.md), step 7.
+- **Agents do not use it unless told to.** A sentence in the agent's
+  instructions that says when to run which command is needed; see
+  [ONBOARDING.md](ONBOARDING.md), step 7. Told so, they run it, usually
+  next to a grep.
 - **Partly covered:** dependency injection and reflection, where the code
   names the class or member in an annotation or as a constant; what it
   half-names is listed as a guess. Maven is
@@ -79,13 +82,12 @@ codegraph install
 ```
 
 `index --build CMD` runs your build, then indexes; later refreshes build
-first too. `install` writes `.mcp.json`, so that Claude Code starts the MCP
-server, and a "Code graph" section into CLAUDE.md. For another agent,
-register an MCP server with command `codegraph` and arguments
-`["mcp", "/path/to/repo"]`. The graph is in `.codegraph/`, which ignores
-itself in git.
+first too. `install` writes a "Code graph" section into CLAUDE.md that
+tells the agent which `codegraph` command to run when. Any agent with a
+shell can use it; nothing has to be restarted. The graph is in
+`.codegraph/`, which ignores itself in git.
 
-**Ask.** Restart the agent in the repository and ask something like:
+**Ask.** In the repository, ask the agent something like:
 
 - "Which classes implement `StorageEngine`, directly or through a
   superclass, and in which modules?"
@@ -94,16 +96,22 @@ itself in git.
 
 ## What the agent gets
 
-| Tool | For |
+Shell commands, run inside the repository:
+
+| Command | For |
 | --- | --- |
-| `schema` | labels, relationships, example queries (call once) |
-| `cypher` | any read-only Cypher statement |
-| `find` | locate a type/method/field by name, `Type.member`, fqn or free text |
-| `usages` | callers / implementors / dependents / readers+writers of a symbol; call sites with their source (`context`) |
-| `hierarchy` | all supertypes and subtypes of a type |
-| `path` | the shortest call chain from one method or type to another, following overrides |
-| `impact` | what the current diff reaches: changed members, callers, tests to run, modules |
-| `refresh` | rebuild the graph in the background after edits |
+| `codegraph usages SYMBOL [line\|statement\|block\|method]` | callers / implementors / dependents / readers+writers of a symbol; the declaration and each call site with its source |
+| `codegraph find NAME` | locate a type/method/field by name, `Type.member`, fqn or free text |
+| `codegraph hierarchy TYPE` | all supertypes and subtypes of a type |
+| `codegraph path FROM TO` | the shortest call chain from one method or type to another, following overrides |
+| `codegraph impact [SYMBOL]` | what the current diff reaches: changed members, callers, tests to run, modules |
+| `codegraph query ["MATCH ..."]` | any read-only Cypher statement; without one, the schema |
+| `codegraph refresh` | rebuild the graph after edits |
+| `codegraph help [COMMAND]` | the commands, or the options of one |
+
+The first command starts a graph server in the background and later ones
+answer from it; it stops by itself when idle. The same tools are also an
+MCP server (`codegraph install --mcp`), for an agent without a shell.
 
 ## What you get
 
@@ -111,6 +119,7 @@ The same graph, at the same time as the agent. Everything opens it
 read-only.
 
 ```bash
+codegraph usages StorageEngine
 codegraph query "MATCH (t:Type {name:'StorageEngine'})<-[:IMPLEMENTS|EXTENDS]-+(i) RETURN i.fqn, i.artifact"
 codegraph shell        # interactive Cypher
 codegraph serve        # Bolt and HTTP, for Neo4j Browser
@@ -127,7 +136,7 @@ limits are in [docs/REFERENCE.md](docs/REFERENCE.md).
 
 | Where | What |
 | --- | --- |
-| `codegraph/` | the tool: CLI, graph export, bytecode reader, MCP server, unit tests |
+| `codegraph/` | the tool: CLI, graph export, bytecode reader, the tools (also as an MCP server), unit tests |
 | `codegraph/eval/` | the evaluation harness and its results |
 | `docs/` | [overview](docs/OVERVIEW.md), [reference](docs/REFERENCE.md), [findings](docs/FINDINGS.md), [open work](docs/TODO.md), [parked ideas](docs/PARKED.md), [original goals](docs/VISION.md), [indexer patches](docs/INDEXER_PATCHES.md), [work log](docs/LOG.md) |
 | `Makefile.cbm`, `src/`, `internal/`, `vendored/`, `tests/` | the indexer (C), built into `build/c/` |

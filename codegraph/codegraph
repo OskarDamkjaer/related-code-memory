@@ -28,8 +28,8 @@ Manage:
   codegraph shell [REPO]        interactive read-only Cypher shell
   codegraph serve [REPO]        Bolt + HTTP for Neo4j Browser / drivers (read-only)
   codegraph check [REPO]        run architecture rules (.codegraph/rules/*.cypher)
-  codegraph install [REPO]      register the MCP server (.mcp.json) and tell the agent to use it (CLAUDE.md);
-                                --cli: no MCP server, the instructions name the commands above
+  codegraph install [REPO]      tell the agent to use the commands above (a section in CLAUDE.md);
+                                --mcp: register the MCP server (.mcp.json) instead
   codegraph status [REPO]       what is indexed, and is it stale
   codegraph stats [REPO]        tool calls so far (MCP and CLI): count, errors, time, answer size
 
@@ -776,8 +776,6 @@ def cmd_tool(cmd, argv):
     db = open_graph(repo, p)
     tools = cg_mcp.Tools(repo, p, db)
     tools.cli = True
-    if 'CODEGRAPH_AUTO_REFRESH' not in os.environ:
-        tools.auto = 'off'       # a one-shot command does not start rebuilds on its own
     text, is_err = cg_mcp.call_tool(tools, p, tool, args, via='cli')
     note = cold_note(db)
     try:
@@ -1005,7 +1003,7 @@ read the files it names or run `codegraph refresh`.
 
 def steer_file(path, text=None):
     """Put the instruction block into a project instruction file, replacing an older one."""
-    block = f'{STEER_BEGIN}\n{text or STEER}{STEER_END}\n'
+    block = f'{STEER_BEGIN}\n{text or STEER_CLI}{STEER_END}\n'
     old = open(path).read() if os.path.exists(path) else ''
     if STEER_BEGIN in old and STEER_END in old:
         new = old[:old.index(STEER_BEGIN)] + block + old[old.index(STEER_END) + len(STEER_END):].lstrip('\n')
@@ -1018,13 +1016,13 @@ def steer_file(path, text=None):
 
 
 def cmd_install(argv):
-    cli = '--cli' in argv
+    cli = '--mcp' not in argv        # the shell commands unless asked for the MCP server
     if '--print-instructions' in argv:
         print(STEER_CLI if cli else STEER, end='')
         return
     no_steer = '--no-instructions' in argv
     hook = '--hook' in argv
-    argv = [x for x in argv if x not in ('--no-instructions', '--hook', '--cli')]
+    argv = [x for x in argv if x not in ('--no-instructions', '--hook', '--cli', '--mcp')]
     repo, _ = split_repo_arg(argv)
     me = os.path.join(HERE, 'codegraph')
     # portable when codegraph is on PATH: no paths of this machine in .mcp.json, and
@@ -1043,7 +1041,8 @@ def cmd_install(argv):
             for f in files or ['CLAUDE.md']:
                 did = steer_file(os.path.join(repo, f), STEER_CLI)
                 print(f'{"wrote" if did else "kept"} the "Code graph" instructions in {f} '
-                      '(the `codegraph` commands, no MCP server).')
+                      '(the `codegraph` commands; --no-instructions to skip, --mcp for '
+                      'the MCP server instead).')
         return
     cfg_path = os.path.join(repo, '.mcp.json')
     cfg = {}
@@ -1067,7 +1066,7 @@ def cmd_install(argv):
         # agents keep to grep and file reads unless the project tells them otherwise
         files = [f for f in ('CLAUDE.md', 'AGENTS.md') if os.path.exists(os.path.join(repo, f))]
         for f in files or ['CLAUDE.md']:
-            did = steer_file(os.path.join(repo, f))
+            did = steer_file(os.path.join(repo, f), STEER)
             print(f'{"wrote" if did else "kept"} the "Code graph" instructions in {f} '
                   '(tells the agent to explore through the graph first; --no-instructions to skip).')
 
@@ -1130,10 +1129,11 @@ SUBHELP = {
     'query': ['--raw  run in `relate` itself: every row, its output format. Also with flags of',
               '       `relate`, e.g. --json or --param name=value.'],
     'refresh': ['--if-stale  only rebuild when the graph is stale'],
-    'install': ['--cli                 no .mcp.json; the instructions tell the agent to run `codegraph usages`',
-                '                      and the other commands from its shell',
+    'install': ['--mcp                 write .mcp.json so the agent starts the MCP server, and instructions',
+                '                      that name the MCP tools, instead of the shell commands',
                 '--hook                also write a Claude Code PostToolUse hook into .claude/settings.json',
                 '--no-instructions     do not write the "Code graph" section into CLAUDE.md / AGENTS.md',
+                '                      (without --mcp or --hook there is then nothing to install)',
                 '--print-instructions  print that section and exit'],
     'serve': ['Default ports: Bolt 7687, HTTP 7474. Extra arguments go to `relate serve`.'],
     'check': ['Give rule files as arguments to run only those.'],

@@ -81,24 +81,28 @@ call (`CODEGRAPH_IDLE_MIN`).
 
 ## Installing into a repository
 
-`codegraph install` writes `.mcp.json` and a "Code graph" section in
-CLAUDE.md (and AGENTS.md if there is one). Both show up in `git status`;
-commit them or not.
+`codegraph install` writes a "Code graph" section into CLAUDE.md (and
+AGENTS.md if there is one). The section tells the agent which `codegraph`
+command to run when; the agent runs them in its shell, so `codegraph` has
+to be on the PATH. It shows up in `git status`; commit it or not.
 
 - `--no-instructions` leaves CLAUDE.md alone, `--print-instructions` shows
   the section.
 - `--hook` adds a Claude Code hook that, after an edit changes a method's
   declaration, shows the agent that method's callers and overrides. Off by
   default.
-- With `codegraph` on the PATH, `.mcp.json` holds no paths of your machine,
-  so it works for anyone who has codegraph installed.
-- `--cli` writes no `.mcp.json`. The section in CLAUDE.md then names the
-  shell commands (`codegraph usages` and the others) instead of the MCP
-  tools. `codegraph` has to be on the PATH for that.
+- `--mcp` registers the MCP server instead: it writes `.mcp.json`, and the
+  section names the MCP tools. For an agent without a shell. With
+  `codegraph` on the PATH, `.mcp.json` holds no paths of your machine.
+  Another MCP client: command `codegraph`, arguments
+  `["mcp", "/path/to/repo"]`.
 
-To remove codegraph from a repository, delete `.codegraph/`, the
-`codegraph` entry in `.mcp.json`, and the block between
-`<!-- codegraph:begin -->` and `<!-- codegraph:end -->` in CLAUDE.md.
+Why the shell commands are the default: FINDINGS, "The tools as shell
+commands, against MCP".
+
+To remove codegraph from a repository, delete `.codegraph/`, the block
+between `<!-- codegraph:begin -->` and `<!-- codegraph:end -->` in
+CLAUDE.md, and the `codegraph` entry in `.mcp.json` if there is one.
 
 ## The graph
 
@@ -203,9 +207,10 @@ stats`. The tools' options are flags: `--receiver`, `--path`, `--args`,
   minutes without a call.
 - Without an index the commands print a `[no index]` line that says how to
   build one, and exit with status 3. They do not start an index run.
-- A one-shot command does not start a rebuild by itself; the stale note
-  names `codegraph refresh`. Set `CODEGRAPH_AUTO_REFRESH` to get the MCP
-  server's behaviour.
+- Like the MCP server, a command starts a rebuild in the background when
+  the checkout has moved to another commit (`CODEGRAPH_AUTO_REFRESH`), and
+  answers from the old graph with a note until it is in. It does not start
+  one again after a rebuild that failed; the note then says why it failed.
 - Exit status: 0 for an answer (also "no callers" or "ambiguous, pick one
   of these"), 1 when the tool failed, 2 for wrong arguments, 3 for no index.
 
@@ -304,7 +309,7 @@ All optional.
 | `CODEGRAPH_RELATE` | `relate` on PATH, then `~/.local/bin/relate` | the Relate binary |
 | `CODEGRAPH_INDEXER` | `build/c/codebase-memory-mcp` in this checkout, then PATH | the indexer binary |
 | `CODEGRAPH_HOME` | `<repo>/.codegraph` | where the graph and its metadata live |
-| `CODEGRAPH_AUTO_REFRESH` | `commit` | when the MCP server rebuilds by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
+| `CODEGRAPH_AUTO_REFRESH` | `commit` | when a command or the MCP server starts a rebuild by itself: `commit` (checkout moved), `always` (also uncommitted edits), `off` |
 | `CODEGRAPH_QUERY_MEM_GB` | half of physical memory, at least 4 | memory cap of the graph process behind the MCP server |
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
 | `CODEGRAPH_HOOK_BUDGET_S` | `10` | seconds the post-edit hook (`install --hook`) may take before it names the files it did not check |
