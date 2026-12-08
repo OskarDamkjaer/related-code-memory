@@ -11,6 +11,7 @@ Arms:
   cli-block   `codegraph` on PATH, and the section `codegraph install --cli` writes
   mcp-when    MCP server, and one sentence: before changing a signature, call `usages`
   cli-when    `codegraph` on PATH, and that sentence with `codegraph usages Type.member`
+  cli-grep    cli-when with the answer's source lines shaped like `grep -n` output
 
 The instruction goes in with --append-system-prompt (a nested `claude -p` does not load
 the checkout's CLAUDE.md, FINDINGS "Trial: prefer codegraph").
@@ -73,6 +74,9 @@ ARMS = {
     'cli-block': (False, True, cli.STEER_CLI),
     'mcp-when': (True, False, WHEN_MCP),
     'cli-when': (False, True, WHEN_CLI),
+    # source lines as `grep -n` prints them (CODEGRAPH_LINES=grep), and the sentence says so
+    'cli-grep': (False, True, WHEN_CLI + ' Its source lines are `path:line:text`, as from '
+                 '`grep -n`.', {'CODEGRAPH_LINES': 'grep'}),
 }
 
 
@@ -127,7 +131,8 @@ def calls(transcript):
 
 
 def run(src, out, task, arm, n, model):
-    mcp, on_path, steer = ARMS[arm]
+    mcp, on_path, steer = ARMS[arm][:3]
+    arm_env = ARMS[arm][3] if len(ARMS[arm]) > 3 else {}
     work = os.path.join(out, 'work', arm)
     prepare(src, work)
     d = os.path.join(out, task, arm, f'run-{n}')
@@ -143,7 +148,7 @@ def run(src, out, task, arm, n, model):
            '--disallowedTools', 'Agent,Task,WebSearch,WebFetch,Skill,TodoWrite,NotebookEdit']
     if steer:
         cmd += ['--append-system-prompt', steer]
-    env = dict(os.environ)
+    env = dict(os.environ, **arm_env)
     env.pop('CLAUDE_PROJECT_DIR', None)
     path = [x for x in env.get('PATH', '').split(os.pathsep) if os.path.realpath(x) != BIN]
     env['PATH'] = os.pathsep.join(([BIN] if on_path else []) + path)

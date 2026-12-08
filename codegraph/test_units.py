@@ -308,7 +308,9 @@ def test_cli_commands():
             rc, out, err = run(d, 'query')
             assert rc == 0 and 'INVOKES' in out and 'MATCH' in out, out + err
             rc, out, err = run(d, 'usages', 'p.Nope.nothing')
-            assert rc == 0 and '[cold start]' not in out, out + err     # an answer, not a failure
+            assert rc == 1 and out.startswith('No symbol matches'), out + err    # as grep does
+            rc, out, err = run(d, 'usages', 'p.C.done', 'none')
+            assert rc == 0 and 'p.B.step' in out and '[cold start]' not in out, out + err
             rc, out, _ = run(d, 'start')
             assert rc == 0 and 'already running' in out, out
             rc, out, _ = run(d, 'stop')

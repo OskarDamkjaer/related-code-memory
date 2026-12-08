@@ -828,6 +828,9 @@ class Tools:
         # off | commit (default: rebuild when the checkout moved to another commit) | always
         self.auto = os.environ.get('CODEGRAPH_AUTO_REFRESH', 'commit').lower()
         self.cli = False     # answers go to a shell: name commands, not MCP tools
+        # source lines as `grep -n` prints them (path:line:text, context lines path-line-text),
+        # so that an answer pipes into grep, cut, sed and xargs; trial, off by default
+        self.grep_lines = os.environ.get('CODEGRAPH_LINES', '').lower() == 'grep'
 
     # -- staleness
     def meta(self):
@@ -1467,6 +1470,13 @@ class Tools:
         return '\n'.join(out)
 
 
+    def src_line(self, path, n, text, hit, mark=True):
+        """One line of source in an answer. `hit`: the line the answer is about (a call, a
+        signature); `mark`: there are other lines around it to tell it from."""
+        if self.grep_lines:
+            return f'{path}:{n}:{text}' if hit else f'{path}-{n}-{text}'
+        return f'{">" if hit and mark else " "}{n:5} | {text}'
+
     def declaration_source(self, path, line, budget):
         """The lines that declare a method, with the comment above it: what an agent has to
         see to change the signature, so that it does not have to open the file for it.
@@ -1509,7 +1519,8 @@ class Tools:
         for n in keep:
             if prev is not None and n != prev + 1:
                 out.append(f'       ... lines {prev + 1}-{n - 1} not shown')
-            out.append(f'{">" if n >= line and len(keep) > b - line + 1 else " "}{n:5} | {text[n - 1]}')
+            out.append(self.src_line(path, n, text[n - 1], n >= line,
+                                     len(keep) > b - line + 1))
             prev = n
         size = sum(len(x) + 1 for x in out)
         if size > budget[0]:
@@ -1642,8 +1653,7 @@ class Tools:
                 for n in keep:
                     if prev is not None and n != prev + 1:
                         block.append(f'       ... lines {prev + 1}-{n - 1} not shown')
-                    mark = '>' if n in d['marks'] and marked else ' '
-                    block.append(f'{mark}{n:5} | {text[n - 1]}')
+                    block.append(self.src_line(path, n, text[n - 1], n in d['marks'], marked))
                     prev = n
                 if keep and prev != b:
                     block.append(f'       ... lines {prev + 1}-{b} not shown')
@@ -1659,7 +1669,7 @@ class Tools:
                 at = ','.join(str(x) for x in lines)
                 out.append(f'{head}  {self.at(path, at) if path else ""}'.rstrip())
             else:
-                out.append(f'{head}  {path}')
+                out.append(head if self.grep_lines else f'{head}  {path}')
                 out.extend(block)
             out.extend(notes)
         if bare:

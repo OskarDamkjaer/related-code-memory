@@ -228,7 +228,8 @@ stats`. The tools' options are flags: `--receiver`, `--path`, `--args`,
   answers from the old graph with a note until it is in. It does not start
   one again after a rebuild that failed; the note then says why it failed.
 - Exit status: 0 for an answer (also "no callers" or "ambiguous, pick one
-  of these"), 1 when the tool failed, 2 for wrong arguments, 3 for no index.
+  of these"), 1 when no symbol matched or the tool failed, 2 for wrong
+  arguments, 3 for no index.
 
 ## `usages`: call sites with their source
 

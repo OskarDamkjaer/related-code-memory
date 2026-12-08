@@ -783,7 +783,8 @@ def cmd_tool(cmd, argv):
         sys.stdout.flush()
     except BrokenPipeError:          # `codegraph usages X | head`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    sys.exit(1 if is_err else 0)
+    # like grep: nothing matched is status 1, so `codegraph usages X || ...` works
+    sys.exit(1 if is_err or text.startswith('No symbol matches') else 0)
 
 
 def cmd_start(argv):

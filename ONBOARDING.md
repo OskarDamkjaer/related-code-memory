@@ -250,6 +250,21 @@ repository that step 4 indexed. If `codegraph` is not found, step 3 did
 not put it on the PATH of the shell your agent uses: fix that, and write
 it down as a problem.
 
+**Permission prompts.** An agent that asks before each shell command will
+ask for every `codegraph` call, also when it is joined with a grep in one
+command. Offer to allow the commands that only read: `codegraph usages`,
+`find`, `hierarchy`, `path`, `impact`, `query`, `help`, `status`. Use the
+personal, uncommitted settings of their agent for this repository (Claude
+Code: allow rules for Bash commands with those prefixes in
+`.claude/settings.local.json`). Show the rules and ask before you write
+them. Leave `index`, `refresh` and `install` to ask: they write.
+
+If their agent runs shell commands in a sandbox without network or
+without leave to start background processes, the commands cannot reach
+the graph server, which listens on 127.0.0.1 and is started by the first
+call. Try one command the way a session would run it; if it fails there
+and works in a plain terminal, write it down as a problem and tell them.
+
 Nothing is written into their repository by this step. The instruction
 that makes the agent use the commands is step 7.
 
