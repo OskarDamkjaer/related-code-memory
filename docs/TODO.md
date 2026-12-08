@@ -374,3 +374,26 @@ the agent run a stored shell command. The safe default is no.
 First step: store the command from `install --build-command CMD`, add
 `refresh --build`, and check on the two-module fixture that a plain
 `refresh` and a rebuild after a checkout do not run it.
+
+## 8. Rust with rust-analyzer as the compiler layer
+
+Cost: two or three sessions to a usable graph; low priority next to JVM
+work.
+
+What we know (FINDINGS, "Rust: the source graph against rust-analyzer",
+one run on ripgrep): the indexer's trusted strategies give about half the
+calls with few wrong ones; its name guesses are mostly wrong. `rust-analyzer
+scip` gives resolved references in seconds after `cargo fetch`, including
+derived impls and `?`. It does not give trait relationships; those come
+from symbol strings or the indexer. Grep is weak on Rust for the same
+reasons the graph helps on the JVM: common method names, impls spread over
+files, derives and blanket impls. Open: whether any of that reaches an
+agent's task, and calls on `T: Trait` stop at the trait method, as JVM
+interface calls do.
+
+First step: in `codegraph index`, when there is a `Cargo.toml` and no class
+files, run `rust-analyzer scip`, confirm or replace indexer calls by
+location as the bytecode merge does, and drop the name-guess strategies.
+Then ask two trait-heavy questions on ripgrep (who implements `Sink`, what
+reaches `Searcher::search_reader`) with and without it.
+

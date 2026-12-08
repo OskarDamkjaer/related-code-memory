@@ -3517,6 +3517,57 @@ The indexer only re-reads files that changed, so after the round-three fixes a
 `refresh` kept the old answers. `codegraph index` now notices that the
 indexer binary changed and starts from scratch.
 
+## Rust: the source graph against rust-analyzer (2026-12-08)
+
+A first look at whether the graph has a case for Rust. One run on
+BurntSushi/ripgrep at tag 14.1.1 (98 `.rs` files, about 50k lines). The
+indexer ran on its own (`index_repository`, mode full), not through
+`codegraph index`: the export is written for JVM code and was not tried.
+The reference is `rust-analyzer scip` (rust-analyzer 1.97.0), read with a
+small protobuf reader; a call is a reference to a function or method
+symbol, placed in the function whose definition range encloses it. Scripts
+were throwaway and are not in the repository.
+
+Cost: `rust-analyzer scip` took 20 s after `cargo fetch`, the indexer
+under 3 s.
+
+Calls (`CALLS` edges from `.rs` files, as caller/callee pairs between
+functions of the repository):
+
+| | pairs | in SCIP |
+|---|---|---|
+| indexer, all strategies | 4829 | 67% |
+| indexer, `lsp_*`, `qualified_suffix`, `import_map`, `field_type_hint` | 2195 | 97.5% |
+| SCIP pairs the indexer has | 3228 of 4545 | 71% recall |
+| same, kept strategies only | | 47% recall |
+
+Per strategy, the share of pairs SCIP confirms: `lsp_method_dispatch` 99%
+(767), `lsp_direct` 97% (522), `qualified_suffix` 98% (322),
+`unique_name` 67% (568), `suffix_match` 34% (1971), `same_module` 25% (95).
+The name guesses are the wrong edges: `x.clone()` on a test struct linked
+to `ignore::Error::clone`, `serde_json::Deserializer::from_str` to
+`Glob::from_str`, `char::from` to a `From` impl in grep-cli. Calls into
+std and dependencies have no node to go to, so a guess picks a same-named
+method in the repository. The pattern is the one seen for Java ("trust
+`lsp_` edges").
+
+Missing calls are mostly method calls on generic or builder receivers
+(`ReadByLine::new(..).run()`, `matcher.captures_at`, setters on builders).
+
+Trait impls: the indexer's `IMPLEMENTS` has the named impls of `Sink`,
+`Matcher` and `Captures`, but not the blanket ones (`impl Sink for &mut
+S`, `Box<S>`, `impl Matcher for &M`). Two crates both define
+`RegexMatcher`, which the indexer does not tell apart by name. SCIP has no
+`relationships` from rust-analyzer; the trait is only in the symbol string
+(`impl#[Type][Trait]method().`). It does resolve derived impls and
+operator sugar (`?` to `Try::branch`, `From` conversions).
+
+What it says: a Rust graph from source with only the trusted strategies
+is precise but has under half the calls. SCIP is a cheap stand-in for
+class files here (seconds, not a build), so the shape would be the same as
+for the JVM: parse, then replace with SCIP. Whether that helps an agent on
+Rust is untested.
+
 ## Known gaps
 
 As of 2026-12-08. Numbers are in the sections named.
