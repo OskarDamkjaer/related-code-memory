@@ -19,7 +19,7 @@
  *                 the first token on the line
  *         `none`  file unreadable, language not supported, line out of range
  *
- * Java, Kotlin and Scala.
+ * Java, Kotlin, Scala and Rust.
  */
 #include "cli/extents.h"
 #include "cbm.h"
@@ -109,7 +109,25 @@ static const char *const SCALA_CALLS[] = {"call_expression", "field_expression",
                                           "instance_expression", "infix_expression", NULL};
 static const char *const SCALA_CTOR_CALLS[] = {NULL};
 
+/* Rust: a call inside a macro invocation is not parsed (the arguments are a token
+ * tree), so such a site answers `line`. */
+static const char *const RUST_CONTAINERS[] = {"block", "source_file", "declaration_list",
+                                              "match_block", NULL};
+static const char *const RUST_TYPE_CONTAINERS[] = {"source_file", "declaration_list",
+                                                   "field_declaration_list",
+                                                   "enum_variant_list", NULL};
+static const char *const RUST_STMTS[] = {"let_declaration", "match_arm", "field_declaration",
+                                         "enum_variant", NULL};
+static const char *const RUST_BODIES[] = {"block", "declaration_list", "match_block",
+                                          "field_declaration_list", "enum_variant_list", NULL};
+static const char *const RUST_METHODS[] = {"function_item", "function_signature_item", NULL};
+static const char *const RUST_CALLS[] = {"call_expression", "macro_invocation",
+                                         "struct_expression", NULL};
+static const char *const RUST_CTOR_CALLS[] = {NULL};
+
 static const ext_lang_t EXT_LANGS[] = {
+    {CBM_LANG_RUST, RUST_CONTAINERS, RUST_TYPE_CONTAINERS, RUST_STMTS, true, RUST_BODIES,
+     RUST_METHODS, RUST_CALLS, RUST_CTOR_CALLS},
     {CBM_LANG_JAVA, JAVA_CONTAINERS, JAVA_TYPE_CONTAINERS, JAVA_STMTS, true, JAVA_BODIES,
      JAVA_METHODS, JAVA_CALLS, JAVA_CTOR_CALLS},
     {CBM_LANG_KOTLIN, KOTLIN_CONTAINERS, KOTLIN_TYPE_CONTAINERS, KOTLIN_STMTS, false,
@@ -147,11 +165,13 @@ static bool is_statement(const ext_lang_t *l, TSNode node) {
 
 /* The identifier a call names: `c` in `a.b.c(x)`, `T` in `new p.T<X>(x)`. */
 static TSNode callee_leaf(TSNode node) {
-    static const char *const fields[] = {"name", "operator", "field", "function", "type", NULL};
+    static const char *const fields[] = {"name",     "operator", "field", "function",
+                                         "type",     "macro",    NULL};
     static const char *const skip[] = {"arguments",      "argument_list", "type_arguments",
                                        "call_suffix",    "class_body",    "value_arguments",
                                        "annotated_lambda", "template_body", "annotation",
-                                       "marker_annotation", "modifiers", NULL};
+                                       "marker_annotation", "modifiers", "token_tree",
+                                       "field_initializer_list", NULL};
     for (int depth = 0; depth < 64 && ts_node_named_child_count(node) > 0; depth++) {
         TSNode next = {0};
         bool found = false;

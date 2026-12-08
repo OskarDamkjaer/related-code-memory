@@ -281,8 +281,10 @@ class Exporter:
     def __init__(self, db_path, repo, out_dir, with_git=True, max_changeset=50,
                  min_cochange=2, max_commits=0, bytecode_paths=None, bytecode_cache=None,
                  bytecode_libs=None,
-                 git_cache=None):
+                 git_cache=None, rust_scip=None):
         self.git_cache = git_cache
+        self.rust_scip = rust_scip or []
+        self.rust = None
         self.bytecode_paths = bytecode_paths or []
         self.bytecode_cache = bytecode_cache
         self.bytecode_libs = bytecode_libs or {}
@@ -350,10 +352,25 @@ class Exporter:
         arts = {}
         for path in self.files:
             base = os.path.basename(path)
-            if base in ('pom.xml', 'build.gradle', 'build.gradle.kts', 'build.sbt'):
+            if base in ('pom.xml', 'build.gradle', 'build.gradle.kts', 'build.sbt',
+                        'Cargo.toml'):
                 d = os.path.dirname(path)
                 name = os.path.basename(d) or os.path.basename(self.repo)
                 group = ''
+                if base == 'Cargo.toml':
+                    # a crate; a workspace manifest without [package] is not one
+                    try:
+                        with open(os.path.join(self.repo, path), encoding='utf-8',
+                                  errors='replace') as f:
+                            toml = f.read()
+                    except OSError:
+                        continue
+                    m = re.search(r'(?ms)^\[package\]\s*$(.*?)(?=^\[|\Z)', toml)
+                    if not m:
+                        continue
+                    m = re.search(r'(?m)^\s*name\s*=\s*["\']([^"\']+)', m.group(1))
+                    if m:
+                        name = m.group(1)
                 if base == 'pom.xml':
                     try:
                         with open(os.path.join(self.repo, path), encoding='utf-8',
@@ -2384,7 +2401,10 @@ class Exporter:
         # --- everything else the indexer knows (routes, doc sections, decorators ...)
         skip = set(TYPE_LABELS) | MEMBER_LABELS | {'File', 'Folder', 'Module', 'Project', 'Branch'}
         others = defaultdict(list)
+        rust_files = self.rust is not None
         for nid, (label, name, qn, fp, sl, el, p) in N.items():
+            if rust_files and fp.endswith('.rs'):
+                continue        # the Rust nodes come from rust-analyzer (cg_rust)
             if label not in skip:
                 others['Annotation' if label == 'Decorator' else label].append(
                     [nid, name, qn[self.plen:] if qn.startswith(self.project + '.') else qn,
@@ -2398,6 +2418,9 @@ class Exporter:
         if self.bytecode:
             import cg_bytecode
             cg_bytecode.write_nodes(self, w)
+        if self.rust is not None:
+            import cg_rust
+            cg_rust.write_nodes(self, w)
         self._stringify_ids()
         self.exported_ids = set(self.kind) | {fi.id for fi in self.files.values()} | \
             set(dir_ids.values()) | {r[0] for rows in others.values() for r in rows}
@@ -3142,6 +3165,9 @@ class Exporter:
             classes.clear()
         self.source_overloads()
         self.split_overloads()
+        if self.rust_scip:
+            import cg_rust
+            cg_rust.build(self, self.rust_scip)
         # the same edge the other way round, so one path pattern can follow a call into
         # whatever implements the called method: -[:INVOKES|OVERRIDDEN_BY]->+
         for sub, sup, _ in list(self.rel_rows['OVERRIDES']):

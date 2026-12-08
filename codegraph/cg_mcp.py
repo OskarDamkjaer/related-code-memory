@@ -1163,8 +1163,8 @@ class Tools:
 
     @staticmethod
     def kind_of(labels):
-        for k in ('Constructor', 'Method', 'Field', 'Interface', 'Enum', 'Class', 'TypeAlias',
-                  'Type'):
+        for k in ('Constructor', 'Macro', 'Method', 'Variant', 'Field', 'Trait', 'Struct',
+                  'Union', 'Impl', 'Interface', 'Enum', 'Class', 'TypeAlias', 'Type'):
             if k in labels:
                 return k.lower()
         return (labels or ['?'])[0].lower()
@@ -1895,6 +1895,8 @@ class Tools:
                                if j <= len(text) and pat.search(text[j - 1])), None)
                     if up:
                         rng, at = (min(up, rng[0]), max(at, rng[1])), up
+                    elif path.endswith('.rs') and at <= len(text) and pat.search(text[at - 1]):
+                        pass        # Rust: a call written in a macro's arguments is not parsed
                     else:
                         d['notes'].append(f'no call of {name} parsed on line {at}; showing '
                                           'what is there')
@@ -2232,7 +2234,8 @@ class Tools:
                                                          + toString(x))
                          ELSE toString(line) END AS site,
                        CASE WHEN size(ls) > calls THEN size(ls) ELSE calls END AS calls,
-                       CASE WHEN 'both' IN origins OR 'bytecode' IN origins THEN 'compiled'
+                       CASE WHEN 'both' IN origins OR 'bytecode' IN origins
+                                 OR 'compiler' IN origins THEN 'compiled'
                             WHEN 'source' IN origins THEN 'unconfirmed'
                             WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how
                        {", reduce(s = '', o IN ov | s + CASE WHEN s = '' THEN '' ELSE ' | ' END + o) AS overload" if over else ''}
@@ -2412,6 +2415,7 @@ class Tools:
         if err:
             return err
         labels, fqn, path, line, _, _ = row[:6]
+        rust = 'Rust' in labels
         out = [f'{self.kind_of(labels)} {fqn}  {self.at(path, line)}']
         cols, rows, _ = self.db.query('MATCH (t:Type {fqn:$f}) RETURN t.superTypes', {'f': fqn})
         if rows and rows[0][0]:
@@ -2432,7 +2436,8 @@ class Tools:
         out.append(f'\nSubtypes / implementations ({len(rows) if len(rows) <= limit else str(limit) + "+"}):')
         if rows:
             out.append(table(cols, rows, limit, total_note=False))
-        out += self.anonymous_subclasses(fqn, limit)
+        if not rust:
+            out += self.anonymous_subclasses(fqn, limit)
         return '\n'.join(out)
 
 

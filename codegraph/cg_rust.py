@@ -1,0 +1,1343 @@
+"""Rust: the graph of the .rs files, from a rust-analyzer SCIP index.
+
+`rust-analyzer scip` writes every definition and every resolved reference of a cargo
+workspace. For Rust it plays the part the class files play for JVM code: the nodes and
+edges of a file it covers are the compiler front end's, not a source parser's guess.
+
+read_scip()   a small protobuf reader for the SCIP file (no dependency)
+build(ex)     nodes and edges into the exporter
+write_nodes() the csv files
+"""
+import bisect
+import os
+import re
+import sys
+import time
+from collections import defaultdict, Counter
+
+
+def log(msg):
+    print(f'[codegraph] {msg}', file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- protobuf
+def _varint(b, i):
+    r = s = 0
+    while True:
+        c = b[i]
+        i += 1
+        r |= (c & 0x7F) << s
+        if c < 0x80:
+            return r, i
+        s += 7
+
+
+def _fields(b):
+    i, n = 0, len(b)
+    while i < n:
+        k, i = _varint(b, i)
+        f, t = k >> 3, k & 7
+        if t == 0:
+            v, i = _varint(b, i)
+        elif t == 2:
+            ln, i = _varint(b, i)
+            v = b[i:i + ln]
+            i += ln
+        elif t == 1:
+            v = b[i:i + 8]
+            i += 8
+        elif t == 5:
+            v = b[i:i + 4]
+            i += 4
+        else:
+            raise ValueError(f'SCIP: wire type {t}')
+        yield f, t, v
+
+
+def _ints(v):
+    out, i, n = [], 0, len(v)
+    while i < n:
+        x, i = _varint(v, i)
+        out.append(x)
+    return out
+
+
+def _range(r):
+    return (r[0], r[1], r[0], r[2]) if len(r) == 3 else tuple(r[:4])
+
+
+def _occurrence(b):
+    rng = enc = None
+    sym = ''
+    roles = 0
+    for f, t, v in _fields(b):
+        if f == 1 and t == 2:
+            rng = _range(_ints(v))
+        elif f == 2:
+            sym = bytes(v).decode('utf-8', 'replace')
+        elif f == 3:
+            roles = v
+        elif f == 7 and t == 2:
+            enc = _range(_ints(v))
+    return rng, sym, roles, enc
+
+
+def _symbol_info(b):
+    sym = name = sig = ''
+    kind = 0
+    doc = []
+    for f, t, v in _fields(b):
+        if f == 1:
+            sym = bytes(v).decode('utf-8', 'replace')
+        elif f == 3:
+            doc.append(bytes(v).decode('utf-8', 'replace'))
+        elif f == 5:
+            kind = v
+        elif f == 6:
+            name = bytes(v).decode('utf-8', 'replace')
+        elif f == 7:
+            for f2, t2, v2 in _fields(v):
+                if f2 == 5:
+                    sig = bytes(v2).decode('utf-8', 'replace')
+    return sym, kind, name, sig, '\n'.join(doc)
+
+
+def read_scip(path):
+    """-> (project root, [(relative path, document bytes)])."""
+    with open(path, 'rb') as f:
+        data = memoryview(f.read())
+    root, docs = '', []
+    for f, t, v in _fields(data):
+        if f == 1:
+            for f2, t2, v2 in _fields(v):
+                if f2 == 3:
+                    root = bytes(v2).decode()
+        elif f == 2:
+            rel = ''
+            for f2, t2, v2 in _fields(v):
+                if f2 == 1:
+                    rel = bytes(v2).decode('utf-8', 'replace')
+                    break
+            docs.append((rel, v))
+    if root.startswith('file://'):
+        root = root[len('file://'):]
+    return root, docs
+
+
+def document(b, want_occ=True, want_syms=True):
+    occ, syms = [], []
+    for f, t, v in _fields(b):
+        if f == 2 and want_occ:
+            occ.append(_occurrence(v))
+        elif f == 3 and want_syms:
+            syms.append(_symbol_info(v))
+    return occ, syms
+
+
+# ---------------------------------------------------------------- symbols
+# SymbolInformation.Kind values rust-analyzer uses
+K_ASSOC_TYPE, K_CONST, K_ENUM, K_VARIANT, K_FIELD, K_FUNCTION, K_MACRO, K_METHOD = \
+    3, 8, 11, 12, 15, 17, 25, 26
+K_MODULE, K_STATIC, K_STRUCT, K_TRAIT, K_TYPE_ALIAS, K_UNION, K_TRAIT_METHOD, K_STATIC_METHOD = \
+    29, 45, 49, 53, 55, 59, 70, 80
+TYPE_KINDS = {K_ENUM: 'Enum', K_STRUCT: 'Class;Struct', K_TRAIT: 'Interface;Trait',
+              K_TYPE_ALIAS: 'TypeAlias', K_UNION: 'Class;Union'}
+METHOD_KINDS = {K_FUNCTION, K_METHOD, K_TRAIT_METHOD, K_STATIC_METHOD, K_MACRO}
+FIELD_KINDS = {K_FIELD, K_CONST, K_STATIC, K_VARIANT, 82}
+
+_IDENT = re.compile(r'[A-Za-z0-9_+\-$]+')
+
+
+def descriptors(s):
+    """'a/b/T#m().' -> [('a','/'), ('b','/'), ('T','#'), ('m','(')] ; '[X]' -> ('X','[')."""
+    out, i, n = [], 0, len(s)
+
+    def name(i):
+        if i < n and s[i] == '`':
+            j = i + 1
+            buf = []
+            while j < n:
+                if s[j] == '`':
+                    if j + 1 < n and s[j + 1] == '`':
+                        buf.append('`')
+                        j += 2
+                        continue
+                    break
+                buf.append(s[j])
+                j += 1
+            return ''.join(buf), j + 1
+        m = _IDENT.match(s, i)
+        return (m.group(0), m.end()) if m else ('', i)
+    while i < n:
+        c = s[i]
+        if c == '[':
+            nm, i = name(i + 1)
+            out.append((nm, '['))
+            i += 1          # ]
+            continue
+        if c == '(':
+            nm, i = name(i + 1)
+            i += 1          # )  a parameter: not part of a path
+            continue
+        nm, j = name(i)
+        if j >= n:
+            if nm:
+                out.append((nm, '.'))
+            break
+        c = s[j]
+        if c == '(':
+            k = s.find(')', j)
+            out.append((nm, '('))
+            i = k + 2       # ).
+        elif c in '/#.!:':
+            out.append((nm, c))
+            i = j + 1
+        else:               # not understood: stop
+            break
+    return out
+
+
+def split_symbol(sym):
+    """-> (crate, descriptor string) or None for a local symbol."""
+    if sym.startswith('local '):
+        return None
+    p = sym.split(' ', 4)
+    if len(p) < 5:
+        return None
+    return p[2].replace('-', '_'), p[4]
+
+
+_TYPE_HEAD = re.compile(r"^(?:&\s*(?:'\w+\s*)?(?:mut\s+)?|dyn\s+|\*(?:const|mut)\s+)*([\w:]+)")
+
+
+def type_head(text):
+    """'&'a mut Foo<T>' -> 'Foo'; '' when the text does not start with a named type."""
+    m = _TYPE_HEAD.match(text.strip())
+    return m.group(1).rsplit('::', 1)[-1] if m else ''
+
+
+class Sym:
+    __slots__ = ('crate', 'desc', 'kind', 'name', 'modpath', 'impl', 'chain')
+
+    def __init__(self, sym):
+        self.crate, d = split_symbol(sym)
+        self.desc = ds = descriptors(d)
+        self.name = ds[-1][0] if ds else ''
+        self.kind = ds[-1][1] if ds else ''
+        mods = []
+        i = 0
+        while i < len(ds) and ds[i][1] == '/':
+            mods.append(ds[i][0])
+            i += 1
+        self.modpath = mods
+        self.impl = None        # (self type text, trait text or '')
+        rest = ds[i:]
+        if rest and rest[0] == ('impl', '#'):
+            params = [x[0] for x in rest[1:] if x[1] == '[']
+            self.impl = (params[0] if params else '', params[1] if len(params) > 1 else '')
+            rest = rest[1 + len(params):]
+        self.chain = [x[0] for x in rest]      # names below the module (or the impl)
+
+
+def ext_fqn(s):
+    """The dotted name of a symbol outside the repository."""
+    parts = [s.crate] + [m for m in s.modpath if m != 'crate']
+    if s.impl:
+        head = type_head(s.impl[0]) or s.impl[0]
+        parts.append(head)
+    return '.'.join(parts + s.chain)
+
+
+# ---------------------------------------------------------------- source text
+def blank_code(text):
+    """Comments, strings and char literals replaced by spaces (same length, same lines)."""
+    out = list(text)
+    i, n = 0, len(text)
+
+    def wipe(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != '\n':
+                out[k] = ' '
+    while i < n:
+        c = text[i]
+        if c == '/' and text.startswith('//', i):
+            j = text.find('\n', i)
+            j = n if j < 0 else j
+            wipe(i, j)
+            i = j
+        elif c == '/' and text.startswith('/*', i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith('/*', j):
+                    depth += 1
+                    j += 2
+                elif text.startswith('*/', j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            wipe(i, j)
+            i = j
+        elif c == '"' or (c in 'rb' and re.match(r'(?:b?r#*"|b")', text[i:i + 12])
+                          and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_'))):
+            m = re.match(r'b?r(#*)"', text[i:i + 40])
+            if m:
+                end = '"' + m.group(1)
+                j = text.find(end, i + m.end())
+                j = n if j < 0 else j + len(end)
+            else:
+                j = i + (2 if c == 'b' else 1)
+                while j < n and text[j] != '"':
+                    j += 2 if text[j] == '\\' else 1
+                j += 1
+            wipe(i + 1, j - 1)
+            i = j
+        elif c == "'":
+            m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^\\'\n])'", text[i:i + 14])
+            if m:
+                wipe(i + 1, i + m.end() - 1)
+                i += m.end()
+            else:
+                i += 1          # a lifetime
+        else:
+            i += 1
+    return ''.join(out)
+
+
+RE_IMPL = re.compile(r'(?m)^[ \t]*(?:#\[[^\]\n]*\][ \t]*)*(?:default[ \t]+)?(?:unsafe[ \t]+)?impl\b')
+
+
+def impl_blocks(code):
+    """impl blocks of a file (comments and strings already blanked):
+    [(header start offset, '{' offset, '}' offset, trait part or '', self part)]."""
+    out = []
+    for m in RE_IMPL.finditer(code):
+        i = code.find('impl', m.start()) + 4
+        depth = 0
+        j = i
+        n = len(code)
+        while j < n:
+            c = code[j]
+            if c in '([':
+                depth += 1
+            elif c in ')]':
+                depth -= 1
+            elif c == '{' and depth == 0:
+                break
+            elif c == ';' and depth == 0:
+                j = -1
+                break
+            j += 1
+        if j < 0 or j >= n:
+            continue
+        head = code[i:j]
+        # the closing brace
+        k, d = j, 0
+        while k < n:
+            if code[k] == '{':
+                d += 1
+            elif code[k] == '}':
+                d -= 1
+                if d == 0:
+                    break
+            k += 1
+        # generics after `impl`
+        h = head
+        off = 0
+        s = h.lstrip()
+        off += len(h) - len(s)
+        if s.startswith('<'):
+            a = 0
+            for q, ch in enumerate(s):
+                if ch == '<':
+                    a += 1
+                elif ch == '>' and s[q - 1] != '-':
+                    a -= 1
+                    if a == 0:
+                        off += q + 1
+                        break
+        body = h[off:]
+        # cut a where clause, find the top-level `for`
+        a = 0
+        cut = len(body)
+        split = None
+        for mm in re.finditer(r"->|[<>]|\bwhere\b|\bfor\b", body):
+            tok = mm.group(0)
+            if tok == '<':
+                a += 1
+            elif tok == '>':
+                a -= 1
+            elif tok == 'where' and a <= 0:
+                cut = mm.start()
+                break
+            elif tok == 'for' and a <= 0 and split is None \
+                    and not body[mm.end():].lstrip().startswith('<'):
+                split = (mm.start(), mm.end())
+        base = i + off
+        if split:
+            trait = (base, base + split[0])
+            selft = (base + split[1], base + cut)
+        else:
+            trait = None
+            selft = (base, base + cut)
+        out.append((m.start(), j, k, trait, selft))
+    return out
+
+
+def sig_params(sig):
+    """Parameter types of a fn signature, without self: 'fn f(&self, a: &str, b: T) -> X'
+    -> ['&str', 'T']. None when it is not a fn signature."""
+    m = re.search(r'\bfn\s+\w+', sig)
+    if not m:
+        return None, ''
+    i = m.end()
+    n = len(sig)
+    if i < n and sig[i] == '<':             # generics
+        a = 0
+        while i < n:
+            if sig[i] == '<':
+                a += 1
+            elif sig[i] == '>' and sig[i - 1] != '-':
+                a -= 1
+                if a == 0:
+                    i += 1
+                    break
+            i += 1
+    while i < n and sig[i] != '(':
+        i += 1
+    if i >= n:
+        return None, ''
+    depth, j, parts, cur = 0, i, [], []
+    angle = 0
+    while j < n:
+        c = sig[j]
+        if c in '([{':
+            depth += 1
+            if depth > 1:
+                cur.append(c)
+        elif c in ')]}':
+            depth -= 1
+            if depth == 0:
+                break
+            cur.append(c)
+        elif c == '<':
+            angle += 1
+            cur.append(c)
+        elif c == '>' and sig[j - 1] != '-':
+            angle -= 1
+            cur.append(c)
+        elif c == ',' and depth == 1 and angle == 0:
+            parts.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        j += 1
+    if ''.join(cur).strip():
+        parts.append(''.join(cur))
+    types = []
+    for p in parts:
+        p = ' '.join(p.split())
+        if re.match(r"^(?:mut\s+)?(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?self\b", p):
+            continue
+        k = _top_colon(p)
+        types.append(p[k + 1:].strip() if k >= 0 else p)
+    rest = sig[j + 1:]
+    m = re.match(r'\s*->\s*(.*?)(?:\bwhere\b|$)', rest, re.S)
+    ret = ' '.join(m.group(1).split()) if m else ''
+    return types, ret
+
+
+def _top_colon(p):
+    d = 0
+    for i, c in enumerate(p):
+        if c in '([<{':
+            d += 1
+        elif c in ')]>}':
+            d -= 1
+        elif c == ':' and d == 0 and p[i:i + 2] != '::' and (i == 0 or p[i - 1] != ':'):
+            return i
+    return -1
+
+
+RE_TEST_ATTR = re.compile(r'#\[\s*(?:[\w:]+::)?(?:test|rstest|bench|test_case|proptest)\b')
+RE_CFG_TEST = re.compile(r'#\[\s*cfg\s*\(\s*(?:all\s*\(\s*)?test\b')
+RE_TEST_PATH = re.compile(r'(^|/)(tests|benches|testing)/')
+ASSIGN_AFTER = re.compile(r'\s*(?:=(?!=)|[-+*/%&|^]=|<<=|>>=)')
+
+
+# ---------------------------------------------------------------- build
+class Rust:
+    def __init__(self, ex, scip_paths):
+        self.ex = ex
+        self.scip_paths = scip_paths
+        self.types = {}         # id -> row dict
+        self.methods = {}
+        self.fields = {}
+        self.ext_types = {}     # id -> (name, fqn, package)
+        self.ext_methods = {}   # id -> (name, fqn)
+        self.packages = {}      # dotted module -> (name, path)
+        self.node_of = {}       # symbol -> node id (the first definition)
+        self.kind_of = {}       # node id -> 'type' | 'method' | 'field'
+        self.sym_kind = {}      # symbol -> SCIP kind, of repository symbols
+        self.sym_info = {}      # symbol -> (kind, name, signature, doc)
+        self.owner = {}         # member node id -> type node id
+        self.covered = set()    # relative paths with a SCIP document
+        self.crates = set()     # crate names defined in the repository
+        self.traits_by_name = defaultdict(set)   # display name -> trait symbols
+        self.stats = Counter()
+        self._n = 0
+        self._sym = {}
+        self._text = {}
+        self.edges = defaultdict(dict)   # type -> (s, t) -> props
+
+    def nid(self):
+        self._n += 1
+        return f'rs{self._n}'
+
+    def sym(self, s):
+        v = self._sym.get(s)
+        if v is None:
+            v = self._sym[s] = Sym(s)
+        return v
+
+    def text(self, path):
+        t = self._text.get(path)
+        if t is None:
+            try:
+                with open(os.path.join(self.ex.repo, path), encoding='utf-8',
+                          errors='replace') as f:
+                    raw = f.read()
+            except OSError:
+                raw = ''
+            code = blank_code(raw)
+            starts = [0]
+            for m in re.finditer('\n', raw):
+                starts.append(m.end())
+            t = self._text[path] = (raw, code, starts)
+        return t
+
+    def edge(self, typ, s, t, line=None, **props):
+        d = self.edges[typ]
+        e = d.get((s, t))
+        if e is None:
+            e = d[(s, t)] = dict(props)
+            e['_lines'] = set()
+        if line:
+            e['_lines'].add(line)
+        for k, v in props.items():
+            if v and not e.get(k):
+                e[k] = v
+        return e
+
+    # ---- pass 1: definitions
+    def load(self):
+        ex = self.ex
+        self.docs = []
+        for sp in self.scip_paths:
+            root, docs = read_scip(sp)
+            rel_root = os.path.relpath(os.path.realpath(root), os.path.realpath(ex.repo)) \
+                if root else '.'
+            for rel, b in docs:
+                path = os.path.normpath(os.path.join(rel_root, rel))
+                if path.startswith('..') or not os.path.exists(os.path.join(ex.repo, path)):
+                    continue        # a dependency's or generated file outside the repository
+                self.docs.append((path, b))
+                self.covered.add(path)
+        # symbol information of every document first: a reference may come before its
+        # definition's document
+        self.defs = {}          # path -> [(range, enclosing range, symbol)]
+        for path, b in self.docs:
+            occ, syms = document(b)
+            for sym, kind, name, sig, doc in syms:
+                if sym.startswith('local '):
+                    continue
+                self.sym_info.setdefault(sym, (kind, name, sig, doc))
+            self.defs[path] = [(rng, enc or rng, sym) for rng, sym, roles, enc in occ
+                               if roles & 1 and rng and not sym.startswith('local ')]
+        for sym, (kind, name, sig, doc) in self.sym_info.items():
+            self.sym_kind[sym] = kind
+            sp = split_symbol(sym)
+            if sp:
+                self.crates.add(sp[0])
+            if kind == K_TRAIT:
+                self.traits_by_name[name].add(sym)
+
+    def module_fqn(self, s):
+        return '.'.join([s.crate] + [m for m in s.modpath if m != 'crate'])
+
+    def make_nodes(self):
+        ex = self.ex
+        self.impls = {}         # path -> [(start line0, open line0, end line0, trait node, owner node)]
+        self.spans = {}         # path -> (starts, [(start, end, node id, parent index)])
+        pending_members = []    # (node id, symbol, path, range)
+        for path, _ in self.docs:
+            fi = ex.files.get(path)
+            defs = self.defs[path]
+            test_path = bool(RE_TEST_PATH.search(path))
+            raw, code, starts = self.text(path)
+            lines = None
+            for rng, enc, sym in defs:
+                info = self.sym_info.get(sym)
+                if info is None:
+                    continue
+                kind, name, sig, doc = info
+                s = self.sym(sym)
+                if kind == K_MODULE:
+                    mf = '.'.join([s.crate] + [m for m in s.modpath if m != 'crate'])
+                    self.packages.setdefault(mf, (mf.rsplit('.', 1)[-1], path))
+                    continue
+                if kind in TYPE_KINDS:
+                    k = 'type'
+                elif kind in METHOD_KINDS:
+                    k = 'method'
+                elif kind in FIELD_KINDS:
+                    k = 'field'
+                else:
+                    continue
+                if name == '' or (k == 'field' and name.isdigit() and kind == K_FIELD and False):
+                    continue
+                nid = self.nid()
+                self.kind_of[nid] = k
+                first = sym not in self.node_of
+                if first:
+                    self.node_of[sym] = nid
+                else:
+                    self.stats['duplicate_symbols'] += 1
+                sl, el = enc[0] + 1, enc[2] + 1
+                head = raw[starts[enc[0]]:starts[rng[0]] + rng[1]] if enc[0] < len(starts) \
+                    and rng[0] < len(starts) else ''
+                is_test = test_path or bool(RE_TEST_ATTR.search(head)) \
+                    or any(m in ('tests', 'test') for m in s.modpath) \
+                    or bool(RE_CFG_TEST.search(head))
+                row = {'id': nid, 'name': name, 'path': path, 'line': rng[0] + 1,
+                       'start': sl, 'end': el, 'sig': ' '.join(sig.split()),
+                       'doc': doc, 'test': is_test, 'kind': kind, 'sym': sym,
+                       'module': self.module_fqn(s), 'crate': s.crate, 'col': rng[1]}
+                if k == 'type':
+                    self.types[nid] = row
+                elif k == 'method':
+                    self.methods[nid] = row
+                else:
+                    self.fields[nid] = row
+                pending_members.append((nid, sym, path, rng))
+        self.pending = pending_members
+
+    def resolve_impls(self):
+        """impl blocks from the source text: the type they are for and the trait."""
+        ex = self.ex
+        for path, b in self.docs:
+            raw, code, starts = self.text(path)
+            if 'impl' not in code:
+                self.impls[path] = []
+                continue
+            blocks = impl_blocks(code)
+            if not blocks:
+                self.impls[path] = []
+                continue
+            occ, _ = document(b, want_syms=False)
+            refs = sorted((starts[rng[0]] + rng[1], sym) for rng, sym, roles, enc in occ
+                          if rng and not roles & 1 and rng[0] < len(starts))
+            pos = [r[0] for r in refs]
+
+            def first_type(a, z):
+                """the first reference to a type in code[a:z], with its text position."""
+                i = bisect.bisect_left(pos, a)
+                while i < len(refs) and refs[i][0] < z:
+                    sym = refs[i][1]
+                    if sym.startswith('local '):
+                        return refs[i]
+                    sp = split_symbol(sym)
+                    if sp and sp[1].endswith('#'):
+                        return refs[i]
+                    i += 1
+                return None
+            out = []
+            for start, lb, rb, trait, selft in blocks:
+                tnode = None
+                ttext = ''
+                if trait:
+                    ttext = ' '.join(code[trait[0]:trait[1]].split()).lstrip('!')
+                    r = first_type(trait[0], trait[1])
+                    if r and not r[1].startswith('local '):
+                        tnode = self.target_type(r[1])
+                stext = ' '.join(code[selft[0]:selft[1]].split())
+                r = first_type(selft[0], selft[1])
+                owner = None
+                head = type_head(stext)
+                if r and not r[1].startswith('local ') and head:
+                    s = self.sym(r[1])
+                    if s.name == head and r[1] in self.node_of:
+                        owner = self.node_of[r[1]]
+                if owner is None:
+                    # a type of another crate, a reference, a type parameter, a tuple:
+                    # the impl is its own type-like node, so its methods have an owner
+                    owner = self.nid()
+                    self.kind_of[owner] = 'type'
+                    l0 = bisect.bisect_right(starts, start) - 1
+                    l0h = bisect.bisect_right(starts, code.find('impl', start)) - 1
+                    l1 = bisect.bisect_right(starts, rb) - 1
+                    modsym = None
+                    crate = module = ''
+                    for rng, enc, sym in self.defs[path]:
+                        if rng[0] > l1:
+                            break
+                        if rng[0] >= l0h:
+                            ss = self.sym(sym)
+                            crate, module = ss.crate, self.module_fqn(ss)
+                            break
+                    if not module:
+                        for rng, enc, sym in self.defs[path]:
+                            ss = self.sym(sym)
+                            crate, module = ss.crate, self.module_fqn(ss)
+                            break
+                    nm = f'<{stext} as {ttext}>' if ttext else f'<{stext}>'
+                    self.types[owner] = {
+                        'id': owner, 'name': stext, 'path': path, 'line': l0h + 1,
+                        'start': l0h + 1, 'end': l1 + 1,
+                        'sig': ' '.join(code[code.find('impl', start):lb].split()), 'doc': '',
+                        'test': bool(RE_TEST_PATH.search(path)), 'kind': 0, 'sym': '',
+                        'module': module, 'crate': crate, 'col': 0, 'impl': True,
+                        'fqn': (module + '.' if module else '') + nm}
+                    self.stats['impl_nodes'] += 1
+                    if r and not r[1].startswith('local ') and head \
+                            and self.sym(r[1]).name == head:
+                        ext = self.target_type(r[1])
+                        if ext:
+                            self.edge('USES', owner, ext, l0h + 1)
+                l0 = bisect.bisect_right(starts, code.find('impl', start)) - 1
+                lo = bisect.bisect_right(starts, lb) - 1
+                l1 = bisect.bisect_right(starts, rb) - 1
+                out.append((l0, lo, l1, tnode, owner, ttext))
+                if tnode:
+                    self.edge('IMPLEMENTS', owner, tnode, l0 + 1, origin='compiler')
+                    self.stats['impls_of_traits'] += 1
+            self.impls[path] = out
+
+    def impl_at(self, path, line0):
+        best = None
+        for b in self.impls.get(path, ()):
+            if b[0] <= line0 <= b[2] and (best is None or b[0] >= best[0]):
+                best = b
+        return best
+
+    def name_things(self):
+        """fqn and owner of every node, DECLARES, OVERRIDES."""
+        ex = self.ex
+        for nid, sym, path, rng in self.pending:
+            k = self.kind_of[nid]
+            row = (self.types if k == 'type' else self.methods if k == 'method'
+                   else self.fields)[nid]
+            s = self.sym(sym)
+            owner = None
+            blk = None
+            if s.impl is not None:
+                blk = self.impl_at(path, rng[0])
+                if blk:
+                    owner = blk[4]
+            elif len(s.chain) > 1:
+                # Type#member, Trait#method, Enum#Variant, fn in fn
+                parent_sym = self.parent_symbol(sym)
+                owner = self.node_of.get(parent_sym)
+            if owner is not None and self.kind_of.get(owner) == 'type':
+                self.owner[nid] = owner
+            row['_owner_any'] = owner
+            row['_blk'] = blk
+        # fqn: types first (top-level), then members by owner
+        for nid, row in self.types.items():
+            if 'fqn' in row:
+                continue
+            s = self.sym(row['sym'])
+            row['fqn'] = '.'.join([row['module']] + s.chain)
+        for rows in (self.methods, self.fields):
+            for nid, row in rows.items():
+                s = self.sym(row['sym'])
+                o = row.get('_owner_any')
+                if o is not None and o in self.types:
+                    row['fqn'] = self.types[o]['fqn'] + '.' + row['name']
+                elif o is not None and o in self.methods:
+                    row['fqn'] = self.methods[o].get('fqn', row['module']) + '.' + row['name']
+                else:
+                    row['fqn'] = '.'.join([row['module']] + (s.chain if not s.impl
+                                                             else [s.impl[0], row['name']]))
+        # DECLARES
+        for nid, k in self.kind_of.items():
+            row = (self.types if k == 'type' else self.methods if k == 'method'
+                   else self.fields)[nid]
+            o = row.get('_owner_any')
+            fi = ex.files.get(row['path'])
+            if o is not None and o != nid:
+                ex.add_rel('DECLARES', o, nid)
+            elif fi is not None:
+                ex.add_rel('DECLARES', fi.id, nid)
+            if k == 'type' and fi is not None and o is not None:
+                ex.add_rel('DECLARES', fi.id, nid)
+        # OVERRIDES: a method in `impl Trait for T` and the trait's method of that name
+        for nid, row in self.methods.items():
+            blk = row.get('_blk')
+            if not blk or not blk[3]:
+                continue
+            tnode = blk[3]
+            tm = self.trait_method(tnode, row['name'])
+            if tm:
+                ex.add_rel('OVERRIDES', nid, tm)
+                self.stats['overrides'] += 1
+
+    def parent_symbol(self, sym):
+        """The symbol one descriptor up: 'a/T#m().' -> 'a/T#'."""
+        head, d = sym.rsplit(' ', 1) if ' ' in sym else ('', sym)
+        p = sym.split(' ', 4)
+        d = p[4]
+        # cut the last descriptor
+        m = re.search(r'(?:`(?:[^`]|``)*`|[A-Za-z0-9_+\-$]+)(?:\([^)]*\)\.|[/#.!:])$', d)
+        if not m:
+            return ''
+        return ' '.join(p[:4]) + ' ' + d[:m.start()]
+
+    def trait_method(self, tnode, name):
+        """The node of method `name` of trait node `tnode` (in the repository or not)."""
+        if tnode in self.types:
+            sym = self.types[tnode]['sym']
+            return self.node_of.get(f'{sym}{name}().')
+        ext = self.ext_types.get(tnode)
+        if ext:
+            key = f'rsxm:{ext[1]}.{name}'
+            self.ext_methods.setdefault(key, (name, f'{ext[1]}.{name}'))
+            return key
+        return None
+
+    # ---- targets
+    def target_type(self, sym):
+        n = self.node_of.get(sym)
+        if n is not None:
+            return n if self.kind_of[n] == 'type' else None
+        s = self.sym(sym)
+        if s.crate in self.crates and sym in self.sym_info:
+            return None
+        if s.kind != '#' or s.impl is not None:
+            return None
+        if len(s.chain) > 1:        # a variant or an associated type of an outside type
+            fq = '.'.join([s.crate] + [m for m in s.modpath if m != 'crate'] + s.chain[:1])
+            name = s.chain[0]
+        else:
+            fq, name = ext_fqn(s), s.name
+        key = 'rsxt:' + fq
+        self.ext_types.setdefault(key, (name, fq, fq.rsplit('.', 1)[0] if '.' in fq else ''))
+        return key
+
+    def trait_by_text(self, text):
+        """A trait named in an impl symbol (`[Clone]`): its node when the name is unique."""
+        name = type_head(text)
+        syms = self.traits_by_name.get(name) or self.ext_traits.get(name)
+        if syms and len(syms) == 1:
+            return self.target_type(next(iter(syms)))
+        return None
+
+    def target_method(self, sym):
+        n = self.node_of.get(sym)
+        if n is not None:
+            return n if self.kind_of[n] == 'method' else None
+        s = self.sym(sym)
+        if s.kind not in ('(', '!'):
+            return None
+        if s.impl and s.impl[1]:
+            # a method of a trait impl with no definition in the sources (a derive, a
+            # blanket impl of another crate): the trait's method
+            t = self.trait_by_text(s.impl[1])
+            if t:
+                tm = self.trait_method(t, s.name)
+                if tm:
+                    return tm
+        if s.crate in self.crates and not s.impl:
+            return None             # generated by a macro: no node to point at
+        fq = ext_fqn(s)
+        key = 'rsxm:' + fq
+        self.ext_methods.setdefault(key, (s.name + ('!' if s.kind == '!' else ''), fq))
+        return key
+
+    # ---- pass 2: references
+    def build_spans(self):
+        by_path = defaultdict(list)
+        for rows in (self.types, self.methods, self.fields):
+            for nid, row in rows.items():
+                if row.get('impl'):
+                    continue
+                by_path[row['path']].append((row['_enc'][0], row['_enc'][1], nid))
+        self.span = {}
+        for path, items in by_path.items():
+            items.sort(key=lambda x: (x[0], [-x[1][0], -x[1][1]]))
+            parents, stack = [], []
+            for i, (a, z, nid) in enumerate(items):
+                while stack and items[stack[-1]][1] < a:
+                    stack.pop()
+                parents.append(stack[-1] if stack else -1)
+                stack.append(i)
+            self.span[path] = ([x[0] for x in items], items, parents)
+
+    def enclosing(self, path, pos):
+        sp = self.span.get(path)
+        if not sp:
+            return None
+        starts, items, parents = sp
+        i = bisect.bisect_right(starts, pos) - 1
+        while i >= 0:
+            if items[i][1] >= pos:
+                return items[i][2]
+            i = parents[i]
+        return None
+
+    def references(self):
+        ex = self.ex
+        st = self.stats
+        # traits outside the repository, by name, for derives and generated impls
+        self.ext_traits = defaultdict(set)
+        derive_lines = []
+        for path, b in self.docs:
+            occ, _ = document(b, want_syms=False)
+            raw, code, starts = self.text(path)
+            fi = ex.files.get(path)
+            nlines = len(starts)
+            for rng, sym, roles, enc in occ:
+                if roles & 1 or not rng or sym.startswith('local ') or not sym:
+                    continue
+                l0, c0, l1, c1 = rng
+                if l0 >= nlines:
+                    continue
+                a = starts[l0] + c0
+                z = starts[l1] + c1 if l1 < nlines else a
+                written = raw[a:z]
+                s = self.sym(sym)
+                kind = self.sym_kind.get(sym)
+                line_text = code[starts[l0]:starts[l0 + 1] if l0 + 1 < nlines else len(code)]
+                if s.kind == ':':
+                    if re.match(r'\s*#!?\[\s*(?:cfg_attr\(.*)?derive\b', line_text):
+                        derive_lines.append((path, l0, s.name, sym))
+                    continue
+                src = self.enclosing(path, (l0, c0))
+                is_use = bool(re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?use\b', line_text))
+                # ---- what is referred to
+                if kind in TYPE_KINDS or (kind is None and s.kind == '#' and not s.impl):
+                    if kind is None and s.crate in self.crates and sym in self.sym_info:
+                        continue
+                    if kind is None and s.crate not in self.crates and len(s.chain) == 1 \
+                            and s.name and s.name[0].isupper():
+                        self.ext_traits[s.name].add(sym)
+                    t = self.target_type(sym)
+                    if t is None:
+                        continue
+                    if is_use or src is None:
+                        if is_use and fi is not None:
+                            ex.add_rel('IMPORTS', fi.id, t)
+                        elif src is None:
+                            blk = self.impl_at(path, l0)
+                            if blk and l0 > blk[1] and blk[4] != t:
+                                self.edge('USES', blk[4], t, l0 + 1, origin='compiler')
+                        continue
+                    if src == t:
+                        continue
+                    after = code[z:z + 80]
+                    creates = False
+                    if self.kind_of.get(src) == 'method' and kind in (K_STRUCT, K_UNION, None):
+                        if re.match(r'\s*(?:::\s*<[^;{}()]*>\s*)?\{', after) \
+                                and not self._pattern_or_block(code, a, z):
+                            creates = True
+                        elif kind == K_STRUCT and re.match(r'\s*\(', after) \
+                                and not re.search(r'(?:\bfn\b|\bimpl\b|->|:)\s*$',
+                                                  code[max(0, a - 12):a]):
+                            creates = True
+                    if creates:
+                        self.edge('CREATES', src, t, l0 + 1, origin='compiler')
+                    else:
+                        self.edge('USES', src, t, l0 + 1, origin='compiler')
+                    continue
+                if kind in METHOD_KINDS or (kind is None and s.kind in ('(', '!')):
+                    if is_use:
+                        continue
+                    t = self.target_method(sym)
+                    if t is None:
+                        st['refs_no_target'] += 1
+                        continue
+                    if src is None:
+                        blk = self.impl_at(path, l0)
+                        src = blk[4] if blk and l0 > blk[1] else None
+                        if src is None:
+                            st['refs_outside_declarations'] += 1
+                            continue
+                    name = s.name
+                    explicit = written == name or written.lstrip('r#') == name
+                    external = isinstance(t, str) and t.startswith('rsxm:')
+                    if not explicit:
+                        if external:
+                            st['implicit_calls_to_libraries_left_out'] += 1
+                            continue
+                        self.edge('INVOKES', src, t, l0 + 1, origin='compiler', confidence=1.0,
+                                  implicit=True)
+                        continue
+                    after = code[z:z + 200]
+                    if s.kind == '!' or kind == K_MACRO:
+                        call = True
+                    else:
+                        call = bool(re.match(r'\s*(?:::\s*<.*?>\s*)?\(', after, re.S))
+                    if call:
+                        if src == t:
+                            st['recursive_calls'] += 1
+                        self.edge('INVOKES', src, t, l0 + 1, origin='compiler', confidence=1.0)
+                    else:
+                        self.edge('REFERENCES', src, t, l0 + 1, origin='compiler')
+                    continue
+                if kind in FIELD_KINDS:
+                    t = self.node_of.get(sym)
+                    if t is None or self.kind_of[t] != 'field' or is_use:
+                        if is_use and t is not None and kind == K_VARIANT and fi is not None:
+                            o = self.owner.get(t)
+                            if o:
+                                ex.add_rel('IMPORTS', fi.id, o)
+                        continue
+                    if src is None:
+                        blk = self.impl_at(path, l0)
+                        src = blk[4] if blk and l0 > blk[1] else None
+                        if src is None:
+                            continue
+                    if src == t:
+                        continue
+                    after = code[z:z + 6]
+                    before = code[max(0, a - 2):a]
+                    write = False
+                    if kind in (K_FIELD, K_STATIC):
+                        if ASSIGN_AFTER.match(after) and (before.endswith('.') or kind == K_STATIC):
+                            write = True
+                        elif kind == K_FIELD and not before.endswith('.') and \
+                                re.match(r'\s*(?::(?!:)|[,}])', after):
+                            write = self._in_literal(code, a)
+                    self.edge('WRITES' if write else 'READS', src, t, l0 + 1, origin='compiler')
+                    continue
+                if kind is None and s.kind == '#' and s.impl is None:
+                    continue
+        self.derives(derive_lines)
+
+    @staticmethod
+    def _pattern_or_block(code, a, z):
+        """`Name {` that is not a struct literal: after match/if/while/for ... in a header,
+        `impl Name {`, `struct Name {`, or a pattern followed by `=>` or `=`."""
+        before = code[max(0, a - 200):a]
+        last = before.rsplit('\n', 1)[-1] if False else before
+        if re.search(r'\b(?:impl|struct|enum|union|trait|for|mod)\s+(?:[\w:<>\', ]*\s)?$', last[-60:]):
+            return True
+        # the closing brace, then what follows it
+        i = code.find('{', z)
+        d, k, n = 0, i, len(code)
+        while k < n and k < i + 4000:
+            c = code[k]
+            if c == '{':
+                d += 1
+            elif c == '}':
+                d -= 1
+                if d == 0:
+                    break
+            k += 1
+        tail = code[k + 1:k + 40]
+        if re.match(r'\s*(?:=>|=(?!=)|\|(?!\|)|if\b)', tail):
+            return True             # a pattern
+        # `if let Name { .. } = x`, `match x { Name { .. } => ..`: covered above. A header
+        # `if x == Name {` cannot be told apart cheaply; rustc itself rejects it.
+        stmt = before[max(before.rfind(';'), before.rfind('{'), before.rfind('}')) + 1:]
+        if re.match(r'\s*(?:if|while|match|for)\b', stmt) and not re.search(r'[=(,]\s*$', stmt) \
+                and not re.search(r'\b(?:let|in)\b', stmt) is None:
+            return False
+        if re.match(r'\s*(?:let|if\s+let|while\s+let)\b', stmt) and '=' not in stmt:
+            return True
+        return False
+
+    @staticmethod
+    def _in_literal(code, a):
+        """Is offset `a` directly inside `Name { ... }` (a struct literal or pattern)?"""
+        d, k = 0, a - 1
+        lo = max(0, a - 3000)
+        while k >= lo:
+            c = code[k]
+            if c == '}':
+                d += 1
+            elif c == '{':
+                if d == 0:
+                    pre = code[max(0, k - 80):k].rstrip()
+                    return bool(re.search(r'[\w>]$', pre)) and not re.search(
+                        r'(?:\belse|\bloop|\bunsafe|\bmatch\s[^{]*|=>|\)|\bmove)$', pre)
+                d -= 1
+            elif c == ';' and d == 0:
+                return False
+            k -= 1
+        return False
+
+    def derives(self, derive_lines):
+        """#[derive(Clone)] on a type: the type implements Clone."""
+        for path, l0, name, sym in derive_lines:
+            # the type declared right after the attribute
+            sp = self.span.get(path)
+            if not sp:
+                continue
+            starts, items, parents = sp
+            i = bisect.bisect_left(starts, (l0, 0))
+            target = None
+            for j in (i - 1, i, i + 1):
+                if 0 <= j < len(items):
+                    a, z, nid = items[j]
+                    if self.kind_of.get(nid) == 'type' and a[0] <= l0 <= z[0] \
+                            and l0 <= self.types[nid]['line'] - 1:
+                        target = nid
+            if target is None:
+                continue
+            syms = self.traits_by_name.get(name) or self.ext_traits.get(name)
+            if syms and len(syms) == 1:
+                t = self.target_type(next(iter(syms)))
+            else:
+                s = self.sym(sym)
+                fq = f'{s.crate}.{name}'
+                t = 'rsxt:' + fq
+                self.ext_types.setdefault(t, (name, fq, s.crate))
+            if t and t != target:
+                self.edge('IMPLEMENTS', target, t, l0 + 1, origin='compiler', via='derive')
+                self.stats['derived_impls'] += 1
+
+    def supertraits(self):
+        """`trait A: B + C`: A extends B and C."""
+        for path, b in self.docs:
+            traits = [(nid, row) for nid, row in self.types.items()
+                      if row['path'] == path and row['kind'] == K_TRAIT]
+            if not traits:
+                continue
+            occ, _ = document(b, want_syms=False)
+            raw, code, starts = self.text(path)
+            for nid, row in traits:
+                l0, c0 = row['line'] - 1, row['col']
+                a = starts[l0] + c0
+                z = a
+                n = len(code)
+                while z < n and code[z] not in '{;':
+                    z += 1
+                head = code[a:z]
+                m = re.match(r"\w+\s*(?:<[^{;]*?>)?\s*:(?!:)", head)
+                if not m:
+                    continue
+                bound_end = a + (head.find(' where ') if ' where ' in head else len(head))
+                wh = re.search(r'\bwhere\b', head)
+                bound_end = a + (wh.start() if wh else len(head))
+                bound_start = a + m.end()
+                depth_at = {}
+                d = 0
+                for i in range(bound_start, bound_end):
+                    c = code[i]
+                    if c in '<(':
+                        d += 1
+                    elif c in '>)' and code[i - 1] != '-':
+                        d -= 1
+                    depth_at[i] = d
+                for rng, sym, roles, enc in occ:
+                    if roles & 1 or not rng or rng[0] >= len(starts):
+                        continue
+                    p = starts[rng[0]] + rng[1]
+                    if bound_start <= p < bound_end and depth_at.get(p, 0) == 0 \
+                            and not sym.startswith('local '):
+                        s = self.sym(sym)
+                        if s.kind != '#':
+                            continue
+                        t = self.target_type(sym)
+                        if t and t != nid:
+                            self.edge('EXTENDS', nid, t, row['line'], origin='compiler')
+                            self.stats['supertraits'] += 1
+
+    def run(self):
+        t0 = time.time()
+        ex = self.ex
+        self.load()
+        self.make_nodes()
+        # enclosing ranges, for spans
+        enc_of = {}
+        for path in self.defs:
+            for rng, enc, sym in self.defs[path]:
+                enc_of[(path, rng[0], rng[1])] = enc
+        for rows in (self.types, self.methods, self.fields):
+            for nid, row in rows.items():
+                e = enc_of.get((row['path'], row['line'] - 1, row['col']))
+                row['_enc'] = ((e[0], e[1]), (e[2], e[3])) if e else \
+                    ((row['line'] - 1, 0), (row['line'] - 1, 10 ** 6))
+        self.ext_traits = defaultdict(set)
+        self.resolve_impls()
+        self.name_things()
+        self.build_spans()
+        self.references()
+        self.supertraits()
+        for typ, d in self.edges.items():
+            for (s, t), p in d.items():
+                ls = sorted(p.pop('_lines'))
+                if ls:
+                    p['line'] = ls[0]
+                    if len(ls) > 1:
+                        p['lines'] = ls
+                ex.add_rel(typ, s, t, **p)
+                self.stats['edges_' + typ] += 1
+        # type-level dependencies, as for JVM code
+        w = Counter()
+
+        def enc(n):
+            return n if self.kind_of.get(n) == 'type' else self.owner.get(n)
+        for typ in ('EXTENDS', 'IMPLEMENTS', 'INVOKES', 'CREATES', 'USES', 'READS', 'WRITES',
+                    'REFERENCES'):
+            for (s, t) in self.edges[typ]:
+                a, b = enc(s), enc(t) if t in self.kind_of else (t if t in self.ext_types else None)
+                if a is None or b is None or a == b or b in self.ext_types:
+                    continue
+                w[(a, b)] += 1
+        for (a, b), c in w.items():
+            ex.add_rel('DEPENDS_ON', a, b, weight=c)
+        st = self.stats
+        st['files'] = len(self.docs)
+        st['types'], st['methods'], st['fields'] = len(self.types), len(self.methods), \
+            len(self.fields)
+        st['library_types'], st['library_methods'] = len(self.ext_types), len(self.ext_methods)
+        log(f'rust: {st["files"]} files from rust-analyzer: {st["types"]} types, '
+            f'{st["methods"]} functions and methods, {st["fields"]} fields, '
+            f'{st["edges_INVOKES"]} calls, {st["impls_of_traits"]} trait impls '
+            f'(+{st["derived_impls"]} derived) in {time.time() - t0:.1f}s')
+        for k, v in st.items():
+            ex.stats['rust_' + k] = v
+        return self
+
+
+def build(ex, scip_paths):
+    r = Rust(ex, scip_paths).run()
+    ex.rust = r
+    # the indexer's own nodes of the covered files are replaced by these
+    all_rs = sorted(p for p, fi in ex.files.items() if fi.ext == '.rs')
+    ex.rust_uncovered_files = [p for p in all_rs if p not in r.covered]
+    return r
+
+
+def _clean(s, limit=0):
+    s = ' '.join(str(s or '').split())
+    return s[:limit] if limit else s
+
+
+def write_nodes(ex, w):
+    r = getattr(ex, 'rust', None)
+    if r is None:
+        return
+    crate_art = {}
+    for d, (name, group) in ex.artifacts.items():
+        crate_art[name.replace('-', '_')] = name
+    supers = defaultdict(list)
+    for typ in ('IMPLEMENTS', 'EXTENDS'):
+        for (s, t), p in r.edges[typ].items():
+            n = r.types[t]['name'] if t in r.types else r.ext_types.get(t, ('?',))[0]
+            if n not in supers[s]:
+                supers[s].append(n)
+    f, wr, path = w('rust_types.csv', [':ID', ':LABEL', 'name', 'fqn', 'path', 'startLine:int',
+                                       'endLine:int', 'package', 'artifact', 'language',
+                                       'isTest:boolean', 'doc', 'superTypes',
+                                       'compiled:boolean', 'signature'])
+    for nid, row in r.types.items():
+        labels = (TYPE_KINDS.get(row['kind']) or 'Class;Impl') + ';Rust'
+        wr.writerow([nid, labels, row['name'], row['fqn'], row['path'], row['line'], row['end'],
+                     row['module'], crate_art.get(row['crate'], row['crate']), 'Rust',
+                     'true' if row['test'] else 'false', _clean(row['doc'], 400),
+                     _clean(', '.join(supers.get(nid, ())), 400), 'true',
+                     _clean(row['sig'], 400)])
+    f.close()
+    ex.node_files.append(('Type', path))
+    # methods: several of one fqn (impls of one trait for a type, cfg variants) are told
+    # apart by their parameters, as overloads are
+    by_fqn = defaultdict(list)
+    for nid, row in r.methods.items():
+        by_fqn[row['fqn']].append(nid)
+    f, wr, path = w('rust_methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'signature', 'returnType',
+                                         'path', 'startLine:int', 'endLine:int', 'lines:int',
+                                         'complexity:int', 'isTest:boolean', 'doc',
+                                         'overloadCount:int', 'overloads', 'params',
+                                         'arity:int', 'sig', 'language'])
+    cx = getattr(ex, 'rust_complexity', {})
+    for nid, row in r.methods.items():
+        labels = ['Rust']
+        if row['kind'] == K_MACRO:
+            labels.append('Macro')
+            types, ret = None, ''
+        else:
+            types, ret = sig_params(row['sig'])
+            if row['_owner_any'] is None or row['_owner_any'] not in r.types:
+                labels.append('Function')
+        params = '(' + ', '.join(types) + ')' if types is not None else ''
+        same = by_fqn[row['fqn']]
+        ov = ''
+        if len(same) > 1:
+            ov = ' | '.join(
+                '(' + ', '.join(sig_params(r.methods[x]['sig'])[0] or ()) + ')' for x in same)
+        # as for JVM methods: from the parameter list on
+        m = re.search(r'\bfn\s+\w+\s*', row['sig'])
+        short = row['sig'][m.end():] if m else ''
+        wr.writerow([nid, ';'.join(labels), row['name'], row['fqn'], _clean(short, 600),
+                     _clean(ret, 200), row['path'], row['line'], row['end'],
+                     row['end'] - row['start'] + 1, cx.get((row['path'], row['line']), 0),
+                     'true' if row['test'] else 'false', _clean(row['doc'], 400),
+                     len(same) if len(same) > 1 else '', ov[:1500], params,
+                     len(types) if types is not None else '',
+                     row['fqn'] + (params if len(same) > 1 else ''), 'Rust'])
+    f.close()
+    ex.node_files.append(('Method', path))
+    f, wr, path = w('rust_fields.csv', [':ID', ':LABEL', 'name', 'fqn', 'type', 'path',
+                                        'startLine:int', 'compiled:boolean'])
+    for nid, row in r.fields.items():
+        lab = {K_VARIANT: 'Variant', K_CONST: 'Constant', K_STATIC: 'Variable'}.get(row['kind'], '')
+        sig = row['sig']
+        k = _top_colon(sig)
+        typ = sig[k + 1:].split('=')[0].strip() if k >= 0 and row['kind'] != K_VARIANT else ''
+        wr.writerow([nid, lab, row['name'], row['fqn'], _clean(typ, 200), row['path'],
+                     row['line'], 'true'])
+    f.close()
+    ex.node_files.append(('Field', path))
+    f, wr, path = w('rust_ext_types.csv', [':ID', ':LABEL', 'name', 'fqn', 'package',
+                                           'external:boolean'])
+    for key, (name, fq, pkg) in r.ext_types.items():
+        wr.writerow([key, 'External', name, fq, pkg, 'true'])
+    f.close()
+    ex.node_files.append(('Type', path))
+    f, wr, path = w('rust_ext_methods.csv', [':ID', ':LABEL', 'name', 'fqn', 'external:boolean',
+                                             'sig'])
+    for key, (name, fq) in r.ext_methods.items():
+        wr.writerow([key, 'External', name, fq, 'true', fq])
+    f.close()
+    ex.node_files.append(('Method', path))
+    # modules are the packages
+    pk = set(r.packages)
+    for rows in (r.types, r.methods, r.fields):
+        for row in rows.values():
+            if row['module']:
+                pk.add(row['module'])
+    allp = set()
+    for p in pk:
+        parts = p.split('.')
+        for i in range(1, len(parts) + 1):
+            allp.add('.'.join(parts[:i]))
+    f, wr, path = w('rust_packages.csv', [':ID', 'fqn', 'name'])
+    for p in sorted(allp):
+        wr.writerow(['pkg:' + p, p, p.rsplit('.', 1)[-1]])
+        if '.' in p:
+            ex.add_rel('CONTAINS', 'pkg:' + p.rsplit('.', 1)[0], 'pkg:' + p)
+    f.close()
+    ex.node_files.append(('Package', path))
+    for nid, row in r.types.items():
+        if row.get('_owner_any') is None or row.get('impl'):
+            if row['module']:
+                ex.add_rel('CONTAINS', 'pkg:' + row['module'], nid)
+            fi = ex.files.get(row['path'])
+            if fi is not None and fi.artifact is not None:
+                ex.add_rel('CONTAINS', 'art:' + fi.artifact, nid)
+    # the files: language and module
+    mod_of = {}
+    for rows in (r.types, r.methods, r.fields):
+        for row in rows.values():
+            m = mod_of.get(row['path'])
+            if m is None or len(row['module']) < len(m):
+                mod_of[row['path']] = row['module']
+    for p, fr in ex.file_rows.items():
+        if p.endswith('.rs'):
+            fr[7] = 'Rust'
+            fr[5] = mod_of.get(p, '')
+            if RE_TEST_PATH.search(p):
+                fr[8] = 'true'
