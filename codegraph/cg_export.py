@@ -515,6 +515,62 @@ class Exporter:
             self._lines[n[3]] = lines
         return '\n'.join(lines[max(0, (n[4] or 0) - 1):n[5] or 0])
 
+    def scala_method_ends(self):
+        """The Scala parser ends a method without braces (`def f(a: A): B =` and an
+        expression on the next line) on the line the next method starts on. The rules
+        that read a method's text then read the head of the next one. A method, or one
+        of its declarations, that runs into another that does not end inside it stops
+        on the line before."""
+        N = self.nodes
+        by_file = defaultdict(list)
+        for nid, k in self.kind.items():
+            if k == 'method' and (N[nid][3] or '').endswith(('.scala', '.sc')):
+                n = N[nid]
+                if n[4] and n[5]:
+                    by_file[n[3]].append((n[4], n[5], nid, None))
+                for v in n[6].get('variants') or ():
+                    if (v.get('file_path') or n[3]) == n[3] and v.get('start_line') \
+                            and v.get('end_line'):
+                        by_file[n[3]].append((v['start_line'], v['end_line'], nid, v))
+        fixed = 0
+        for spans in by_file.values():
+            spans.sort(key=lambda x: (x[0], -x[1]))
+            starts = [x[0] for x in spans]
+            for a, b, nid, v in spans:
+                end = b
+                i = bisect.bisect_right(starts, a)
+                while i < len(spans) and spans[i][0] <= b:
+                    s2, e2 = spans[i][0], spans[i][1]
+                    # the next one starts on our last line, or the two overlap: not nested
+                    if s2 > a and (s2 == b or e2 > b):
+                        end = min(end, s2 - 1)
+                        break
+                    i += 1
+                if end < b and end >= a:
+                    fixed += 1
+                    if v is not None:
+                        v['end_line'] = end
+                    else:
+                        n = N[nid]
+                        N[nid] = type(n)(list(n[:5]) + [end] + list(n[6:]))
+        self.stats['scala_method_ends_fixed'] = fixed
+
+    def scala_spans(self, nid):
+        """(first line, code) of a method node; one per declaration when the node
+        stands for several overloads in its file."""
+        n = self.nodes[nid]
+        spans = sorted({(v['start_line'], v['end_line']) for v in n[6].get('variants') or ()
+                        if (v.get('file_path') or n[3]) == n[3]
+                        and 0 < (v.get('start_line') or 0) <= (v.get('end_line') or 0)})
+        if len(spans) < 2:
+            return [(n[4] or 0, self.scala_code(nid))]
+        self.node_text(nid)                       # reads the file
+        lines = self._lines.get(n[3]) or []
+
+        def blank(m):
+            return re.sub(r'[^\n]', ' ', m.group(0))
+        return [(a, RE_SCALA_NOISE.sub(blank, '\n'.join(lines[a - 1:b]))) for a, b in spans]
+
     def scala_code(self, nid):
         """node_text with comments and string contents blanked (same length and lines),
         so that text rules do not read names out of prose."""
@@ -1673,63 +1729,63 @@ class Exporter:
             fi = self.files.get(N[s][3])
             if fi is None:
                 continue
-            body = self.scala_code(s)
-            if '.' not in body:
-                continue
-            enc = self.enclosing_type(s)
-            outer = None                 # text of the enclosing type, read when needed
-            typed = {}                   # receiver name -> (type node | None, strategy)
-            for m in re_use.finditer(body):
-                recv, name = m.group(1), m.group(2)
-                if recv in ('this', 'super'):
+            for base, body in self.scala_spans(s):
+                if '.' not in body:
                     continue
-                if recv not in typed:
-                    decl = r'(?<![\w.$])' + re.escape(recv) + \
-                           r'(?:\s*:\s*|\s*=\s*new\s+)([A-Z][\w.]*)'
-                    d = re.search(decl, body)
-                    if d is None and enc is not None:
-                        if outer is None:
-                            outer = self.node_text(enc)
-                        d = re.search(decl, outer)
-                    if d is not None:
-                        typed[recv] = (self.resolve_type_name(fi, d.group(1), enc)[0],
-                                       'scala_declared_receiver')
-                    else:
-                        t = rhs_type(recv, body, enc, fi, 0)
-                        if t is not None:
-                            typed[recv] = (t, 'scala_inferred_receiver')
+                enc = self.enclosing_type(s)
+                outer = None                 # text of the enclosing type, read when needed
+                typed = {}                   # receiver name -> (type node | None, strategy)
+                for m in re_use.finditer(body):
+                    recv, name = m.group(1), m.group(2)
+                    if recv in ('this', 'super'):
+                        continue
                     if recv not in typed:
-                        t = None
-                        local = re.search(r'\b(?:val|var|def|case)\s+' + re.escape(recv)
-                                          + r'\b|(?<![\w.$])' + re.escape(recv)
-                                          + r'\s*(?:=>|<-|@)', body)
-                        if local is None:
-                            e, hops = enc, 0
-                            while t is None and e is not None and hops < 20:
-                                mem = lookup(e, recv)
-                                if mem is not None:
-                                    t = result_type(mem)
-                                    break
-                                e, hops = self.parent.get(e), hops + 1
-                        typed[recv] = (t, 'scala_member_receiver')
-                t, strategy = typed[recv]
-                pos = m.end()
-                while t is not None:
-                    callee = lookup(t, name)
-                    if callee is None:
-                        break
-                    if (s, callee) not in have:
-                        self.add_rel('INVOKES', s, callee,
-                                     line=(N[s][4] or 0) + body[:pos].count('\n'),
-                                     confidence=0.7, strategy=strategy)
-                        have.add((s, callee))
-                        st[strategy + '_calls'] += 1
-                    pos = after_args(body, pos)
-                    nx = re_next.match(body, pos) if pos >= 0 else None
-                    if nx is None:
-                        break
-                    t, name, pos, strategy = result_type(callee), nx.group(1), nx.end(), \
-                        'scala_call_chain'
+                        decl = r'(?<![\w.$])' + re.escape(recv) + \
+                               r'(?:\s*:\s*|\s*=\s*new\s+)([A-Z][\w.]*)'
+                        d = re.search(decl, body)
+                        if d is None and enc is not None:
+                            if outer is None:
+                                outer = self.node_text(enc)
+                            d = re.search(decl, outer)
+                        if d is not None:
+                            typed[recv] = (self.resolve_type_name(fi, d.group(1), enc)[0],
+                                           'scala_declared_receiver')
+                        else:
+                            t = rhs_type(recv, body, enc, fi, 0)
+                            if t is not None:
+                                typed[recv] = (t, 'scala_inferred_receiver')
+                        if recv not in typed:
+                            t = None
+                            local = re.search(r'\b(?:val|var|def|case)\s+' + re.escape(recv)
+                                              + r'\b|(?<![\w.$])' + re.escape(recv)
+                                              + r'\s*(?:=>|<-|@)', body)
+                            if local is None:
+                                e, hops = enc, 0
+                                while t is None and e is not None and hops < 20:
+                                    mem = lookup(e, recv)
+                                    if mem is not None:
+                                        t = result_type(mem)
+                                        break
+                                    e, hops = self.parent.get(e), hops + 1
+                            typed[recv] = (t, 'scala_member_receiver')
+                    t, strategy = typed[recv]
+                    pos = m.end()
+                    while t is not None:
+                        callee = lookup(t, name)
+                        if callee is None:
+                            break
+                        if (s, callee) not in have:
+                            self.add_rel('INVOKES', s, callee,
+                                         line=base + body[:pos].count('\n'),
+                                         confidence=0.7, strategy=strategy)
+                            have.add((s, callee))
+                            st[strategy + '_calls'] += 1
+                        pos = after_args(body, pos)
+                        nx = re_next.match(body, pos) if pos >= 0 else None
+                        if nx is None:
+                            break
+                        t, name, pos, strategy = result_type(callee), nx.group(1), nx.end(), \
+                            'scala_call_chain'
 
     def scala_unqualified_calls(self):
         """Scala `name(...)` without a receiver: a method of the enclosing types, their
@@ -1776,66 +1832,66 @@ class Exporter:
             fi = self.files.get(N[s][3])
             if fi is None:
                 continue
-            body = self.scala_code(s)
-            head_end = body.find('=')    # skip the def's own name and parameter list
-            seen = named.setdefault(s, set())
-            for m in re_bare.finditer(body, max(head_end, 0)):
-                name = m.group(1)
-                if name in skip or name in seen:
-                    continue
-                e, hops, callee = self.enclosing_type(s), 0, None
-                while callee is None and e is not None and hops < 20:
-                    callee = in_type(e, name)
-                    e, hops = self.parent.get(e), hops + 1
-                if callee is None or callee == s or \
-                        (N[callee][6].get('param_count') or 0) != 0:
-                    continue
-                seen.add(name)
-                e, hops, is_val = self.enclosing_type(s), 0, False
-                while not is_val and e is not None and hops < 20:
-                    is_val = name in vals.get(e, ()) or any(
-                        name in vals.get(sup, ()) for sup in self.super_closure(e))
-                    e, hops = self.parent.get(e), hops + 1
-                if is_val:
-                    continue             # the nearest member may be the val: a read
-                ls = body.rfind('\n', 0, m.start()) + 1
-                if body[ls:m.start()].lstrip().startswith('case ') and \
-                        '=>' not in body[ls:m.start()]:
-                    continue             # a name bound by a pattern
-                if re.search(r'\b(?:val|var|def|case)\s+' + re.escape(name) + r'\b|(?<![\w.$])'
-                             + re.escape(name) + r'\s*(?:=>|<-|@|:)', body[1:]):
-                    continue             # a local name
-                self.add_rel('INVOKES', s, callee,
-                             line=(N[s][4] or 0) + body[:m.start()].count('\n'),
-                             confidence=0.6, strategy='scala_bare_member')
-                bare += 1
-            for m in re_call.finditer(body, max(head_end, 0)):
-                name = m.group(1)
-                if name in skip or name in seen:
-                    continue
-                seen.add(name)
-                if re.search(r'\b(?:def|val|var)\s+' + re.escape(name) + r'\b', body[1:]):
-                    continue             # a local def or val
-                callee, e, hops = None, self.enclosing_type(s), 0
-                while callee is None and e is not None and hops < 20:
-                    callee = in_type(e, name)
-                    e, hops = self.parent.get(e), hops + 1
-                if callee is None and name in fi.imports:
-                    o = fi.imports[name].rsplit('.', 1)[0]
-                    for c in (self.type_by_fqn.get(o + '$'), self.type_by_fqn.get(o)):
-                        if c is not None and callee is None:
-                            callee = methods.get(c, {}).get(name)
-                if callee is None:
-                    for w in fi.wild:
-                        for c in (self.type_by_fqn.get(w + '$'), self.type_by_fqn.get(w)):
+            for base, body in self.scala_spans(s):
+                head_end = body.find('=')    # skip the def's own name and parameter list
+                seen = named.setdefault(s, set())
+                for m in re_bare.finditer(body, max(head_end, 0)):
+                    name = m.group(1)
+                    if name in skip or name in seen:
+                        continue
+                    e, hops, callee = self.enclosing_type(s), 0, None
+                    while callee is None and e is not None and hops < 20:
+                        callee = in_type(e, name)
+                        e, hops = self.parent.get(e), hops + 1
+                    if callee is None or callee == s or \
+                            (N[callee][6].get('param_count') or 0) != 0:
+                        continue
+                    seen.add(name)
+                    e, hops, is_val = self.enclosing_type(s), 0, False
+                    while not is_val and e is not None and hops < 20:
+                        is_val = name in vals.get(e, ()) or any(
+                            name in vals.get(sup, ()) for sup in self.super_closure(e))
+                        e, hops = self.parent.get(e), hops + 1
+                    if is_val:
+                        continue             # the nearest member may be the val: a read
+                    ls = body.rfind('\n', 0, m.start()) + 1
+                    if body[ls:m.start()].lstrip().startswith('case ') and \
+                            '=>' not in body[ls:m.start()]:
+                        continue             # a name bound by a pattern
+                    if re.search(r'\b(?:val|var|def|case)\s+' + re.escape(name) + r'\b|(?<![\w.$])'
+                                 + re.escape(name) + r'\s*(?:=>|<-|@|:)', body[1:]):
+                        continue             # a local name
+                    self.add_rel('INVOKES', s, callee,
+                                 line=base + body[:m.start()].count('\n'),
+                                 confidence=0.6, strategy='scala_bare_member')
+                    bare += 1
+                for m in re_call.finditer(body, max(head_end, 0)):
+                    name = m.group(1)
+                    if name in skip or name in seen:
+                        continue
+                    seen.add(name)
+                    if re.search(r'\b(?:def|val|var)\s+' + re.escape(name) + r'\b', body[1:]):
+                        continue             # a local def or val
+                    callee, e, hops = None, self.enclosing_type(s), 0
+                    while callee is None and e is not None and hops < 20:
+                        callee = in_type(e, name)
+                        e, hops = self.parent.get(e), hops + 1
+                    if callee is None and name in fi.imports:
+                        o = fi.imports[name].rsplit('.', 1)[0]
+                        for c in (self.type_by_fqn.get(o + '$'), self.type_by_fqn.get(o)):
                             if c is not None and callee is None:
                                 callee = methods.get(c, {}).get(name)
-                if callee is None or callee == s:
-                    continue
-                self.add_rel('INVOKES', s, callee,
-                             line=(N[s][4] or 0) + body[:m.start()].count('\n'),
-                             confidence=0.7, strategy='scala_unqualified')
-                added += 1
+                    if callee is None:
+                        for w in fi.wild:
+                            for c in (self.type_by_fqn.get(w + '$'), self.type_by_fqn.get(w)):
+                                if c is not None and callee is None:
+                                    callee = methods.get(c, {}).get(name)
+                    if callee is None or callee == s:
+                        continue
+                    self.add_rel('INVOKES', s, callee,
+                                 line=base + body[:m.start()].count('\n'),
+                                 confidence=0.7, strategy='scala_unqualified')
+                    added += 1
         self.stats['scala_unqualified_calls'] = added
         self.stats['scala_bare_member_calls'] = bare
 
@@ -2595,6 +2651,28 @@ class Exporter:
                    if pat.search('\n'.join(src[info[i][2] - 1:info[i][3]]))]
             return got or list(split[old])
 
+        def mention_lines(old, t):
+            """{declaration of `old`: first line of its body that calls by the name of `t`}"""
+            name = N[t][1] if t in N else ''
+            if not name or not re.fullmatch(r'[\w$]+', name):
+                return {}
+            src = self.lines_of(N[old][3])
+            # a caller of the same name: only on a receiver, a bare call is to itself
+            pat = re.compile((r'\.\s*' if N[old][1] == name else r'(?<![\w$])')
+                             + re.escape(name) + r'\s*[(\[{]')
+            got = {}
+            for i in split[old]:
+                # not the declaration's own head: `def name(` of an overload calling another
+                for k in range(info[i][2] - 1, min(info[i][3], len(src))):
+                    line = src[k]
+                    if k == info[i][2] - 1:
+                        line = line.split('=', 1)[1] if N[old][1] == name and '=' in line \
+                            else (line if N[old][1] != name else '')
+                    if pat.search(line):
+                        got[i] = k + 1
+                        break
+            return got
+
         def sig_types(nid):
             if nid in info:
                 return info[nid][4]
@@ -2721,6 +2799,18 @@ class Exporter:
                         for a in (mentions(s, t) if ss is not None else [s]):
                             for b in tts:
                                 groups[(a, b)].update(lines)
+                if ss is not None and typ == 'INVOKES' and not at and groups \
+                        and p.get('origin') is None and isinstance(t, int):
+                        # from source alone the indexer has one line per caller and
+                        # callee: the other declarations of the caller that name the
+                        # callee call it too
+                    have_from = {a for a, _ in groups}
+                    tos = {b for _, b in groups}
+                    for a2, ln2 in mention_lines(s, t).items():
+                        if a2 not in have_from:
+                            st['split_calls_from_other_declarations'] += 1
+                            for b in tos:
+                                groups[(a2, b)].add(ln2)
                 for (a, b), ls in groups.items():
                     q = dict(p)
                     ls = sorted(x for x in ls if x)
@@ -2923,6 +3013,7 @@ class Exporter:
         self.raw_rel_types = set()
         self.load()
         self.compute_fqns()
+        self.scala_method_ends()
         t = time.time()
         self.map_edges()
         self.kotlin_property_twins()

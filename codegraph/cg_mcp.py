@@ -269,6 +269,11 @@ TOOLS = [
                                      'when the method is declared in a supertype shared by '
                                      'unrelated types.'},
          'include_tests': {'type': 'boolean', 'description': 'Include test code (default true).'},
+         'path': {'type': 'string',
+                  'description': 'Only callers, readers and other users whose file is under '
+                                 'this directory (or is this file), e.g. `core/src/main`. '
+                                 'Also how to ask for one of several source trees that '
+                                 'declare the same class.'},
          'args': {'type': 'integer',
                   'description': 'For a method with overloads: only the overloads with '
                                  'this many parameters. For exactly one, write the symbol '
@@ -1133,8 +1138,8 @@ class Tools:
                                'the same qualified name: ' + ', '.join(where[:6])
                                + (' ...' if len(where) > 6 else '')
                                + '. The graph tells them apart by path only; the answer '
-                                 'above covers all of them. Filter on `path` in `cypher` '
-                                 'for one.')
+                                 'above covers all of them. Give `usages` a `path` for '
+                                 'the users in one tree, or filter on `path` in `cypher`.')
             if want is not None and all(r[6] == rows[0][6] for r in rows):
                 return rows[0], None       # one overload, declared more than once
             if len(rows) > 1:              # every overload: no single signature or params
@@ -1540,6 +1545,9 @@ class Tools:
         labels, fqn, path, line, sig, _ = row[:6]
         params = row[6] if len(row) > 6 else None
         tf = '' if tests else 'AND NOT coalesce(c.isTest, false) AND NOT c.path CONTAINS "/test/" '
+        under = (a.get('path') or '').strip().lstrip('./')
+        if under:       # only what uses it from this directory or file
+            tf += f'AND coalesce(c.path, "") STARTS WITH {json.dumps(under)} '
         # the overloads with this many parameters; where overloads still share a node
         # (not Java, or not readable), the call lines with this many arguments
         af = ('AND (m.arity = $args OR m.arity IS NULL AND (r.argcs IS NULL OR $args IN r.argcs)) '
@@ -1547,6 +1555,8 @@ class Tools:
         # one overload when the symbol named its parameter types, else all of them
         M = '(m:Method {fqn:$f, params:$params})' if params is not None else '(m:Method {fqn:$f})'
         out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
+        if under:
+            out.append(f'Only users under {under} are listed (subtypes and overriders: all).')
         P = {'f': fqn, 'limit': limit + 1, 'params': params,
              'args': int(a['args']) if a.get('args') is not None else -1}
         over = False
