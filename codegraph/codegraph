@@ -395,6 +395,15 @@ def build_libs(repo, base):
     return cg_bytecode.lib_types(jars, os.path.join(base, 'bytecode-cache', 'libs'))
 
 
+def indexer_dbs(d):
+    """The indexer's project databases in d (not its config or activity files)."""
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    return [f for f in names if f.endswith('.db') and not f.startswith('_') and f != 'activity.db']
+
+
 def cmd_index(argv):
     import argparse
     ap = argparse.ArgumentParser(prog='codegraph index')
@@ -424,7 +433,8 @@ def cmd_index(argv):
                          'so the next refresh re-indexes only changed files')
     ap.add_argument('--compact', dest='compact', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--reuse-index', action='store_true',
-                    help='skip the indexer run and re-export the existing index')
+                    help='skip the indexer run and re-export the index kept by --no-compact '
+                         '(runs the indexer when there is none)')
     a = ap.parse_args(argv)
     if a.no_bytecode:
         a.bytecode = []
@@ -476,6 +486,10 @@ def cmd_index(argv):
         sig = ''
     sig_file = os.path.join(p['cbm'], '.indexer-binary')
     old_sig = open(sig_file).read().strip() if os.path.exists(sig_file) else None
+    if a.reuse_index and not indexer_dbs(p['cbm']):
+        log('warning: no indexer database to reuse (index removes it unless --no-compact): '
+            'running the indexer')
+        a.reuse_index = False
     if not a.reuse_index and os.path.isdir(p['cbm']) and old_sig != sig:
         if os.listdir(p['cbm']):
             log('the indexer binary changed since the last run: indexing from scratch')
@@ -489,8 +503,7 @@ def cmd_index(argv):
                             '--mode', a.mode], env=env, capture_output=True, text=True)
         if r.returncode != 0:
             die('indexer failed:\n' + (r.stderr or r.stdout)[-2000:])
-    dbs = [f for f in os.listdir(p['cbm']) if f.endswith('.db') and not f.startswith('_')
-           and f != 'activity.db']
+    dbs = indexer_dbs(p['cbm'])
     if not dbs:
         die('indexer produced no database in ' + p['cbm'])
     db = max((os.path.join(p['cbm'], f) for f in dbs), key=os.path.getmtime)

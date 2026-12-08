@@ -550,6 +550,58 @@ def test_module_without_class_files():
         assert 'q.' not in q("MATCH (x:External) WHERE x.fqn STARTS WITH 'q.' RETURN x.fqn")
 
 
+def test_contradicted_source_call():
+    """A source call edge guessed from the assignment's declared type is dropped when the
+    class file calls a same-named method of an unrelated type at that line.
+    (Needs the indexer, relate and a JDK; skipped without them.)"""
+    me = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'codegraph')
+    try:
+        cli.find_cbm(), cli.find_relate()
+    except SystemExit:
+        print('skip test_contradicted_source_call: no indexer or relate')
+        return
+    if not shutil.which('javac'):
+        print('skip test_contradicted_source_call: no javac')
+        return
+    src = (
+        'package p;\nimport java.util.Map;\n'
+        'interface Command { void serialize(int channel); }\n'
+        'class NodeCommand implements Command { public void serialize(int channel) {} }\n'
+        'class MutableNode { NodeCommand serialize(long id, int ctx) { return new NodeCommand(); } }\n'
+        'class Mutation { MutableNode node = new MutableNode(); }\n'
+        'public class G {\n'
+        '    void extract(Map<Long, Mutation> updates) {\n'
+        '        for (var keyValue : updates.entrySet()) {\n'
+        '            var mutation = keyValue.getValue();\n'
+        '            NodeCommand node = mutation.node.serialize(keyValue.getKey(), 2);\n'
+        '            Command c = node;\n'
+        '            c.serialize(1);\n'
+        '        }\n'
+        '    }\n'
+        '}\n')
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        os.makedirs(os.path.join(d, 'src/main/java/p'))
+        with open(os.path.join(d, 'src/main/java/p/G.java'), 'w') as f:
+            f.write(src)
+        run = lambda *c: subprocess.run(c, cwd=d, capture_output=True, text=True)
+        run('git', 'init', '-q')
+        run('git', '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'a',
+            '--allow-empty')
+        env = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
+        subprocess.run(['javac', '-d', 'target/classes', 'src/main/java/p/G.java'], cwd=d,
+                       check=True, env=env)
+        r = run(me, 'index', d)
+        got = run(me, 'query', d, "MATCH (:Method {name:'extract'})-[:INVOKES]->(m) "
+                  "WHERE m.name = 'serialize' RETURN m.fqn", '--raw').stdout
+        assert 'p.MutableNode.serialize' in got, (got, r.stderr[-800:])
+        assert 'p.Command.serialize' in got, (got, r.stderr[-800:])      # an override: kept
+        assert 'p.NodeCommand.serialize' not in got, got
+        # index compacted the indexer database away: --reuse-index warns and indexes
+        r = run(me, 'index', d, '--reuse-index')
+        assert r.returncode == 0 and 'no indexer database to reuse' in r.stderr, r.stderr[-800:]
+
+
 def test_source_accuracy():
     both, bc_, src = {'origin': 'both'}, {'origin': 'bytecode'}, {'origin': 'source'}
     idx = {t: {} for t in ('INVOKES', 'READS', 'WRITES', 'EXTENDS', 'IMPLEMENTS')}

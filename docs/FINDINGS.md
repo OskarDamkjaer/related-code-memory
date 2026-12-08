@@ -3423,6 +3423,30 @@ builds; `index` still stops without class files and names a command, and
 stale or unbuilt files are still reported. A `build` option stored by an
 earlier index is ignored. Checked on a three-class fixture, one run.
 
+### Source calls the class file contradicts (2026-12-08)
+
+Found in a colleague trial on the full neo4j repository (with enterprise,
+at 9b58bfc34630). `usages StorageCommand.serialize` listed
+`GraphUpdates.java:273` and `:278` as callers of an override. Those lines
+call `MutableNode.serialize(long, ctx)`. The receiver is a `var` from a
+generic, so the parser fell back to the declared type of the assignment
+target (`NodeCommand node = ...`, strategy `lsp_type_dispatch`). The merge
+kept that guess as `origin: source` next to the compiled edge.
+
+The merge now drops a source call edge when the class file has a call at
+the same line, from the same caller, to a method of the same name, and the
+guessed method's type is unrelated: not a supertype or subtype of the
+compiled callee's type, not a supertype of the compiled receiver (so
+`CountsStore.close` on a `GBPTreeCountsStore` stays), and not a copy of the
+same class in another module. On that neo4j, one run: 1,098 edges dropped,
+707 of them `suffix_match` edges that were dropped before as name guesses.
+The rest: `field_type_hint` 223, `import_map` 44, Scala receiver guesses
+about 60, `lsp_type_dispatch` 25. A sample of 10 checked by hand were all
+wrong edges. Test: `test_contradicted_source_call`.
+
+`index --reuse-index` with no indexer database left (compact, the default,
+removes it) now warns and runs the indexer instead of failing.
+
 ## Memory and query speed (2026-12-04)
 
 Each MCP server used to keep its own `relate serve` with the whole graph:

@@ -1748,6 +1748,31 @@ def merge(ex, classes):
         rg = q.pop('_ranges', None)
         if rg:
             q['ranges'] = [x for a_ in sorted(rg)[:200] for x in (min(a_, rg[a_]), rg[a_])]
+    # (caller, line) -> the methods the compiler calls there, and their receiver types
+    called_at = defaultdict(set)
+    for (s, t), p in idx['INVOKES'].items():
+        if p.get('origin') in ('bytecode', 'both') and isinstance(t, int):
+            rs = frozenset(r for r in (cls_by.get(canon(x)) for x in p.get('_recv') or ())
+                           if r is not None)
+            for l_ in p.get('_lines') or ():
+                called_at[(s, l_)].add((t, rs))
+
+    def related(c, rs, t):
+        tc, tt = enc_of(c), enc_of(t)
+        # copies of one class in two modules (same name): which one is meant is not ours to say
+        return tc == tt or fqn.get(tc) == fqn.get(tt) \
+            or tc in ex.super_closure(tt) or tt in ex.super_closure(tc) \
+            or any(tt == r or tt in ex.super_closure(r) for r in rs)
+
+    def contradicted(s, t, p):
+        """The compiler calls a method of this name at this line, of a type unrelated to
+        this one and to the receiver: the parser guessed the receiver (from the declared
+        type of the assignment target, `NodeCommand c = mutation.node.serialize(...)`)."""
+        if not p.get('line') or not isinstance(t, int):
+            return False
+        same = [(c, rs) for c, rs in called_at.get((s, p['line']), ()) if N[c][1] == N[t][1]]
+        return bool(same) and not any(related(c, rs, t) for c, rs in same)
+
     dropped = set()
     wrong_supers = set()
     dropped_access = set()
@@ -1759,6 +1784,12 @@ def merge(ex, classes):
                     if typ == 'INVOKES' and (enc, t) in in_type:
                         p['origin'] = 'both'
                         st['bytecode_confirmed_INVOKES_in_type'] += 1
+                    elif typ == 'INVOKES' and contradicted(s, t, p):
+                        dropped.add((s, t))
+                        st['bytecode_dropped_INVOKES'] += 1
+                        st['bytecode_contradicted_INVOKES'] += 1
+                        ex.debug_drop('bytecode_contradicted', s, t, p)
+                        continue
                     elif typ == 'INVOKES' and p.get('strategy') in ('suffix_match', 'unique_name'):
                         # matched by method name alone and the compiler has no such call:
                         # no edge beats a wrong one. Import- and type-resolved edges stay,
