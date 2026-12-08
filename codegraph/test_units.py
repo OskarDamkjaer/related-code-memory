@@ -358,6 +358,9 @@ def test_usages_ambiguous():
                         "(a:Method {name:'run', fqn:'p.A.run', path:'A.java', startLine:2}),"
                         "(b:Method {name:'run', fqn:'q.B.run', path:'B.java', startLine:2}),"
                         "(t:Method {name:'run', fqn:'t.T.run', path:'src/test/T.java', startLine:2}),"
+                        "(:Type:Class {name:'Solo', fqn:'p.Solo', path:'p/Solo.java', startLine:1}),"
+                        "(:Method:Constructor {name:'Solo', fqn:'p.Solo.Solo', params:'()', path:'p/Solo.java', startLine:2}),"
+                        "(:Method:Constructor {name:'Solo', fqn:'p.Solo.Solo', params:'(int)', path:'p/Solo.java', startLine:3}),"
                         "(a)-[:INVOKES {line:3, origin:'both', confidence:1.0}]->(s),"
                         "(b)-[:INVOKES {line:3, origin:'both', confidence:1.0}]->(c),"
                         "(t)-[:INVOKES {line:9, origin:'both', confidence:1.0}]->(c)"],
@@ -369,6 +372,10 @@ def test_usages_ambiguous():
         with open(p['meta'], 'w') as f:
             f.write('{}')
         tools = cg_mcp.Tools(d, p, cg_mcp.Relate(relate, p))
+        # one type and its constructors is the type, not a choice (the most common ask)
+        out = tools.usages({'symbol': 'Solo', 'context': 'none'})
+        assert out.startswith('class p.Solo  p/Solo.java:1') and '=== 1 of' not in out \
+            and 'ask for `p.Solo.Solo()`' in out, out
         out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'none'})
         first, _, rest = out.partition('\n')
         assert first.startswith("'Util.isEmpty' matches 3 different methods.") \

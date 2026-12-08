@@ -1746,6 +1746,13 @@ class Tools:
         def name(k):
             return k[0] + ((k[2] or '') if k[1] else '')
         first = next(iter(decls))
+        if n == 1 and not skipped:
+            # one type and its constructors: the type is the answer
+            text = self.usages_of(a, decls[first][0], recv, inherited, mode, [CONTEXT_CHARS])
+            if ctors and not text.startswith('receiver: '):
+                text += (f'\n\nThis is the type. For the calls of one constructor ask for '
+                         f'`{name(ctors[0])}`.')
+            return text
         out = [f'{sym!r} matches {n} different {what}'
                + (f' with {a["args"]} parameter(s) ({skipped} more with another number are '
                   'left out)' if skipped else '')
