@@ -1084,6 +1084,456 @@ class Rust:
                     continue
         self.derives(derive_lines)
 
+    # ---- pass 3: what needs a type (conversions, drops, receivers)
+    WRAPPERS = {'Box', 'Arc', 'Rc', 'Pin', 'Ref', 'RefMut', 'MutexGuard', 'RwLockReadGuard',
+                'RwLockWriteGuard', 'Cow'}
+
+    @staticmethod
+    def _args(text):
+        """'Result<A, B<C>>' -> ('Result', ['A', 'B<C>']); the path before the name is kept."""
+        text = text.strip()
+        i = text.find('<')
+        if i < 0 or not text.endswith('>'):
+            return text, []
+        out, depth, last = [], 0, i + 1
+        for j in range(i + 1, len(text) - 1):
+            c = text[j]
+            if c in '<([':
+                depth += 1
+            elif c in ')]' or (c == '>' and text[j - 1] != '-'):
+                depth -= 1
+            elif c == ',' and depth == 0:
+                out.append(text[last:j].strip())
+                last = j + 1
+        out.append(text[last:-1].strip())
+        return text[:i], [x for x in out if x]
+
+    def strip_type(self, text, wrappers=True):
+        """Without references, `dyn`, `impl`, lifetimes and smart pointers."""
+        t = (text or '').strip()
+        while True:
+            m = re.match(r"(?:&\s*(?:'\w+\s+)?(?:mut\s+)?|dyn\s+|impl\s+|mut\s+)", t)
+            if m:
+                t = t[m.end():].strip()
+                continue
+            head, args = self._args(t)
+            if wrappers and args and head.rsplit('::', 1)[-1] in self.WRAPPERS:
+                t = args[-1] if head.endswith('Cow') else args[0]
+                if t.startswith("'") and len(args) > 1:
+                    t = args[1]
+                continue
+            return re.sub(r"\s*\+\s*(?:Send|Sync|'\w+|Unpin)\b", '', t).strip()
+
+    def type_node(self, text, crate, ft=None):
+        """A written type -> the repository type's node, or ('ext', name) outside it.
+        ft: the types the file at hand names, by name."""
+        t = self.strip_type(text)
+        if t.startswith('@rs'):
+            return t[1:]
+        head = self._args(t)[0]
+        if not head or not re.match(r'[A-Za-z_][\w:]*$', head):
+            return None
+        segs = head.split('::')
+        name = segs[-1]
+        cands = self.types_by_name.get(name)
+        if not cands or segs[0] in ('std', 'core', 'alloc'):
+            return ('ext', name, segs[-2] if len(segs) > 1 else '')
+        if len(cands) == 1:
+            return cands[0]
+        if ft and ft.get(name):
+            return ft[name]
+        if len(segs) > 1:
+            q = [c for c in cands if segs[-2] in (self.types[c]['crate'],
+                                                  self.types[c]['module'].rsplit('.', 1)[-1])]
+            if len(q) == 1:
+                return q[0]
+            if not q and segs[-2] not in ('crate', 'super', 'self'):
+                return ('ext', name, segs[-2])      # `io::Error`, not one of ours
+        q = [c for c in cands if self.types[c]['crate'] == crate]
+        return q[0] if len(q) == 1 else None
+
+    def result_parts(self, text, crate, ft=None):
+        """(ok text, error node) of a Result type as written, through `Result<T>` aliases."""
+        t = self.strip_type(text, wrappers=False)
+        head, args = self._args(t)
+        segs = head.split('::')
+        if segs[-1] == 'Option' and args:
+            return args[0], 'option'
+        if not segs[-1].endswith('Result'):
+            return None, None
+        if len(args) >= 2 and segs[-1] == 'Result':
+            return args[0], self.type_node(args[1], crate, ft)
+        ok = args[0] if args else '()'
+        if len(segs) > 1 and segs[-2] in ('io', 'fmt'):
+            return ok, ('ext', 'Error', segs[-2])
+        if len(segs) > 1 and segs[-2] not in ('crate', 'super', 'self'):
+            al = [a for a in self.aliases.get(segs[-1], ())
+                  if segs[-2] in (a[0], a[1].rsplit('.', 1)[-1])]
+            if not al:
+                return ok, ('ext', 'Error', segs[-2])
+        else:
+            al = [a for a in self.aliases.get(segs[-1], ()) if a[0] == crate] \
+                or list(self.aliases.get(segs[-1], ()))
+        errs = {a[2] for a in al}
+        return ok, (errs.pop() if len(errs) == 1 else None)
+
+    def typed_setup(self):
+        self.types_by_name = defaultdict(list)
+        self.alias_err = {}                  # alias node -> (name, error node)
+        self.sig_alias = {}                  # method -> (alias name, error node) in its signature
+        self.aliases = defaultdict(list)     # name -> [(crate, module, error node)]
+        for nid, row in self.types.items():
+            if row.get('impl'):
+                continue
+            if row['kind'] == K_TYPE_ALIAS:
+                continue
+            self.types_by_name[row['name']].append(nid)
+        for nid, row in self.types.items():
+            if row.get('kind') != K_TYPE_ALIAS or '=' not in row['sig']:
+                continue
+            head, args = self._args(row['sig'].split('=', 1)[1].strip().rstrip(';'))
+            if head.rsplit('::', 1)[-1] == 'Result' and len(args) == 2:
+                err = self.type_node(args[1], row['crate'])
+                self.aliases[row['name']].append((row['crate'], row['module'], err))
+                if isinstance(err, str):
+                    self.alias_err[nid] = (row['name'], err)
+        # From impls and Drop impls of repository types
+        self.from_impls = defaultdict(list)  # self type node -> [(argument node, method)]
+        self.from_by_arg = defaultdict(list)
+        self.drop_of = {}
+        for nid, row in self.methods.items():
+            blk = row.get('_blk')
+            if not blk or not blk[5]:
+                continue
+            ttext = blk[5]
+            if row['name'] == 'from' and re.match(r'(?:\w+::)*From\s*<', ttext):
+                arg = self.type_node(self._args(ttext)[1][0], row['crate']) \
+                    if self._args(ttext)[1] else None
+                if arg is not None:
+                    self.from_impls[blk[4]].append((arg, nid))
+                    self.from_by_arg[arg].append((blk[4], nid))
+            elif row['name'] == 'drop' and re.match(r'(?:\w+::)*Drop$', ttext):
+                self.drop_of[blk[4]] = nid
+
+    def ret_type(self, nid):
+        row = self.methods.get(nid)
+        if not row:
+            return None
+        t = sig_params(row['sig'])[1].strip()
+        if not t:
+            return None
+        o = self.owner.get(nid)
+        if o in self.types and re.search(r'\bSelf\b', t):
+            t = re.sub(r'\bSelf\b', self.types[o]['name'], t)
+        err = self.sig_alias.get(nid)
+        if err:
+            head, args = self._args(t)
+            if len(args) == 1 and head.rsplit('::', 1)[-1] == err[0]:
+                t = f'Result<{args[0]}, @{err[1]}>'     # the alias, written out
+        return t
+
+    def typed_pass(self):
+        """Edges that need the type of an expression. rust-analyzer writes the inferred
+        type of every local variable; with the signatures of the functions called that
+        gives the type before a `?`, an `.into()` or a method call often enough."""
+        self.typed_setup()
+        st = self.stats
+        qmark = re.compile(r'\?(?![A-Za-z_])')
+        # which `Result` alias each signature names: the name alone does not say
+        sig_end = {}
+        for path, b in self.docs:
+            if not self.alias_err:
+                break
+            occ, _ = document(b, want_syms=False)
+            raw, code, starts = self.text(path)
+            for rng, sym, roles, enc in occ:
+                n = self.node_of.get(sym)
+                if roles & 1 or n not in self.alias_err or rng[0] >= len(starts):
+                    continue
+                m = self.enclosing(path, (rng[0], rng[1]))
+                if m not in self.methods or m in self.sig_alias:
+                    continue
+                if m not in sig_end:
+                    row = self.methods[m]
+                    a = starts[row['line'] - 1] + row['col'] if row['line'] <= len(starts) else 0
+                    mm = re.compile(r'[{;]').search(code, a)
+                    sig_end[m] = mm.start() if mm else a
+                if starts[rng[0]] + rng[1] <= sig_end[m]:
+                    self.sig_alias[m] = self.alias_err[n]
+        for path, b in self.docs:
+            occ, syms = document(b)
+            raw, code, starts = self.text(path)
+            nlines = len(starts)
+            ft = {}
+            for rng, sym, roles, enc in occ:
+                n = self.node_of.get(sym)
+                if n in self.types and not sym.startswith('local '):
+                    row = self.types[n]
+                    if row['kind'] != K_TYPE_ALIAS:
+                        ft[row['name']] = n if ft.get(row['name'], n) == n else None
+            ltype = {}
+            for sym, kind, name, sig, doc in syms:
+                if sym.startswith('local ') and ':' in sig:
+                    ltype[sym] = sig.split(':', 1)[1].strip()
+            by_end, local_defs, calls = {}, [], []
+            for rng, sym, roles, enc in occ:
+                if not rng or rng[0] >= nlines or rng[2] >= nlines:
+                    continue
+                a, z = starts[rng[0]] + rng[1], starts[rng[2]] + rng[3]
+                if roles & 1:
+                    if sym.startswith('local '):
+                        local_defs.append((a, z, sym, rng[0]))
+                    continue
+                by_end[z] = (a, sym)
+                if not sym.startswith('local ') and code[z:z + 1] in ('(', ':') \
+                        and code[a - 1:a] == '.':
+                    calls.append((a, z, sym, rng[0]))
+            crate_of = {}
+
+            def crate_at(src):
+                row = self.methods.get(src) or self.types.get(src) or {}
+                return row.get('crate', '')
+
+            def texpr(e, crate, depth=0):
+                """The type, as text, of the expression that ends at offset e."""
+                while e > 0 and code[e - 1] in ' \t\n':
+                    e -= 1
+                if depth > 6 or e <= 0:
+                    return None
+                c = code[e - 1]
+                if c == '?':
+                    t = texpr(e - 1, crate, depth + 1)
+                    return self.result_parts(t, crate, ft)[0] if t else None
+                if code[e - 6:e] == '.await':
+                    return texpr(e - 6, crate, depth + 1)
+                if c == ')':
+                    d, j = 0, e - 1
+                    while j >= 0:
+                        if code[j] == ')':
+                            d += 1
+                        elif code[j] == '(':
+                            d -= 1
+                            if d == 0:
+                                break
+                        j -= 1
+                    if j <= 0:
+                        return None
+                    k = j
+                    if code[k - 1] == '>':            # a turbofish
+                        d = 0
+                        while k > 0:
+                            k -= 1
+                            if code[k] == '>' and code[k - 1] != '-':
+                                d += 1
+                            elif code[k] == '<':
+                                d -= 1
+                                if d == 0:
+                                    break
+                        if code[k - 2:k] != '::':
+                            return None
+                        k -= 2
+                    hit = by_end.get(k)
+                    if not hit:
+                        return None
+                    a0, sym = hit
+                    if not sym:
+                        return None
+                    if sym.startswith('local '):        # a closure or a function passed in
+                        fm = re.search(r'\)\s*->\s*(.*)$', ltype.get(sym, ''))
+                        return fm.group(1).strip() if fm else None
+                    n = self.node_of.get(sym)
+                    if n is not None and self.kind_of[n] == 'method':
+                        return self.ret_type(n)
+                    if n is not None and self.kind_of[n] == 'type':
+                        return self.types[n]['name']
+                    if n is not None and self.kind_of[n] == 'field':
+                        o = self.owner.get(n)       # a variant with fields
+                        return self.types[o]['name'] if o in self.types else None
+                    s = self.sym(sym)
+                    if s.kind == '(' and code[a0 - 1:a0] == '.':
+                        if s.name in ('clone', 'to_owned', 'borrow', 'borrow_mut', 'as_ref',
+                                      'as_mut', 'lock', 'read', 'write', 'get_mut'):
+                            return texpr(a0 - 1, crate, depth + 1)
+                        if s.name in ('unwrap', 'expect', 'unwrap_or_default'):
+                            t = texpr(a0 - 1, crate, depth + 1)
+                            return self.result_parts(t, crate, ft)[0] if t else None
+                    return None
+                hit = by_end.get(e)
+                if not hit:
+                    return None
+                a0, sym = hit
+                if sym.startswith('local '):
+                    return ltype.get(sym)
+                n = self.node_of.get(sym)
+                if n is not None and self.kind_of[n] == 'field':
+                    row = self.fields[n]
+                    if row['kind'] == K_VARIANT:
+                        o = self.owner.get(n)
+                        return self.types[o]['name'] if o in self.types else None
+                    return row['sig'].split(':', 1)[1].split('=')[0].strip() \
+                        if ':' in row['sig'] else None
+                return None
+
+            def convert(src, x, t, line, how):
+                """An edge to `impl From<x> for t`, when the repository has it."""
+                if not isinstance(t, str) or t not in self.from_impls:
+                    return False
+                if x == t:
+                    if how != 'into':
+                        return False
+                    # rust-analyzer prints a type without its path: `io::Error` and the
+                    # repository's `Error` read the same. `.into()` to the same type is
+                    # not written, so it is the library type of that name.
+                    x = ('ext', self.types[t]['name'], '')
+                if x is not None:
+                    hits = [m for arg, m in self.from_impls[t]
+                            if arg == x or (isinstance(arg, tuple) and isinstance(x, tuple)
+                                            and arg[1] == x[1] and (not arg[2] or not x[2]
+                                                                    or arg[2] == x[2]))]
+                else:
+                    hits = [m for arg, m in self.from_impls[t]] \
+                        if len(self.from_impls[t]) == 1 else []
+                for m in hits[:1]:
+                    self.edge('INVOKES', src, m, line, origin='compiler', implicit=True,
+                              strategy=how, confidence=0.8 if x is not None else 0.6)
+                    st['conversions_' + how] += 1
+                return bool(hits)
+
+            # `?`: the error of the expression becomes the error the function returns
+            for m in qmark.finditer(code):
+                e = m.start()
+                if e == 0 or not (code[e - 1].isalnum() or code[e - 1] in ')]_}'):
+                    continue
+                l0 = bisect.bisect_right(starts, e) - 1
+                src = self.enclosing(path, (l0, e - starts[l0]))
+                if src is None or self.kind_of.get(src) != 'method':
+                    continue
+                crate = crate_at(src)
+                rt = self.ret_type(src)
+                if not rt:
+                    continue
+                want = self.result_parts(rt, crate, ft)[1]
+                if not isinstance(want, str):
+                    continue
+                t = texpr(e, crate)
+                have = self.result_parts(t, crate, ft)[1] if t else None
+                if have == 'option':
+                    continue
+                if have is None:
+                    # the call before the `?` is a library's: its error type is not known
+                    k = e
+                    hit = None
+                    if code[e - 1] == ')':
+                        d, j = 0, e - 1
+                        while j >= 0:
+                            if code[j] == ')':
+                                d += 1
+                            elif code[j] == '(':
+                                d -= 1
+                                if d == 0:
+                                    break
+                            j -= 1
+                        hit = by_end.get(j)
+                    if hit and self.node_of.get(hit[1]) is None \
+                            and not hit[1].startswith('local '):
+                        s = self.sym(hit[1])
+                        ext = [(arg, mm) for arg, mm in self.from_impls[want]
+                               if isinstance(arg, tuple)]
+                        fam = {'fs': 'io', 'net': 'io', 'io': 'io', 'process': 'io',
+                               'os': 'io'}.get(s.modpath[0] if s.modpath else '', None)
+                        pick = [mm for arg, mm in ext
+                                if (fam and arg[2] == fam) or
+                                (s.crate not in ('std', 'core', 'alloc') and arg[2] == s.crate)]
+                        if len(pick) == 1 and s.name not in (
+                                'map_err', 'ok_or', 'ok_or_else', 'context', 'with_context'):
+                            self.edge('INVOKES', src, pick[0], l0 + 1, origin='compiler',
+                                      implicit=True, strategy='question_mark', confidence=0.6)
+                            st['conversions_question_mark'] += 1
+                    continue
+                convert(src, have, want, l0 + 1, 'question_mark')
+
+            # `.into()` and method calls with a receiver
+            for a, z, sym, l0 in calls:
+                s = self.sym(sym)
+                src = self.enclosing(path, (l0, a - starts[l0]))
+                if src is None or self.kind_of.get(src) != 'method':
+                    continue
+                crate = crate_at(src)
+                n = self.node_of.get(sym)
+                if n is None and s.name == 'into' and 'convert/' in sym and 'Into' in sym:
+                    xt = texpr(a - 1, crate)
+                    x = self.type_node(xt, crate, ft) if xt else None
+                    after = code[z:z + 40]
+                    t = None
+                    line_text = code[starts[l0]:a]
+                    lm = re.match(r'\s*let\s+(?:mut\s+)?(\w+)', line_text)
+                    if lm and re.match(r'\(\s*\)\s*;', after):
+                        pos = starts[l0] + lm.start(1)
+                        for da, dz, dsym, dl in local_defs:
+                            if da == pos:
+                                t = self.type_node(ltype.get(dsym, ''), crate, ft)
+                                break
+                    elif re.match(r'\(\s*\)\s*\)', after) and re.search(r'\bErr\s*\([^()]*$',
+                                                                      line_text):
+                        rt = self.ret_type(src)
+                        t = self.result_parts(rt, crate, ft)[1] if rt else None
+                    elif re.match(r'\(\s*\)\s*(?:\n\s*\}|;?\s*$)', after) and (
+                            re.match(r'\s*(?:return\s+)?[\w.()&]*$', line_text)):
+                        rt = self.ret_type(src)
+                        t = self.type_node(rt, crate, ft) if rt else None
+                    if isinstance(t, str):
+                        convert(src, x, t, l0 + 1, 'into')
+                    elif x is not None and len(self.from_by_arg.get(x, ())) == 1:
+                        self.edge('INVOKES', src, self.from_by_arg[x][0][1], l0 + 1,
+                                  origin='compiler', implicit=True, strategy='into',
+                                  confidence=0.6)
+                        st['conversions_into'] += 1
+                    continue
+                if n is None or self.kind_of[n] != 'method':
+                    continue
+                e = self.edges['INVOKES'].get((src, n))
+                if e is None:
+                    continue
+                row = self.methods[n]
+                o = self.owner.get(n)
+                recv = None
+                in_trait = o in self.types and self.types[o]['kind'] == K_TRAIT
+                if not in_trait:
+                    recv = o
+                else:
+                    xt = texpr(a - 1, crate)
+                    x = self.type_node(xt, crate, ft) if xt else None
+                    if isinstance(x, str):
+                        recv = x
+                if recv in self.types:
+                    e.setdefault('_recv', set()).add(self.types[recv]['fqn'])
+                    st['calls_with_receiver'] += 1
+                elif in_trait:
+                    st['trait_calls_without_receiver'] += 1
+
+            # a local of a type with `impl Drop` is dropped by the function that holds it
+            if self.drop_of:
+                for da, dz, dsym, dl in local_defs:
+                    lt = ltype.get(dsym)
+                    if not lt or lt.lstrip().startswith(('&', '*')):
+                        continue
+                    src = self.enclosing(path, (dl, da - starts[dl]))
+                    if src is None or self.kind_of.get(src) != 'method':
+                        continue
+                    # the value itself, not a guard, a reference count or a borrow of it
+                    lt = self.strip_type(lt, wrappers=False)
+                    h, ar = self._args(lt)
+                    if h.rsplit('::', 1)[-1] == 'Box' and ar:
+                        lt = ar[0]
+                    elif h.rsplit('::', 1)[-1] in self.WRAPPERS:
+                        continue
+                    t = self.type_node(lt, crate_at(src), ft)
+                    d = self.drop_of.get(t) if isinstance(t, str) else None
+                    if d and d != src:
+                        self.edge('INVOKES', src, d, dl + 1, origin='compiler', implicit=True,
+                                  strategy='scope_end', confidence=0.6)
+                        st['drops_at_scope_end'] += 1
+
     @staticmethod
     def _pattern_or_block(code, a, z):
         """`Name {` that is not a struct literal: after match/if/while/for ... in a header,
@@ -1389,12 +1839,16 @@ class Rust:
         self.name_things()
         self.build_spans()
         self.references()
+        self.typed_pass()
         self.supertraits()
         self.macro_bodies()
         self.source_only()
         for typ, d in self.edges.items():
             for (s, t), p in d.items():
                 ls = sorted(p.pop('_lines'))
+                rv = p.pop('_recv', None)
+                if rv:
+                    p['receiver'] = ' | '.join(sorted(rv))
                 if ls:
                     p['line'] = ls[0]
                     if len(ls) > 1:

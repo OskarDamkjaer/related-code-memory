@@ -216,6 +216,13 @@ Rust (.rs files, labelled :Rust; from rust-analyzer, which `codegraph index` run
           implicit:true = not written as a name (an operator, a deref); kept for targets in the
           repository only. strategy 'macro_body', confidence 0.5: a name in the body of a
           macro_rules! definition, matched by name from the :Macro.
+          strategy 'question_mark' | 'into' (-> the From::from the conversion runs) and
+          'scope_end' (-> the Drop::drop of a local): no call is written; inferred from the
+          types rust-analyzer gives locals and the signatures. confidence 0.8, or 0.6 when
+          one side's type was not known.
+          receiver: the type a method is called on: the impl's type, or for a trait's own
+          method the type of the receiver where it could be worked out (absent on a
+          generic or `dyn` value).
         REFERENCES: a function named without a call (passed as a value).
         CREATES: a struct literal `T { .. }` or `Self { .. }`, a tuple struct `T(..)`.
         READS: a field, const, static or enum variant used (a variant in a pattern too).
@@ -1758,7 +1765,8 @@ class Tools:
             if rust:
                 msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
                        f'{"" if tests else ", test code excluded"}). Not in the graph: a '
-                       '`From::from` reached through `.into()` or `?`, `Drop::drop`, and what '
+                       'conversion or drop whose types could not be worked out, a derived '
+                       'method reached through a collection, and what '
                        'a procedural macro writes. One missing call is enough to break a '
                        'chain: try `path` to one of the callers of the target, then read the '
                        'code in between.')
@@ -2059,7 +2067,7 @@ class Tools:
             return err
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
         recv, inherited = (a.get('receiver') or '').strip(), ''
-        if err and err.startswith('No symbol') and '.' in sym \
+        if err and err.startswith('No symbol') and '.' in dots(sym) \
                 and not sym.rstrip(')').endswith('('):
             # Type.member where the member is declared in a supertype of Type
             owner, member = dots(sym).split('(')[0].rsplit('.', 1)
@@ -2203,7 +2211,16 @@ class Tools:
             if has and has[0][0]:
                 rf = ("AND (any(x IN split(r.receiver, ' | ') WHERE x IN $family) "
                       "OR r.receiver IS NULL AND r.origin IS NULL) ")
-                out.append(f'{inherited} Callers below are only the calls made on a '
+                if 'Rust' in labels:
+                    rf = ("AND (any(x IN split(r.receiver, ' | ') WHERE x IN $family) "
+                          "OR r.receiver IS NULL AND tm.fqn = $f) ")
+                    out.append(f'{inherited} Callers below are only the calls made on a '
+                               f'{rrow[1]} or one of its {len(P["family"]) - 1} implementors, '
+                               'including calls of its own impl of the method. Calls on a '
+                               'generic or `dyn` value have no receiver type and are all '
+                               'listed.'.strip())
+                else:
+                  out.append(f'{inherited} Callers below are only the calls made on a '
                            f'{rrow[1]} or one of its {len(P["family"]) - 1} subtypes (static '
                            'receiver type from bytecode), including calls that bind to an '
                            'override in a subtype. Calls from code without class files have '
@@ -2309,9 +2326,10 @@ class Tools:
 
         if 'Method' in labels:
             n = section('Callers', f'''
-                MATCH {M}{'<-[:OVERRIDES]-*(:Method)' if rf else ''}<-[r:INVOKES]-(c) WHERE true {tf}{af}{rf}
+                MATCH {M}{'<-[:OVERRIDES]-*(tm:Method)' if rf else ''}<-[r:INVOKES]-(c) WHERE true {tf}{af}{rf}
                 WITH c, min(r.line) AS line, count(r) AS calls, max(r.confidence) AS conf,
                      collect(DISTINCT r.origin) AS origins,
+                     collect(DISTINCT coalesce(r.strategy, '')) AS strs,
                      collect(DISTINCT coalesce(m.params, r.overloads)) AS ov,
                      reduce(acc = [], x IN collect(coalesce(r.lines, [])) | acc + x) AS ls
                 RETURN coalesce(c.sig, c.fqn) AS caller, c.path + ':' + CASE WHEN size(ls) > 1
@@ -2319,14 +2337,19 @@ class Tools:
                                                          + toString(x))
                          ELSE toString(line) END AS site,
                        CASE WHEN size(ls) > calls THEN size(ls) ELSE calls END AS calls,
-                       CASE WHEN 'both' IN origins OR 'bytecode' IN origins
+                       CASE WHEN 'question_mark' IN strs OR 'into' IN strs
+                                 OR 'scope_end' IN strs THEN 'inferred'
+                            WHEN 'both' IN origins OR 'bytecode' IN origins
                                  OR 'compiler' IN origins THEN 'compiled'
                             WHEN 'source' IN origins THEN 'unconfirmed'
                             WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how
                        {", reduce(s = '', o IN ov | s + CASE WHEN s = '' THEN '' ELSE ' | ' END + o) AS overload" if over else ''}
                 ORDER BY how = 'unconfirmed', how = 'name-match', caller LIMIT $limit''',
-                        '  [how: compiled = resolved by rust-analyzer; resolved, name-match = '
-                        'from source parsing, in a file rust-analyzer did not cover]'
+                        '  [how: compiled = resolved by rust-analyzer; inferred = no call is '
+                        'written there: the conversion behind a `?` or an `.into()`, or the '
+                        'drop of a local at the end of its scope, worked out from the types; '
+                        'resolved, name-match = from source parsing, in a file rust-analyzer '
+                        'did not cover]'
                         if 'Rust' in labels else
                         '  [how: compiled = in the bytecode, certain; resolved = type-resolved '
                         'from source; name-match = guess; unconfirmed = compiled caller without '
@@ -2394,9 +2417,12 @@ class Tools:
                     out.append(
                         '\nNo callers found in the graph.'
                         + (' See the sections above for how it is reached.' if w else '')
-                        + ' Not in the graph: a `From::from` reached through `.into()` or `?`, '
-                          'a `Drop::drop` when a value goes out of scope, and a call '
-                          'written by a macro that builds the name.')
+                        + ' Calls nobody writes are in the graph only where the types '
+                          'could be worked out: a `From::from` behind `.into()` or `?`, a '
+                          '`Drop::drop` of a local. Not in it: the drop of a field or a '
+                          'temporary, a derived method reached through a collection '
+                          '(`Vec<T>::clone`), and a call written by a macro that builds '
+                          'the name.')
                 else:
                   out.append('\nNo callers found in the graph.'
                            + (f' It is annotated {", ".join("@" + x for x in annos[:6])}: a '

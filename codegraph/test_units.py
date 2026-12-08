@@ -1472,6 +1472,56 @@ pub fn demo() -> f64 {
     s.grow();
     total(&[&c2, &s])
 }
+
+pub struct ParseError;
+pub struct AppError;
+
+impl From<ParseError> for AppError {
+    fn from(_: ParseError) -> Self {
+        AppError
+    }
+}
+
+impl From<std::num::ParseIntError> for AppError {
+    fn from(_: std::num::ParseIntError) -> Self {
+        AppError
+    }
+}
+
+pub struct Guard;
+
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+
+fn parse(s: &str) -> Result<u32, ParseError> {
+    if s.is_empty() {
+        Err(ParseError)
+    } else {
+        Ok(1)
+    }
+}
+
+pub fn load(s: &str) -> Result<u32, AppError> {
+    let _g = Guard;
+    let n = parse(s)?;
+    let m: u32 = s.parse()?;
+    Ok(n + m)
+}
+
+pub fn convert() -> AppError {
+    let p = ParseError;
+    let e: AppError = p.into();
+    e
+}
+
+pub fn label(c: &Circle) -> String {
+    c.name()
+}
+
+pub fn label_square(s: &Square) -> String {
+    s.name()
+}
 """,
         'src/geo.rs': 'pub fn square(x: f64) -> f64 {\n    x * x\n}\n',
         'src/gated.rs': 'pub fn hidden() -> f64 {\n    crate::geo::square(2.0)\n}\n',
@@ -1534,6 +1584,15 @@ pub fn demo() -> f64 {
             rc, out, err = run('usages', 'shapes::demo', 'line')
             assert 'shapes.tests.it.demo_runs' in out and 'assert!(shapes::demo() > 0.0);' in out, \
                 out + err
+            # calls nobody writes: the From behind `?` and `.into()`, the drop of a local
+            rc, out, err = run('usages', 'AppError::from(ParseError)', 'none')
+            assert 'shapes.load' in out and 'shapes.convert' in out and 'inferred' in out, \
+                out + err
+            rc, out, err = run('usages', 'Guard::drop', 'none')
+            assert 'shapes.load' in out and 'inferred' in out, out + err
+            # a trait's default method asked for on one implementor: the receiver type
+            rc, out, err = run('usages', 'Circle::name', 'none')
+            assert 'shapes.label' in out and 'shapes.label_square' not in out, out + err
             # an edit: the stale note, and the hook names the callers of the changed fn
             with open(os.path.join(d, 'src/geo.rs'), 'w') as f:
                 f.write('pub fn square(x: f64, _y: u8) -> f64 {\n    x * x\n}\n')
