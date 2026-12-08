@@ -757,6 +757,7 @@ def table(cols, rows, cap=200, total_note=True):
 
 USAGES_CANDIDATES = 4        # `usages` of an ambiguous name answers for up to this many declarations
 CONTEXT_CHARS = 24000        # source shown per `usages` answer; sites after that are listed bare
+DECLARATION_LINES = 30       # a method's declaration with its comment in a `usages` answer
 CONTEXT_SNIPPET_LINES = 80   # one block/method snippet; longer ones are cut around the call
 
 
@@ -1436,6 +1437,56 @@ class Tools:
         return '\n'.join(out)
 
 
+    def declaration_source(self, path, line, budget):
+        """The lines that declare a method, with the comment above it: what an agent has to
+        see to change the signature, so that it does not have to open the file for it.
+        `line` is where the graph has the declaration (its first annotation, if any)."""
+        if not path or not line:
+            return ''
+        try:
+            if path in self.stale_state()['files']:
+                h = cg_stale.line_hunks(self.repo, self.meta().get('commit'), [path]).get(path)
+                if h is None:
+                    return ''
+                line, exact, _ = cg_stale.map_line(h, line)
+                if not exact:
+                    return ''          # edited since indexing: the stale note names the file
+            with open(os.path.join(self.repo, path), errors='replace') as f:
+                text = f.read().split('\n')
+        except Exception:  # noqa: BLE001 - the answer does not depend on it
+            return ''
+        if line > len(text):
+            return ''
+        a = b = line
+        while b < len(text) and b - line < DECLARATION_LINES and not re.search(
+                r'[{;=]\s*(//.*)?$', text[b - 1]):         # to the end of the signature
+            b += 1
+        up = a - 1
+        while up >= 1 and text[up - 1].strip().startswith('@'):    # annotations above it
+            up -= 1
+        a = up + 1
+        if up >= 1 and text[up - 1].rstrip().endswith('*/'):       # the comment above those
+            top = up
+            while top > 1 and '/*' not in text[top - 1] and up - top < 200:
+                top -= 1
+            if '/*' in text[top - 1]:
+                a = top
+        keep = list(range(a, b + 1))
+        cut = len(keep) - DECLARATION_LINES
+        if cut > 0:                    # a long comment: its start and the signature
+            keep = keep[:8] + keep[8 + cut:]
+        out, prev = [], None
+        for n in keep:
+            if prev is not None and n != prev + 1:
+                out.append(f'       ... lines {prev + 1}-{n - 1} not shown')
+            out.append(f'{">" if n >= line and len(keep) > b - line + 1 else " "}{n:5} | {text[n - 1]}')
+            prev = n
+        size = sum(len(x) + 1 for x in out)
+        if size > budget[0]:
+            return ''
+        budget[0] -= size
+        return '\n'.join(out)
+
     def site_context(self, rows, name, ctor, mode, budget):
         """Source for call sites. rows: [(head, path, [lines])], one per caller, in the order
         to show. Returns text; `budget` is a one-element list of characters left, shared by
@@ -1678,6 +1729,9 @@ class Tools:
             out[0] += (f' The {len(ctors)} constructor(s) of these types have no section: their '
                        'calls are under "Instantiated in"; for one constructor ask for '
                        f'`{name(ctors[0])}`.')
+        if n > 1:      # all of them up front: agents cut long answers (`| head -50`)
+            out += [f'  {i + 1} of {n}: {self.kind_of(rs[0][0])} {name(k)}  '
+                    f'{self.at(rs[0][2], rs[0][3])}' for i, (k, rs) in enumerate(decls.items())]
         left = CONTEXT_CHARS       # the source budget of one answer, shared by the sections
         for i, (k, rs) in enumerate(decls.items()):
             r = rs[0]
@@ -1761,6 +1815,16 @@ class Tools:
             elif len(orow) == 1 and (orow[0][4] or 0) > 1:
                 over = True                # one node for several declarations
                 out.append(f'{orow[0][4]} overloads share this node: {orow[0][5]}')
+            if mode != 'none':
+                # the declaration itself: changing a signature starts there
+                decls = [(r[2], r[3]) for r in orow] if len(orow) > 1 and params is None \
+                    else [(path, line)]
+                shown = [d for d in (self.declaration_source(p_, l_, budget)
+                                     for p_, l_ in decls[:USAGES_CANDIDATES]) if d]
+                if shown:
+                    out.append('\nDeclared' + (f' at {self.at(path, line)}' if len(shown) == 1
+                                               else '') + ':')
+                    out.append('\n\n'.join(shown))
 
         simple = fqn.rsplit('.', 1)[-1]
         ctor = 'Method' in labels and fqn.rsplit('.', 2)[-2:-1] == [simple]

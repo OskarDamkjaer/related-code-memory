@@ -926,6 +926,41 @@ def test_extents():
         assert ask('x.py', 'f()\n', [(1, 'f', 0, False)])[0][0] == 'none'
 
 
+def test_declaration_source():
+    """`usages` shows a method's declaration: comment, annotations, signature to its end."""
+    import time
+    import cg_mcp
+    src = ('class A {\n'
+           '    int x;\n'
+           '\n'
+           '    /**\n'
+           '     * Finds it.\n'
+           '     * @param name the name\n'
+           '     */\n'
+           '    @Deprecated\n'
+           '    public String find(final String name,\n'
+           '                       final int depth) {\n'
+           '        return name;\n'
+           '    }\n'
+           '\n'
+           '    void plain() {\n'
+           '    }\n'
+           '}\n')
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, 'A.java'), 'w') as f:
+            f.write(src)
+        tools = cg_mcp.Tools(d, cli.paths(d), None)
+        tools._st = (time.time() + 60, {'files': []})
+        budget = [1000]
+        out = tools.declaration_source('A.java', 8, budget).split('\n')
+        assert out[0] == '     4 |     /**' and out[-1] == '>   10 |                        final int depth) {', out
+        assert out[4] == '>    8 |     @Deprecated' and len(out) == 7 and budget[0] < 1000, out
+        assert tools.declaration_source('A.java', 14, [1000]) == '    14 |     void plain() {'
+        assert tools.declaration_source('A.java', 8, [10]) == ''          # no budget left
+        assert tools.declaration_source('B.java', 8, [1000]) == ''
+        assert tools.declaration_source(None, 8, [1000]) == ''
+
+
 def test_usages_context():
     """`usages` with source context, also after the file was edited (needs relate, git and
     the indexer; skipped without them)."""

@@ -223,6 +223,12 @@ from its answer. The `context` parameter says how much:
 | `method` | the enclosing method or constructor. A call in a field initializer has none: the block or statement is shown |
 | `none` | no source: a table of caller and `file:line` |
 
+For a method the answer starts with its declaration under "Declared": the
+comment above it, its annotations and the signature to its end, so that a
+signature can be changed from the answer as well. Up to four overloads are
+shown that way. Not with `context: none`, and not for a declaration that
+was edited since indexing.
+
 It applies to the sections that have a call-site line: callers, callers
 through an overridden supertype method, callers of overriding methods, and
 "Instantiated in" for a type. Overriders and method references are listed
