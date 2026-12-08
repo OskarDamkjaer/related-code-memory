@@ -93,9 +93,6 @@ per overload"), on the assumption that class files are there. Left:
   answers. First step: the a296e00e8be task (`PageSwapper.write` loses a
   parameter; three overloads) with the hook, two runs, against the numbers
   in FINDINGS "Grep-hard tasks".
-- **Kotlin on a real project.** Checked on a fixture only. First step:
-  index ktor with class files and read `split_*` and
-  `overload_declarations_unread` in `meta.json`.
 - **Compiled signatures with no declaration** (a case class's own `apply`
   next to hand-written ones, a record's canonical constructor): a call to
   one points at every declaration, 433 call sites on neo4j. First step:
@@ -168,35 +165,74 @@ questions, one run each with and without.
 
 Cost: each a few hours unless said.
 
-What we know: FINDINGS, "Hardening on larger repositories" (2026-12-07,
-one run). What it left:
+What we know: FINDINGS, "Hardening on larger repositories" (2026-12-07 and
+2026-12-08, one run each). The last rounds still found about one thing per
+ten questions, so this list is what is known, not what is there. What the
+two passes left:
 
-- **Two types with one fully qualified name** (sub-projects of one
-  checkout; 61 names in play-samples). `usages` and `hierarchy` take the
-  first and say nothing, and subtypes of both are mixed. First step: say
-  so in the answer and list the paths; then accept a path as part of the
-  symbol.
+- **Code without class files is the weak side.** Tests are not in released
+  jars, and a partly built checkout has modules like that. Seen:
+  - a Scala call inside an anonymous class in a test (`context.x` in
+    `new Actor { }`) has no typed receiver;
+  - a Java test calling a method a Scala class inherits from a trait
+    (`system.actorSelection(...)` in Pekko's Java tests): no edge, the
+    Java resolver does not read Scala supertypes;
+  - two overloads with the same number of parameters: a source call is
+    listed under both and labelled `resolved` (moshi, `Builder.add(Object)`
+    and `add(JsonAdapter.Factory)`). First step: label such an edge
+    `name-match` when `candidates` is above one;
+  - the indexer keeps one line per caller and callee, so a second call in
+    the same method has no line of its own.
+  First step for the group: count, per repository, the call sites in files
+  without class files that grep finds and the graph does not, for ten
+  methods; that says which shape is worth a rule.
+- **One declaration in several source trees** (guava and android/guava, a
+  cross-built Scala module, Kotlin expect and actual). The trees are told
+  apart when binding edges, answers say `[copies]`, and `usages` takes a
+  `path`. Left: `hierarchy`, `path` and `impact` answer for all copies at
+  once, and subtypes of the copies are listed together. First step: the
+  same `path` argument on `hierarchy`.
+- **Kotlin property overrides** (`override val name`) are not `OVERRIDES`
+  edges; an agent read the file for them (exposed, `PostgreSQLDialect`).
+  First step: pair the getters in the class files.
+- **A Kotlin constructor property and a method of one name** (`route` and
+  `route()` in okhttp): reads of the property land on the method.
+- **`path` does not cross a registered lambda or an executor hand-off** (a
+  ktor handler passed to `get("/x") { }`; okhttp's `dispatcher.enqueue(call)`
+  to `AsyncCall.run`). The object is created and handed over, and something
+  else calls it. Not looked into. First step: when `path` finds nothing,
+  try from the methods of types the start creates.
+- **Anonymous subclasses** are listed where they are created, from class
+  files only. Their overriding methods are not `OVERRIDES` edges, and in
+  code without class files a Kotlin `object : T` is not found.
+- **Specialized Scala methods** show as "N overloads share this node" on
+  cats (`gt(int, int)`, `gt(long, long)`, ...). Noise in the answer; the
+  edges are right. First step: fold `$mc..$sp` variants into the generic
+  one in the overload list.
 - **Injection edges need class files.** In a repository that is not built
   there are none, and nothing in the answer says why. First step: when
   `usages` on a type finds no injection edges and the file has no class
   files, say so. Dagger (`@Module`, `@Provides`, `@Component`) is not read
   at all; one Play sample has it.
 - **A caller listed twice** for a call inside a Scala closure: once as the
-  method and once as the class (seen on Gatling, `Injector` and
-  `Injector.init`). First step: find which stage attributes the lambda to
-  the class.
-- **No `module` on sbt repositories:** the column is empty on Pekko and
-  Gatling. First step: take the top-level directory that holds `src/`.
+  method and once as the class (Gatling `Injector`, zio `FiberRuntime`
+  with its `unsafe` member). First step: find which stage attributes the
+  lambda to the class.
+- **No `module` on sbt repositories:** the column is empty on Pekko,
+  Gatling, cats and zio. First step: take the top-level directory that
+  holds `src/`.
 - **Play routes** are not asked for by the agent. Check what `conf/routes`
   gives in the graph on a built sample before changing anything.
-- **Partly built repositories** work, with source-only answers marked. A
-  full build is still the difference between certain and "verify this";
-  the index prints which modules have no class files.
+- **What a method calls** is not a tool answer; agents read the method, or
+  guessed a `CALLS` relationship in `cypher` (the answer now names
+  `INVOKES`). Probably fine as it is. Check on the next agent batch
+  whether a `callees` section in `usages` would save a read.
 - **`--reuse-index`** fails with "indexer produced no database". Not looked
   into.
 - **Memory.** With `CODEGRAPH_QUERY_MEM_GB=2` the shared server could not
   start a worker on neo4j. The default (half of RAM, at least 4 GB) was
   fine in a 4-core container. Not tried: two large repositories served at
   once on a laptop.
-- **Not covered:** Kotlin, Gradle on a large repository, delta refresh
-  after these changes on anything but the unit fixture.
+- **Not covered:** a large Gradle build indexed from its own `build/`
+  directories (all Kotlin repositories here used released jars), delta
+  refresh after these changes on anything but the unit fixture.

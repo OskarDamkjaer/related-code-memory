@@ -42,6 +42,12 @@ edges from source parsing. `index` and `status` count those files, and
 answers that use one end with `[source only]`. Build and refresh to get
 the compiler's edges back.
 
+Released jars work as class files when the checkout is at their tag:
+`--bytecode` with a directory of jars. A jar from outside the repository
+is taken to match the source and is not judged by its file time (a
+checkout after the download would make every file look edited). Tests and
+modules without a jar stay source-only.
+
 `--no-bytecode` gives a graph from source parsing alone. For Java that is
 close to complete; for Kotlin and Scala it has roughly half the calls.
 
@@ -132,6 +138,31 @@ its methods or where it is created. `impact` takes a diff, or a `symbol`
 for "what if this changed". A tool error that is not a wrong argument is
 written with its traceback to `.codegraph/errors.log`.
 
+Naming a symbol:
+
+- `Type.member` also finds a member that a supertype declares, a library
+  supertype included (`OwnerRepository.save` is Spring Data's `save`, with
+  the calls made on an `OwnerRepository`), and a member that a Scala
+  companion object inherits.
+- A field and a method of one name: `Type.size` is the field, `Type.size()`
+  the method, and the answer says the other exists.
+- Parameter types select an overload. Type arguments and packages may be
+  left out, and a caller's view of a type variable is accepted:
+  `(SerializerProvider, Object)` finds `(SerializerProvider, T)`.
+- A declaration that exists in several source trees with one qualified
+  name (a platform flavour, a cross-built Scala module, Kotlin `expect` and
+  `actual`) is answered for all of them, with a `[copies]` note. Edges are
+  bound within a tree: a caller in `android/guava/src` calls the copy
+  there.
+
+`hierarchy`, and `usages` on a type, list anonymous subclasses where they
+are created (`new T() { }`, `object : T`, `new C with T`). They are not
+nodes; the list comes from the class files (`CREATES` with
+`strategy: 'anonymous'`).
+
+An argument a tool does not have is named in an `[ignored]` line, and an
+empty `cypher` answer names relationship types that do not exist.
+
 `codegraph query "..."` runs any read-only statement.
 
 ## `usages`: call sites with their source
@@ -150,8 +181,18 @@ from its answer. The `context` parameter says how much:
 
 It applies to the sections that have a call-site line: callers, callers
 through an overridden supertype method, callers of overriding methods, and
-"Instantiated in" for a type. Overriders, readers and writers of a field
-and method references are still listed with the line of the declaration.
+"Instantiated in" for a type. Overriders and method references are listed
+with the line of the declaration; readers and writers of a field with the
+lines of the accesses. A Scala or Kotlin object passed, matched on or
+compared is listed under "Used as a value" with its line.
+
+`path` on `usages` keeps only the users whose file is under a directory:
+`path: "core/src/main"`, or one of several source trees that declare the
+same class. Subtypes and overriders are not filtered.
+
+A compiled call whose line is not in the caller's file came with the body
+of an inline function (Kotlin); the answer says so instead of showing a
+line.
 
 Extents are not in the graph. When `usages` answers, the files with call
 sites are parsed with tree-sitter by the indexer binary
@@ -210,10 +251,15 @@ All optional.
   apart, and tools take `Type.name(int, String)`, with or without type
   arguments. A call the compiler does not have, from code without class
   files or edited since the build, has an edge to every overload it fits
-  (`INVOKES.candidates`): by argument count in Java, every overload in
-  Scala. JDK and
+  (`INVOKES.candidates`): by argument count in Java and Kotlin, every
+  overload in Scala. JDK and
   library methods are one node per name, with `INVOKES.overloads` on the
   call.
+- Scala from source is text rules on top of the parser (receivers with a
+  written type, members of objects, vals of the enclosing types, class
+  bodies). A call the released jar has inlined stays as `unconfirmed`.
+  Numbers per repository are in FINDINGS, "Hardening on larger
+  repositories".
 - Reflection and dependency injection are edges only where the code names
   the class or member in an annotation or as a constant. Not seen: names
   built at run time, providers inside libraries, which candidate a profile

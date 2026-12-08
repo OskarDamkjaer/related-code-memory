@@ -91,6 +91,7 @@ Relationships
         confidence >= 0.8: resolved with type information. Lower: matched by name (all Scala calls are).
         strategy starting with lsp_ is right 99% of the time; suffix_match is a name guess.
   (:Method|:Type)-[:CREATES {line}]->(:Type)   constructor call / instantiation
+        strategy 'anonymous': an anonymous subclass of the type is created there (they are not nodes)
   (:Method|:Type)-[:USES]->(:Type)             type mentioned in the body or signature
   (:Method|:Type)-[:READS|WRITES]->(:Field)    (:Method)-[:REFERENCES]->(:Method)  method reference, no call
   (:Method|:Type|:Field)-[:ANNOTATED_BY {text}]->(:Type|:Annotation)

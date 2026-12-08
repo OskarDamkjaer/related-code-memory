@@ -2834,6 +2834,131 @@ agent said from its own knowledge.
 
 Open points from this pass are in TODO, "After the hardening pass".
 
+### Second pass: more repositories, until the questions stopped finding things (2026-12-07 and 2026-12-08)
+
+Eight repositories added, all from a release tag with the released jars as
+class files and no build. One run each, four cores.
+
+| repository | language | nodes | relationships | index |
+|---|---|---|---|---|
+| guava v33.3.1 | Java | 82,323 | 544,741 | 48 s |
+| moshi 1.15.1 | Kotlin, Java | 3,615 | 23,916 | 3 s |
+| okhttp 4.12.0 | Kotlin | 11,219 | 65,893 | 6 s |
+| exposed 0.56.0 | Kotlin | 12,001 | 74,816 | 10 s |
+| kotlinx.coroutines 1.9.0 | Kotlin | 13,071 | 95,046 | 5 s |
+| ktor 3.0.1 | Kotlin | 24,872 | 154,929 | 9 s |
+| zio v2.1.13 | Scala | 23,546 | 174,656 | 26 s |
+| cats v2.12.0 | Scala | 14,842 | 98,913 | 7 s |
+
+With the seven from the first pass that is fifteen. After the last change
+all fifteen were indexed again: no traceback, and the smoke script (398
+calls per repository) flags only the answers it is meant to flag. neo4j
+took 219 s to index on that run and Pekko 60 s.
+
+Method: rounds of 8 to 10 new questions to a headless agent (Sonnet, graph
+tools first), read the transcripts, fix, index again, next round. About
+100 questions after the first 25. The first rounds gave about five things
+to fix each, the later ones one or two, and the last round (10 questions)
+gave nothing that is not already a known limit in TODO. That is where it
+stopped. "Stopped finding" is a statement about these questions and these
+repositories, not about the graph.
+
+What it found, fixed unless it says otherwise.
+
+Kotlin:
+
+- A member property was named at file level by the indexer, so reads from
+  source and from class files were on two nodes. They meet on one now.
+- A property and a method of one name: `usages` answered with the wrong
+  one. The name without parentheses is the property, with them the method.
+  Left: a constructor property and a method of one name (TODO).
+- A call the class files do not have was on every overload. It is bound by
+  argument count, counting default values and a trailing lambda.
+- The static copy of a default method in `DefaultImpls` was listed as
+  another overload.
+- `class A : okhttp3.Authenticator` arrived as supertype `okhttp3` and had
+  no edge.
+- A lambda in the initializer of a top-level property was not part of the
+  property, so its reads were lost: `added_READS` on ktor went from 2,200
+  to 2,675.
+- A call line past the end of the file was reported as "edited since
+  indexing". It is the body of an inline function; `usages` says so.
+
+Scala:
+
+- A class file implementing `Order$mcZ$sp` did not implement `Order`:
+  implementers of `cats.kernel.Order` went from 17 to 26.
+- The parser ends a braceless method on the line the next one starts on,
+  and the text rules then read the next method's head as part of it. One
+  wrong caller on Pekko led to it; 5,663 method ends are clamped there.
+- `import a.b.{` with the selectors on the following lines was read as
+  empty, and `import org.apache.pekko` followed by `import pekko.x.Y` was
+  not resolved.
+- From source alone: calls in class bodies were not read (a test suite is
+  mostly that), nor `Obj.method(` where the object inherits the method,
+  nor a receiver that is a val of the enclosing type, nor an object named
+  with part of its package (`scaladsl.Source.x(`).
+- A call the released jar has inlined was dropped together with the guess
+  it replaced. It stays, labelled unconfirmed.
+- `Type.member` did not find a member the companion object inherits.
+
+The source graph against the class files, before and after these (the
+merge's own line, one run each). "Found" is the share of the compiled
+calls that the source graph also had, "confirmed" the share of the source
+graph's calls that the class files have:
+
+| repository | calls found | confirmed |
+|---|---|---|
+| Pekko | 32% to 48% | 56% to 66% |
+| zio | 34% to 41% | 51% to 52% |
+| cats | 23% to 27% | 69% to 75% |
+| Gatling | 53% to 56% | 80% to 81% |
+
+For Kotlin the same line reads, at the end: okhttp 60% found and 74%
+confirmed, moshi 72% and 97%, exposed 57% and 75%, coroutines 62% and
+70%, ktor 48% and 77%. guava (Java): 67% and 95%. In compiled code the
+class files supply the rest; these numbers say how much to trust code
+without class files, and for Scala that is still weak.
+
+All languages:
+
+- One declaration in several source trees (guava and android/guava, Kotlin
+  expect and actual): a jar's classes went to whichever copy came first.
+  They go to the tree that fits the jar, source edges to the copy nearest
+  the caller, answers say `[copies]`, and `usages` takes a `path` to keep
+  to one tree.
+- A jar downloaded before the checkout made every source file look edited
+  since the build, and those files were then silently treated as source
+  only (37 files on moshi). A jar from outside the repository is not
+  judged by its file time.
+- A call to a library method through a repository type that inherits it
+  (`owners.save(x)` on a Spring Data repository) had no edge the type
+  could be asked for: 16 such calls on petclinic, 365 on jackson-databind,
+  48 on Gatling, 14 on okhttp.
+- From source alone a call was kept for one overload of the caller only:
+  143 more on Pekko.
+- Objects used as values had no edge; they are `USES` with lines.
+- Interfaces the parser called classes are relabelled from the class
+  files.
+
+Tools:
+
+- `hierarchy` and `usages` on a type list where anonymous subclasses are
+  created (class files only), and say when there are none.
+- `path` takes `Type.member` where a supertype declares the member.
+- `(SerializerProvider, Object)` finds the declared `(SerializerProvider,
+  T)`.
+- A receiver filter in `usages` dropped every caller from code without
+  class files.
+- A tool says which arguments it ignored; an empty `cypher` answer names
+  relationship types the graph does not have (agents write `CALLS`).
+
+What the last round still showed, all in TODO: `path` does not follow an
+object handed to an executor (okhttp, `enqueue` to `AsyncCall.run`);
+overrides inside anonymous instances are not `OVERRIDES` edges (cats,
+`foldLeft`: the graph lists 3 overriders, grep finds 9 declarations); a
+compiled caller listed twice on zio.
+
 ## Staleness and refresh
 
 The graph is a snapshot of the working tree, uncommitted edits included, so
