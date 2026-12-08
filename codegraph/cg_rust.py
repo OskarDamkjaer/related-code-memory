@@ -542,6 +542,8 @@ class Rust:
                 path = os.path.normpath(os.path.join(rel_root, rel))
                 if path.startswith('..') or not os.path.exists(os.path.join(ex.repo, path)):
                     continue        # a dependency's or generated file outside the repository
+                if path in self.covered:
+                    continue        # read for an earlier workspace already (a path dependency)
                 self.docs.append((path, b))
                 self.covered.add(path)
         # symbol information of every document first: a reference may come before its
@@ -1212,6 +1214,48 @@ class Rust:
                             self.edge('EXTENDS', nid, t, row['line'], origin='compiler')
                             self.stats['supertraits'] += 1
 
+    RE_BODY_CALL = re.compile(r'(?<![\w$])([A-Za-z_]\w*)\s*(!\s*[(\[{]|(?:::\s*<[^<>;]*>\s*)?\()')
+    NOT_CALLS = {'if', 'while', 'for', 'match', 'return', 'fn', 'Some', 'Ok', 'Err', 'None',
+                 'loop', 'in', 'as', 'let', 'move', 'where', 'impl', 'dyn', 'pub', 'crate',
+                 'super', 'self', 'Self', 'mut', 'ref', 'else', 'unsafe', 'async', 'await'}
+
+    def macro_bodies(self):
+        """A call written in the body of a macro_rules! definition. rust-analyzer resolves
+        the tokens a caller passes to a macro, not the ones the definition adds, so these
+        calls are in no reference. A name that only one function (or macro) of the
+        repository has is linked from the macro, as a name match."""
+        fns, macros = defaultdict(list), defaultdict(list)
+        for nid, row in self.methods.items():
+            if row.get('derived'):
+                continue
+            (macros if row['kind'] == K_MACRO else fns)[row['name']].append(nid)
+        st = self.stats
+        known = set(self.edges['INVOKES'])
+        for nid, row in list(self.methods.items()):
+            if row['kind'] != K_MACRO or '_enc' not in row:
+                continue
+            raw, code, starts = self.text(row['path'])
+            (l0, c0), (l1, c1) = row['_enc']
+            if l1 >= len(starts):
+                continue
+            a, z = starts[l0] + c0, starts[l1] + c1
+            body = code[a:z]
+            for m in self.RE_BODY_CALL.finditer(body):
+                name = m.group(1)
+                if name in self.NOT_CALLS or body[max(0, m.start() - 1):m.start()] == '$':
+                    continue
+                cands = (macros if m.group(2).startswith('!') else fns).get(name, ())
+                if len(cands) != 1:
+                    if len(cands) > 1:
+                        st['macro_body_names_ambiguous'] += 1
+                    continue
+                t = cands[0]
+                if t == nid or (nid, t) in known:
+                    continue
+                line = bisect.bisect_right(starts, a + m.start())
+                self.edge('INVOKES', nid, t, line, confidence=0.5, strategy='macro_body')
+                st['macro_body_calls'] += 1
+
     # ---- files rust-analyzer did not read
     SRC_KINDS = {'Struct': ('type', K_STRUCT), 'Class': ('type', K_STRUCT),
                  'Enum': ('type', K_ENUM), 'Interface': ('type', K_TRAIT),
@@ -1346,6 +1390,7 @@ class Rust:
         self.build_spans()
         self.references()
         self.supertraits()
+        self.macro_bodies()
         self.source_only()
         for typ, d in self.edges.items():
             for (s, t), p in d.items():

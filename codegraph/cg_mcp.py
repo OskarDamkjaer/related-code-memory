@@ -85,7 +85,7 @@ SCHEMA = """\
 Code graph schema (Relate, full Cypher; read-only).
 
 Nodes
-  (:Type)      + one of :Class :Interface :Enum :TypeAlias, + :Java|:Scala|:Kotlin, + :Object (Scala object)
+  (:Type)      + one of :Class :Interface :Enum :TypeAlias, + :Java|:Scala|:Kotlin|:Rust, + :Object (Scala object)
                name, fqn (real JVM name, e.g. org.neo4j.kernel.api.KernelTransaction; nested: Outer.Inner),
                path, startLine, endLine, package, artifact (Maven module), language, isTest, doc, superTypes (as written)
   (:Method)    + :Constructor | :Function.  name, fqn (<type fqn>.<name>), signature, returnType,
@@ -191,6 +191,41 @@ With bytecode (`codegraph index --bytecode`; the 'Indexed' line below says wheth
   INVOKES.receiver    static type(s) the method is called on, " | " separated. The edge points at the
         method's declaration, which may sit in a supertype: `node.id()` and `rel.id()` can both point at
         Entity.id, and receiver tells them apart.
+
+Rust (.rs files, labelled :Rust; from rust-analyzer, which `codegraph index` runs)
+  (:Type:Rust)  + :Struct (also :Class) | :Trait (also :Interface) | :Enum | :Union | :TypeAlias | :Impl
+        fqn is the Rust path with dots: relate_storage.vfs.Vfs. package = the module, artifact = the
+        cargo package. An integration test, example, bench or extra binary is a crate of its own:
+        pkg.tests.<file>, pkg.examples.<file>, pkg.benches.<file>, pkg.bin.<file>.
+        :Impl = an impl block for something that is not a type of this repository (`impl Tr for
+        Box<T>`, `impl<T: A> Tr for T`, `impl Tr for &S`): name is the type as written, fqn is
+        module.<Box<T> as Tr>. It declares the block's methods.
+  (:Method:Rust) + :Function (a free fn) | :Macro (macro_rules!) | :Derived (written by
+        #[derive]: Type.clone, at the type's line)
+        fqn = <type fqn>.<name> for a method of any impl block of the type, in whatever file.
+        Impls of one trait for a type (From<A>, From<B>) share the fqn and differ in params, as
+        overloads do. signature starts at the parameter list; params leaves out self.
+  (:Field)      + :Variant (enum variant) | :Constant (const) | :Variable (static)
+  (:Type)-[:IMPLEMENTS {via}]->(:Type)   `impl Trait for Type`; via 'derive' = #[derive(Trait)]
+  (:Type)-[:EXTENDS]->(:Type)            supertraits: `trait A: B`
+  (:Method)-[:OVERRIDES]->(:Method)      a method of an `impl Trait for T` block -> the trait's method.
+        A call through a generic bound or `dyn Trait` is an INVOKES edge to the trait's method:
+        follow -[:INVOKES|OVERRIDDEN_BY]-> to reach the impls.
+  INVOKES, CREATES, USES, READS, WRITES, REFERENCES with origin 'compiler': resolved by rust-analyzer.
+        INVOKES: a call of a function, method or macro (also inside a macro's arguments).
+          implicit:true = not written as a name (an operator, a deref); kept for targets in the
+          repository only. strategy 'macro_body', confidence 0.5: a name in the body of a
+          macro_rules! definition, matched by name from the :Macro.
+        REFERENCES: a function named without a call (passed as a value).
+        CREATES: a struct literal `T { .. }` or `Self { .. }`, a tuple struct `T(..)`.
+        READS: a field, const, static or enum variant used (a variant in a pattern too).
+        WRITES: a field assigned, or initialised in a struct literal.
+        lines = every line of the pair, line = the first.
+  (:Type:External), (:Method:External)   std and dependency crates: core.option.Option.map
+  No origin on an edge of a .rs file: the file was not in what rust-analyzer read (a cfg that is
+        off, another target); its nodes and type-resolved calls come from source parsing.
+  Not in the graph: `From::from` reached through `.into()` or `?`, `Drop::drop`, a call a
+        procedural macro writes.
 
 Overloads: one (:Method) node per declaration. They share `fqn` and `name`, so a match on
   fqn returns every overload, each with its own callers, callees and lines.
@@ -1651,6 +1686,15 @@ class Tools:
                    'AND NOT EXISTS { ()-[:INVOKES]->(b) } AND NOT EXISTS { (b)-[:OVERRIDES]->() } '
                    'RETURN a.sig, "HANDOFF", b.sig, a.path, min(r.line), b.path, b.startLine')
 
+        # Rust: a function named without a call is handed to whoever calls it later
+        # (`.map(parse)`, a table of fn pointers in a const that the method reads)
+        passes = ('MATCH (a:Method)-[r:REFERENCES]->(b:Method:Rust) WHERE a.sig IN $f ' + tf +
+                  'RETURN a.sig, "PASSES", b.sig, a.path, min(r.line), b.path, b.startLine')
+        passes_f = ('MATCH (a:Method)-[:READS]->(c:Field)-[r:REFERENCES]->(b:Method:Rust) '
+                    'WHERE a.sig IN $f ' + tf +
+                    'RETURN a.sig, "PASSES " + c.fqn, b.sig, c.path, min(r.line), b.path, '
+                    'b.startLine')
+
         # the methods some anonymous class overrides: few, read once per graph
         key = self.meta().get('indexed_at')
         if getattr(self, '_anon_targets', (0,))[0] != key:
@@ -1690,7 +1734,8 @@ class Tools:
             if hit is not None or len(prev) >= 200000:
                 break
             # no chain of calls: go on from the objects handed off by anything reached
-            handed = expand(handoff, list(prev))
+            handed = expand(handoff, list(prev)) + expand(passes, list(prev)) \
+                + expand(passes_f, list(prev))
             if not handed:
                 break
             frontier, d = handed, max(0, d - 5)
@@ -1709,7 +1754,16 @@ class Tools:
                 'RETURN c.sig, c.path + ":" + toString(line), m.sig ORDER BY test, c.sig LIMIT 15',
                 {'t': (list(dst) + [r[0] for r in sups])[:500]})
             bc = self.meta().get('options', {}).get('bytecode')
-            msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
+            rust = any((v[0] or '').endswith('.rs') for v in list(where.values())[:50] if v)
+            if rust:
+                msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
+                       f'{"" if tests else ", test code excluded"}). Not in the graph: a '
+                       '`From::from` reached through `.into()` or `?`, `Drop::drop`, and what '
+                       'a procedural macro writes. One missing call is enough to break a '
+                       'chain: try `path` to one of the callers of the target, then read the '
+                       'code in between.')
+            else:
+              msg = (f'{head}\n\nNo chain of calls {why} ({len(prev)} methods reached'
                    f'{"" if tests else ", test code excluded"}). Reflection and dependency '
                    'injection are not calls in the graph (see REFLECTS, INJECTS and WIRED_TO in '
                    '`schema`)'
@@ -1731,7 +1785,7 @@ class Tools:
             cur = afqn
         chain.reverse()
         calls = sum(1 for c in chain if c[1] == 'INVOKES' or c[1].startswith('ANONT '))
-        hands = sum(1 for c in chain if c[1] == 'HANDOFF')
+        hands = sum(1 for c in chain if c[1] == 'HANDOFF' or c[1].startswith('PASSES'))
         over = len(chain) - calls - hands
         out = [head, '', f'Shortest chain: {calls} call(s)'
                + (f', {over} step(s) into an overriding method' if over else '')
@@ -1739,7 +1793,8 @@ class Tools:
                + f' ({len(prev)} methods looked at).', '']
         if hands:
             out[3:3] = ['No chain of calls alone. This one assumes a hand-off: an object is '
-                        'created and a library calls it later (an executor, a listener). '
+                        'created and a library calls it later (an executor, a listener), or '
+                        'a function is passed as a value and called by what receives it. '
                         'Check that step in the code.']
         first = chain[0][0] if chain else hit
         out.append(f'{first}  {self.at(*where.get(first, (None, None)))}')
@@ -1747,6 +1802,11 @@ class Tools:
             if typ == 'INVOKES':
                 out.append(f'  calls {bfqn}  at {apath}:{line}' if apath and line
                            else f'  calls {bfqn}')
+            elif typ.startswith('PASSES'):
+                via = f' (in {typ[7:]})' if typ[7:] else ''
+                out.append(f'  passes {bfqn} as a value{via}'
+                           + (f'  at {apath}:{line}' if apath and line else '')
+                           + '  (hand-off, assumed: whatever receives it calls it)')
             elif typ == 'HANDOFF':
                 out.append(f'  creates the object whose {bfqn} a library calls later'
                            + (f'  at {apath}:{line}' if apath and line else '')
