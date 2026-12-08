@@ -221,6 +221,21 @@ its direct subtypes; `line` the declaring line; `block` and `method` the
 whole declaration, body included, up to 150 lines; `none` the list only.
 `--output grep` prints the lines as `grep -n` does.
 
+When several declarations have the name, `find` lists them all first, one
+line each, and then the sources. The likeliest comes first: the
+repository's main code, then its test code (`isTest`, or a path with a
+test or testing directory, such as `src/test` or `cypher-testing`), then
+libraries; within each, the most used (incoming calls, uses, subtypes,
+field reads and writes, overrides, plus its own members).
+
+`find Type.member` for a member the type does not declare answers for the
+likeliest type of that name and names the others in one `[also]` line. A
+member that a supertype declares is shown from there. When neither has it,
+the answer says so and lists the members of the type and its supertypes
+with a similar name (a part of the camel-case name in common, or a close
+spelling), each with its declaring line. The name search and the full-text
+search are used only when the type does not resolve either.
+
 The answers are the text the MCP tools give, with the same notes (stale
 graph, source only, ignored arguments), and are counted by `codegraph
 stats`. The tools' options are flags: `--receiver`, `--path`, `--args`,

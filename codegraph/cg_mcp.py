@@ -5,6 +5,7 @@ JSON-RPC to it. Read-only opens take no lease, so a person can query the same
 store from a shell or Neo4j Browser at the same time. When `codegraph index`
 swaps in a new store, the child is restarted on the next call.
 """
+import difflib
 import json
 import os
 import re
@@ -254,7 +255,9 @@ TOOLS = [
                     '("PageCache"), Type.member ("PageCache.map"), a fully qualified name, or '
                     'free text (falls back to full-text search over names and docs). Returns '
                     'kind, fqn, path:line, and the source of each declaration; a type also '
-                    'with its members and direct subtypes.',
+                    'with its members and direct subtypes. Several matches: all listed first, '
+                    'the likeliest (main code, most used) first. Type.member the type lacks: '
+                    'says so, with its members of a similar name.',
      'inputSchema': {'type': 'object', 'properties': {
          'name': {'type': 'string'},
          'context': {'type': ['string', 'integer'],
@@ -802,6 +805,8 @@ DECLARATION_LINES = 30       # a method's declaration with its comment in a `usa
 FIND_SOURCE_MATCHES = 5      # `find` shows the source of this many matches
 FIND_BLOCK_LINES = 150       # and at most this many lines of one declaration
 FIND_MEMBERS = 80            # and of a type's members
+FIND_RANK_ROWS = 500         # `find` ranks at most this many declarations of one name
+FIND_SIMILAR = 15            # members with a similar name when Type.member has none
 CONTEXT_SNIPPET_LINES = 80   # one block/method snippet; longer ones are cut around the call
 
 
@@ -1296,8 +1301,15 @@ class Tools:
         kinds = {'type': ('Type',), 'method': ('Method',), 'field': ('Field',)}.get(
             kind, ('Type', 'Method', 'Field'))
         words = ' ' in name.split('(')[0]          # free text; `a.B.c(int, String)` is a symbol
-        rows = self.resolve(name, kinds, limit) if not words else []
+        rows = self.resolve(name, kinds, FIND_RANK_ROWS) if not words else []
+        total = len(rows)
+        rows = self.rank_matches(rows)[:limit]
         how = 'exact'
+        if not rows and not words and '.' in name.split('(')[0] and kinds != ('Type',):
+            # Type.member where the type exists: its member, an inherited one, or none
+            ans = self.find_member(name, kinds, mode)
+            if ans:
+                return ans
         if not rows and not words:
             lab = '|'.join(kinds)
             cols, rows, _ = self.db.query(
@@ -1322,11 +1334,17 @@ class Tools:
             how = 'full-text'
         if not rows:
             return f'Nothing found for {name!r}.'
-        out = f'{len(rows)} match(es) ({how}):'
-        if mode == 'none' or len(rows) > FIND_SOURCE_MATCHES:
+        if len(rows) == 1:
+            out = f'1 match ({how}):'
+        else:
+            many = (f'{len(rows)} of {total}{"+" if total >= FIND_RANK_ROWS else ""}'
+                    if how == 'exact' and total > len(rows) else str(len(rows)))
+            out = (f'{many} matches ({how}'
+                   + ('; main code and the most used first' if how == 'exact' else '') + '):')
+            # every candidate first, so that the start of the answer names them all
             out += '\n' + self.fmt_candidates(rows)
         if mode == 'none':
-            return out
+            return out if len(rows) > 1 else out + '\n' + self.fmt_candidates(rows)
         budget = [12000]
         for r in rows[:FIND_SOURCE_MATCHES]:
             src = self.find_source(r, mode, budget)
@@ -1334,6 +1352,102 @@ class Tools:
         if len(rows) > FIND_SOURCE_MATCHES:
             out += (f'\n\nSource of the first {FIND_SOURCE_MATCHES} only; ask for one of the '
                     'others by its full name.')
+        return out
+
+    @staticmethod
+    def test_like(path):
+        """A path in test code or a test-support module (src/test, cypher-testing,
+        test-utils, testFixtures), where isTest is often not set."""
+        return bool(path) and any(re.search(r'(^|[-_.])test', d.lower()) or d in ('it', 'jmh')
+                                  for d in path.split('/')[:-1])
+
+    def rank_matches(self, rows):
+        """Several declarations of one name, the likeliest first: the repository's main code,
+        then its test code, then libraries; within each, the most used (incoming calls, uses,
+        subtypes, reads, overrides, and its members). One query."""
+        if len(rows) < 2:
+            return rows
+        keys = [[r[1], r[2] or '', r[3] or 0] for r in rows]
+        try:
+            _, sc, _ = self.db.query(
+                'UNWIND $ks AS k MATCH (n:Type|Method|Field) WHERE n.fqn = k[0] '
+                'AND coalesce(n.path, "") = k[1] AND coalesce(n.startLine, 0) = k[2] '
+                'RETURN k[0], k[1], k[2], max(COUNT { ()-[:INVOKES|USES|EXTENDS|IMPLEMENTS|'
+                'CREATES|READS|WRITES|OVERRIDES]->(n) } + COUNT { (n)-[:DECLARES]->() })',
+                {'ks': keys})
+        except RuntimeError:
+            sc = []
+        score = {(f, p, ln): c or 0 for f, p, ln, c in sc}
+        order = sorted(range(len(rows)), key=lambda i: (
+            not rows[i][2], bool(rows[i][5]) or self.test_like(rows[i][2]),
+            -score.get(tuple(keys[i]), 0), i))
+        return [rows[i] for i in order]
+
+    def find_member(self, name, kinds, mode):
+        """`find Type.member` with no declaration of that name: the member a supertype
+        declares, or, when there is none, that the type has no such member and which of its
+        members have a similar name. None when the type does not resolve either."""
+        owner, member = name.split('(')[0].replace('#', '.').rsplit('.', 1)
+        if not owner or not member:
+            return None
+        types = self.rank_matches(self.resolve(owner, ('Type',), 50))
+        if not types:
+            return None
+        t = types[0]
+        short = owner.rsplit('.', 1)[-1]
+        others = sorted({r[1] for r in types[1:] if r[1] != t[1] and r[1] != t[1] + '$'})
+        lab = '|'.join(k for k in kinds if k != 'Type')
+        # what the type and its supertypes declare (the Scala companion object too)
+        _, ms, _ = self.db.query(
+            'MATCH (t:Type) WHERE t.fqn IN [$t, $t + "$"] '
+            'MATCH p = (t)-[:EXTENDS|IMPLEMENTS]->*(s:Type)-[:DECLARES]->(m) '
+            f'WHERE (m:{lab}) '
+            'RETURN DISTINCT labels(m), m.fqn, m.path, m.startLine, coalesce(m.signature, ""), '
+            'coalesce(m.isTest, false), m.params, m.name, min(length(p)) AS d '
+            'ORDER BY d, m.path IS NULL, m.startLine LIMIT 3000', {'t': t[1]})
+        note = (f'\n[also] {len(others)} other type(s) named {short}: '
+                + ', '.join(others[:6]) + (' ...' if len(others) > 6 else '')
+                + '; ask for one by its full name.') if others else ''
+        hit = [r for r in ms if r[7] == member]
+        if hit:
+            d = hit[0][8]
+            hit = [r for r in hit if r[8] == d]
+            out = (f'{short} ({t[1]}) does not declare {member}; it inherits it from '
+                   f'{hit[0][1].rsplit(".", 1)[0]}:{note}\n'
+                   + self.fmt_candidates([r[:7] for r in hit]))
+            if mode != 'none':
+                budget = [12000]
+                for r in hit[:FIND_SOURCE_MATCHES]:
+                    src = self.find_source(r[:7], mode, budget)
+                    out += f'\n\n{self.fmt_candidates([r[:7]])}' + (f'\n{src}' if src else '')
+            return out
+        parts = [w.lower() for w in re.findall(r'[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])', member)
+                 if len(w) >= 3] or [member.lower()]
+        low = member.lower()
+
+        fit = {}
+        for n in {(r[7] or '').lower() for r in ms}:
+            # a part of the name in common, one name inside the other, or a close spelling
+            fit[n] = (sum(1 for w in parts if w in n)
+                      + (2 if len(n) >= 3 and (n in low or low in n) else 0)
+                      + (2 if difflib.SequenceMatcher(None, n, low).ratio() >= 0.8 else 0))
+        seen, near = set(), []
+        for r in sorted(ms, key=lambda r: (-fit[(r[7] or '').lower()], r[8], r[7] or '')):
+            if fit[(r[7] or '').lower()] and (r[1], r[6]) not in seen:
+                seen.add((r[1], r[6]))
+                near.append(r)
+        out = f'{short} ({t[1]}) has no member {member}, declared or inherited.'
+        if not near:
+            return out + f' No member has a similar name; its members: `find {t[1]}`.' + note
+        out += note + '\nMembers with a similar name:'
+        for r in near[:FIND_SIMILAR]:
+            out += f'\n{self.fmt_candidates([r[:7]])}'
+            text, ln = self.read_source(r[2], r[3])
+            if text is not None:
+                k = decl_line(text, ln)
+                out += '\n' + self.src_line(r[2], k, text[k - 1].strip(), True, False)
+        if len(near) > FIND_SIMILAR:
+            out += f'\n... {len(near) - FIND_SIMILAR} more'
         return out
 
     def set_output(self, a):

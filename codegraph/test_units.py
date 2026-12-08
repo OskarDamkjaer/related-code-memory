@@ -998,6 +998,74 @@ def test_declaration_source():
         assert tools.declaration_source(None, 8, [1000]) == ''
 
 
+def test_find_ranked_and_missing_member():
+    """`find` of a name several types share: all of them listed first, main code and the
+    most used first. `find Type.member` for a member the type lacks: an inherited one, or
+    the members with a similar name, not a full-text search (needs `relate`)."""
+    relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
+    if not os.path.exists(relate):
+        print('skip test_find_ranked_and_missing_member: relate not found')
+        return
+    import cg_mcp
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'main'))
+        with open(os.path.join(d, 'main', 'Connection.java'), 'w') as f:
+            f.write('interface Connection extends Base {\n    // the protocol\n'
+                    '    Protocol protocol();\n    void selectProtocol(Protocol p);\n'
+                    '    void close();\n}\n')
+        p = cli.paths(d)
+        os.makedirs(p['base'])
+        subprocess.run([relate, '-d', p['graph'],
+                        # a small helper in a testing module, named first by the old order
+                        "CREATE (:Type:Interface {name:'Connection', fqn:'q.Connection', path:'cypher-testing/q/Connection.java', startLine:1}),"
+                        "(c:Type:Interface {name:'Connection', fqn:'p.conn.Connection', path:'main/Connection.java', startLine:1}),"
+                        "(r:Type:Class {name:'Connection', fqn:'r.Connection', path:'r/Connection.java', startLine:1}),"
+                        "(b:Type:Interface {name:'Base', fqn:'p.Base', path:'p/Base.java', startLine:1}),"
+                        "(b)-[:DECLARES]->(:Method {name:'id', fqn:'p.Base.id', params:'()', path:'p/Base.java', startLine:2}),"
+                        "(c)-[:EXTENDS]->(b),"
+                        "(c)-[:DECLARES]->(:Method {name:'protocol', fqn:'p.conn.Connection.protocol', params:'()', path:'main/Connection.java', startLine:2}),"
+                        "(c)-[:DECLARES]->(:Method {name:'selectProtocol', fqn:'p.conn.Connection.selectProtocol', params:'(Protocol)', path:'main/Connection.java', startLine:4}),"
+                        "(c)-[:DECLARES]->(:Method {name:'close', fqn:'p.conn.Connection.close', params:'()', path:'main/Connection.java', startLine:5}),"
+                        "(u1:Method {name:'a', fqn:'p.U.a', path:'U.java', startLine:1}),"
+                        "(u2:Method {name:'b', fqn:'p.U.b', path:'U.java', startLine:2}),"
+                        "(u1)-[:USES]->(c), (u2)-[:USES]->(c), (u1)-[:USES]->(r)"],
+                       check=True, capture_output=True, env=cli.ENV)
+        with open(p['meta'], 'w') as f:
+            f.write('{}')
+        tools = cg_mcp.Tools(d, p, cg_mcp.Relate(relate, p))
+        out = tools.find({'name': 'Connection'})
+        lines = out.split('\n')
+        assert lines[0].startswith('3 matches (exact;'), out
+        assert [x.split()[1] for x in lines[1:4]] == ['p.conn.Connection', 'r.Connection',
+                                                       'q.Connection'], out
+        # then the source, of the likeliest first
+        assert lines[4] == '' and lines[5].startswith('interface p.conn.Connection'), out
+        assert '     1 | interface Connection extends Base {' in out, out
+        # a member it does not have: said plainly, with the members of a similar name
+        out = tools.find({'name': 'Connection.selectedProtocolVersion'})
+        assert out.startswith('Connection (p.conn.Connection) has no member '
+                              'selectedProtocolVersion'), out
+        assert '[also] 2 other type(s) named Connection: q.Connection, r.Connection' in out, out
+        assert 'p.conn.Connection.protocol()  main/Connection.java:2' in out \
+            and '    3 | Protocol protocol();' in out and 'selectProtocol' in out, out
+        assert 'close' not in out and 'full-text' not in out, out
+        out = tools.find({'name': 'Connection.protocl'})                  # misspelled
+        assert 'has no member protocl' in out and 'protocol()' in out, out
+        out = tools.find({'name': 'p.conn.Connection.zzz'})
+        assert 'has no member zzz' in out and 'No member has a similar name' in out \
+            and '[also]' not in out, out
+        # inherited: the supertype's declaration
+        out = tools.find({'name': 'Connection.id', 'context': 'none'})
+        assert out.startswith('Connection (p.conn.Connection) does not declare id; it inherits '
+                              'it from p.Base:') and 'method p.Base.id()  p/Base.java:2' in out, out
+        # the type does not resolve: the name search as before
+        out = tools.find({'name': 'Nope.protocol', 'context': 'none'})
+        assert out.startswith('2 matches (name contains):') and 'p.conn.Connection.protocol' in out, out
+        assert cg_mcp.Tools.test_like('community/cypher/cypher-testing/src/main/q/C.java')
+        assert cg_mcp.Tools.test_like('a/src/test/java/C.java')
+        assert not cg_mcp.Tools.test_like('community/bolt/src/main/java/Latest.java')
+
+
 def test_usages_context():
     """`usages` with source context, also after the file was edited (needs relate, git and
     the indexer; skipped without them)."""
