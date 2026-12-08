@@ -72,12 +72,12 @@ FINDINGS says how many.
   support is checked on a small fixture only. Kotlin and Scala were tried
   with released jars as class files, not from their own builds.
 - **Rust** is as right as rust-analyzer, checked against the calls in the
-  compiler's own output for three crates (FINDINGS, "Rust: conversions,
+  compiler's own output for nine crates (FINDINGS, "Rust: conversions,
   drops, receivers and a compiler view"). Conversions behind `?` and
   `.into()` and receiver types are inferred from types written as text,
   which works well where tried; drops are found for locals only. A first
-  index of a large workspace takes minutes. Three agent questions, one
-  run each.
+  index of a large workspace takes minutes. Four agent questions, one
+  run each, all answered as well with grep.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user. Separately, the answers were checked for correctness with
   agent questions on a set of Java, Kotlin and Scala repositories

@@ -3624,64 +3624,75 @@ section takes them up.
 ## Rust: conversions, drops, receivers and a compiler view (2026-12-08)
 
 The gaps the first pass left, taken up the same day on the same Relate
-checkout (v1.4.0, commit 5085467). Everything is one run.
+checkout (v1.4.0, commit 5085467) and ripgrep 14.1.1. Everything is one
+run unless it says otherwise.
 
 **A second view.** `eval/rust_ir.py` compares the graph with the LLVM IR
 of a debug build (`cargo rustc -p CRATE --lib -- --emit=llvm-ir -C
 symbol-mangling-version=v0`), which names every function a function
 calls directly. It is to Rust what `javap` output is to the JVM graph,
-with three differences: a call through `dyn` is not a direct call in the
-IR, a call on `T: Trait` is to the impl there and to the trait method in
-the graph (counted as agreeing), and the build has its own features and
-cfg. Instances of library generics are looked through, so the `From::from`
-behind a `?` and the `drop` behind a scope end count as calls of the
-function.
+with these differences: a call through `dyn` is not a direct call in the
+IR; a call on `T: Trait` is to the impl there and to the trait method in
+the graph (counted as agreeing); the build has its own features and cfg;
+a call written in a `macro_rules!` body is caller to macro to callee in
+the graph (counted as agreeing). Instances of library generics are looked
+through three levels, so the `From::from` behind a `?` and the `drop`
+behind a scope end count as calls of the function.
 
-| Crate | Callers compared | IR pairs the graph has | Graph pairs the IR has |
+| Crates | Callers compared | IR pairs the graph has | Graph pairs the IR has, `dyn` calls left out |
 | --- | --- | --- | --- |
 | relate-storage, before the inference below | 883 | 1856 of 2004, 92.6% | not measured the same way |
-| relate-storage | 883 | 1934 of 1990, 97.2% | 90.8% |
-| relate-executor | 4297 | 9944 of 10299, 96.6% | 99.1% |
-| grep-searcher (ripgrep) | 34 | 29 of 33 | 29 of 32 |
+| relate-storage and relate-executor | 5196 | 11,936 of 12,321, 96.9% | 11,936 of 12,040, 99.1% |
+| ripgrep: the `rg` binary and six library crates | 760 | 1241 of 1298, 95.6% | 1241 of 1264, 98.2% |
 
-In the middle column, pairs the graph has as `REFERENCES` (a function
-passed as a value: 14 and 88) are left out of both counts. grep-searcher
-is mostly generic code that a library build does not instantiate, so
-little of it can be compared.
+Pairs the graph has as `REFERENCES` (a function passed as a value, 102
+on Relate and 6 on ripgrep) are left out of the middle column on both
+sides. The ripgrep libraries are mostly generic code that a library build
+does not instantiate, so few of their callers can be compared.
 
-What the IR has and the graph lacks, relate-executor (355 pairs): 120
-derived methods reached through a collection or a derive of an outer type,
-114 calls made inside a library generic (a callback, an iterator
-adapter), 62 `Deref` and `DerefMut`, 25 drops, 21 other std traits, 5
-conversions, 8 other. In relate-storage (56): 19 derived, 18 drops, 11
-through a generic, 4 conversions, 4 other.
+What the IR has and the graph lacks, on Relate (385 pairs): 140 derived
+methods reached through a collection, 124 calls made inside a library
+generic (a callback, an iterator adapter), 43 drops, 41 `Deref` and
+`DerefMut`, 9 conversions, 28 other. What the graph has and the IR
+lacks, on Relate (299): 195 calls of a trait method, which is `dyn`
+dispatch there; 82 from code the build did not have on (rust-analyzer
+read it with features the default build lacks); 22 inferred edges (next
+table). No call written in the source was found wrong.
 
-What the graph has and the IR lacks, relate-storage (195): 156 calls of a
-trait method, which is `dyn` dispatch there; 35 from code the build did
-not have on (rust-analyzer read it with a feature the default build
-lacks); 4 inferred conversions that sit in `#[cfg(test)]` blocks inside
-non-test functions. So no call written in the source was found wrong.
+**The same measure on the JVM side,** for comparison. With class files
+the JVM graph is the compiler's by construction. The number that
+compares is the source graph against bytecode: for Java on neo4j 93.8%
+of the compiler's calls with 96.2% precision ("Graph accuracy"), for
+Scala and Kotlin about half the calls ("Kotlin and Scala"). The Rust
+graph is built from rust-analyzer, not from the compiler, and has 96.9%
+and 95.6% of the compiler's direct calls with 99.1% and 98.2% of its own
+confirmed. So against the compiler's output Rust sits above Java from
+source and below JVM code with class files, where the remaining few
+percent do not exist.
 
 **Calls nobody writes.** rust-analyzer's SCIP output has the inferred type
 of every local variable as text. With the signatures of the functions
-called, that gives the type before a `?` or an `.into()` and the type of
-a local at the end of its scope. Checked against the IR on the two Relate
-crates together:
+called, that gives the type before a `?`, an `.into()` or a method call
+and the type of a local at the end of its scope. Checked against the IR
+on all nine crates:
 
-| Inferred | Edges added | Confirmed by the IR |
+| Inferred | Edges in the compared callers | Confirmed by the IR |
 | --- | --- | --- |
-| `?` to `From::from` | 51 | 47 (the other 4 are the cfg(test) blocks) |
+| `?` to `From::from` | 53 | 49 (the other 4 sit in `#[cfg(test)]` blocks) |
 | `.into()` to `From::from` | 31 | 31 |
-| drop of a local | 22 | 16 |
+| a derived method to the same method of a field's type | 67 | 62 |
+| a method call through `Deref` | 37 | 28 |
+| drop of a local | 23 | 17 |
 
-The IR has 9 conversions the graph still lacks and 43 drops (fields,
-temporaries, values moved into something that is dropped). On the whole
-repository, 43 of the 103 hand-written `From` impls have no caller in the
-graph now; it was 62 before. Two things went wrong on the way and are
-worth knowing: rust-analyzer prints `io::Error` as `Error`, so a type is
-picked by the names the file uses, and a rule that linked `.into()` by
-the source type alone was right 6 times in 28 on relate-executor and was
-cut down to repository types.
+On the whole of Relate, 43 of the 103 hand-written `From` impls have no
+caller in the graph now; it was 62 before. Tried and taken out again
+because the IR confirmed only about half: `.clone()` of a collection to
+the element's `clone`, drops of what a local's fields hold, and `.into()`
+linked by the source type alone when that type is a library's (6 right of
+28 on relate-executor). rust-analyzer prints `io::Error` as `Error`, so a
+type is picked by the names the file uses. ripgrep has an `Error` in
+several crates but converts with `map_err`, so it tested that little: 2
+conversions, both right.
 
 **Receiver types.** A call of an impl's method has the impl's type as
 `receiver`. For a trait's own method the type of the receiver expression
@@ -3696,7 +3707,7 @@ refresh took 94 s, against 548 s for a first index; all 30 of that file's
 symbols were found again and `usages MemoryVfs::rename` listed the same
 callers as before the edit, with the `[source only]` note.
 
-**Three agent questions,** each asked once with the `codegraph` commands
+**Four agent questions,** each asked once with the `codegraph` commands
 described in the prompt and once with grep only (subagents of this
 session, same model, no build allowed). Tool calls, seconds and tokens
 are as the harness reported them.
@@ -3704,16 +3715,25 @@ are as the harness reported them.
 | Question | With the graph | Without |
 | --- | --- | --- |
 | Impls and call sites of the trait method `PatternStats::label_rows` | 21 and 16; 1 call, 24 s, 66k | 21 and 16; 2 calls, 27 s, 73k |
+| Impls and non-test call sites of `Vfs::open`, with every other `open` left out | 14 and 9; 4 calls, 37 s, 80k | 14 and 9; 5 calls, 48 s, 81k |
 | A call chain from the CLI's `main` to `Vfs::rename` | the ten-step chain; 4 calls, 42 s, 72k | the same chain; 11 calls, 39 s, 82k |
 | Functions under `relate-storage/src/vfs` that turn an `io::Error` into the crate's `Error` through `?` or `.into()` | 43; 7 calls, 49 s, 94k | 43; 11 calls, 67 s, 111k |
 
-All six answers are right: the 43 are the 40 functions the IR has plus 3
-that convert only on another platform. The agent with the graph used the
-graph's list as a start, found the 5 it lacked by reading, and left out
-the 3 cfg(test) ones. What it says: as on the JVM side, where grep can
-answer, agents get there either way; the graph saved a few calls and no
-correctness. One run, three questions, a small repository area for the
-third: not evidence that it helps.
+All eight answers are right and each pair agrees. The 43 are the 40
+functions the IR has plus 3 that convert only on another platform; the
+agent with the graph used the graph's list as a start, found the 5 it
+lacked by reading, and left out the 3 cfg(test) ones. What it says: on
+these questions agents get there either way, with a few calls fewer with
+the graph and no difference in correctness. That is the result the JVM
+side has for questions grep can answer ("What helps: the agent
+evaluation"); the JVM questions where the graph did change the answer
+(receiver types, overloads, what reaches a JDK method) have no Rust
+counterpart tried here. One run per cell.
+
+Not done: the same four questions on a Java repository in this session.
+Building a freshly cloned Java project was refused by the session's
+permission layer, so the JVM side of every comparison above is from the
+earlier sections.
 
 ## Known gaps
 

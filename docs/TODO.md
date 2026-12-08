@@ -385,25 +385,29 @@ receivers and a compiler view"; one run each): the graph is built from
 `rust-analyzer scip`, every tool answers on it, and it has most of the
 direct calls the compiler emits. Open, in the order it would matter:
 
-- **Agent evidence is thin.** Three questions on Relate, one run each.
-  First step: a change task on Relate where the agent has to find the
-  impls and conversions a signature change touches, scored by `cargo
-  check`.
+- **Agent evidence is thin.** Four questions on Relate, one run each, all
+  answered as well with grep. First step: a question of the kind that
+  separated the arms on the JVM (which impl a call on a trait object
+  reaches at one site; everything that reaches a std function), then a
+  change task scored by `cargo check`. Also still open: the same
+  questions on a Java repository, for a like-for-like table.
 - **Drops.** Only a local that is not passed on gets an edge to its
   `drop`; fields, temporaries and values in collections do not, and about
   a quarter of the edges added are wrong on the crates checked. First
   step: read the misses `eval/rust_ir.py` prints for one crate and see
   whether "the function creates the value and no local holds it" covers
   most.
-- **Derived methods through collections and auto-deref** are the largest
-  group the compiler has and the graph lacks. They need the type
-  arguments at the call site, which the text of a local's type has. First
-  step: for `.clone()` and `==` on a local whose type has a repository
-  type as argument, add the edge and check it with `rust_ir.py`.
+- **Derived methods through collections and calls inside library
+  generics** are the largest groups the compiler has and the graph
+  lacks. `.clone()` of a collection to the element's `clone` was tried
+  and was right about half the time against the IR. First step: read the
+  wrong ones `rust_ir.py` prints and see whether the element type or the
+  IR look-through depth is at fault.
 - **Types are matched by name.** rust-analyzer prints `io::Error` as
   `Error`; the inference picks by the names the file uses and a few rules.
-  It held on Relate. First step: run `rust_ir.py` on a repository with
-  several error types of the same name and read the wrong ones.
+  It held on Relate; ripgrep has few conversions. First step: run
+  `rust_ir.py` on a repository that converts between several error types
+  of the same name with `?`, and read the wrong ones.
 - **First index cost.** rust-analyzer reads every cargo root; the roots
   outside the main workspace cost more than the main one on Relate. First
   step: run the roots in parallel when memory allows, and skip a root

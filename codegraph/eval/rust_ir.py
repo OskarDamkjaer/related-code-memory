@@ -16,7 +16,8 @@ an `.into()` and the `Drop::drop` behind a scope end count as calls of the funct
 Not comparable, and counted apart: a call through `dyn Trait` is indirect in the IR
 (the graph has it, to the trait method); a call on `T: Trait` is to the impl in the IR
 and to the trait method in the graph (counted as agreeing when the impl overrides it);
-`#[inline(always)]` callees can vanish from the IR.
+`#[inline(always)]` callees can vanish from the IR. A call written in the body of a
+macro_rules! macro is in the graph as caller -> macro -> callee and counted as that.
 """
 import argparse
 import json
@@ -121,6 +122,8 @@ def main():
     ap.add_argument('ll')
     ap.add_argument('--crate', required=True, help='crate name as in the graph, e.g. relate_storage')
     ap.add_argument('--show', type=int, default=12)
+    ap.add_argument('--ir-name', default='',
+                    help='the crate as the compiler names it, when it differs (a binary: rg for ripgrep)')
     ap.add_argument('--depth', type=int, default=3,
                     help='how many library generics deep a call is looked through')
     a = ap.parse_args()
@@ -142,6 +145,9 @@ def main():
     dem = subprocess.run(['c++filt'], input='\n'.join(syms), capture_output=True,
                          text=True).stdout.split('\n')
     name = {s: to_fqn(d) for s, d in zip(syms, dem)}
+    if a.ir_name:
+        ren = lambda f: a.crate + f[len(a.ir_name):] if f and (f + '.').startswith(a.ir_name + '.') else f
+        name = {s: (ren(f), tr) for s, (f, tr) in name.items()}
 
     FQ = ("CASE WHEN {v}.name = 'from' AND {v}.params IS NOT NULL THEN {v}.fqn + {v}.params "
           "ELSE {v}.fqn END")
@@ -173,6 +179,14 @@ def main():
         if not r['x'] and norm(r['m']) != r['c']:
             graph[r['c']].add(norm(r['m']))
             how[(r['c'], norm(r['m']))] = r['s'] or 'written'
+    # a call written in the body of a macro_rules! macro: caller -> macro -> callee
+    for r in query(repo, "MATCH (c:Method:Rust)-[:INVOKES]->(:Macro)-[:INVOKES*1..2]->(m:Method:Rust) "
+                         "WHERE c.fqn STARTS WITH " + json.dumps(pre) + " AND NOT m:Macro "
+                         "RETURN DISTINCT c.fqn AS c, " + FQ.format(v='m') + " AS m"):
+        k = (r['c'], norm(r['m']))
+        if norm(r['m']) != r['c'] and k not in how:
+            graph[r['c']].add(norm(r['m']))
+            how[k] = 'through a macro body'
     has_over = {t for ts in over.values() for t in ts}
 
     ir = defaultdict(set)
