@@ -1725,7 +1725,8 @@ class Exporter:
 
         re_use = re.compile(r'(?<![\w.$)\]}`])([a-z_][\w$]*)\s*\.\s*([A-Za-z_][\w$]*)')
         re_next = re.compile(r'\s*\.\s*([A-Za-z_][\w$]*)')
-        re_obj = re.compile(r'(?<![\w.$)\]}`])([A-Z][\w$]*)\s*\.\s*([a-z_][\w$]*)(?=\s*[(\[{])')
+        re_obj = re.compile(r'(?<![\w.$)\]}`])(?:[a-z_]\w*\.)*([A-Z][\w$]*)\s*\.\s*([a-z_][\w$]*)'
+                            r'(?=\s*[(\[{])')
 
         def member(enc, name):
             e, hops = enc, 0
@@ -1792,6 +1793,18 @@ class Exporter:
                 # object extends (the indexer finds it only when the object declares it)
                 for m in re_obj.finditer(body):
                     t = self.resolve_type_name(fi, m.group(1), enc)[0]
+                    q = m.group(0)[:m.start(1) - m.start()]       # `scaladsl.` before it
+                    if q:
+                        # a package, relative to an import or to the file's own packages
+                        q, t = q.replace(' ', '') + m.group(1), None
+                        head = q.split('.')[0]
+                        pk = (fi.package or '').split('.')
+                        for full in ([fi.imports[head] + q[len(head):]] if head in fi.imports
+                                     else []) + ['.'.join(pk[:i] + [q])
+                                                 for i in range(len(pk), -1, -1)]:
+                            t = self.type_by_fqn.get(full + '$') or self.type_by_fqn.get(full)
+                            if t is not None:
+                                break
                     if t is None:
                         continue
                     f = self.fqn.get(t, '')
@@ -1878,8 +1891,14 @@ class Exporter:
             if k == 'field' and nid in self.parent:
                 vals.setdefault(self.parent[nid], set()).add(N[nid][1])
         named = {}                       # caller -> names it already calls
-        for s, t, _ in self.rel_rows['INVOKES']:
-            named.setdefault(s, set()).add(N[t][1])
+        guess = {}                       # (caller, callee) -> a guess by name alone
+        for s, t, p in self.rel_rows['INVOKES']:
+            if p.get('strategy') in ('suffix_match', 'unique_name'):
+                # not a reason to skip the name: the guess may be another method, and
+                # the merge drops a guess the compiler does not have (an inlined call)
+                guess[(s, t)] = p
+            else:
+                named.setdefault(s, set()).add(N[t][1])
         re_call = re.compile(r'(?<![\w.$`])([a-z_][\w$]*)\s*[\[(]')
         skip = {'if', 'while', 'for', 'match', 'case', 'new', 'def', 'val', 'var', 'this',
                 'super', 'catch', 'try', 'else', 'return', 'throw', 'with', 'yield', 'do'}
@@ -1937,9 +1956,12 @@ class Exporter:
                     if re.search(r'\b(?:val|var|def|case)\s+' + re.escape(name) + r'\b|(?<![\w.$])'
                                  + re.escape(name) + r'\s*(?:=>|<-|@|:)', body[1:]):
                         continue             # a local name
-                    self.add_rel('INVOKES', s, callee,
-                                 line=base + body[:m.start()].count('\n'),
-                                 confidence=0.6, strategy='scala_bare_member')
+                    if (s, callee) in guess:
+                        guess[(s, callee)].update(confidence=0.6, strategy='scala_bare_member')
+                    else:
+                        self.add_rel('INVOKES', s, callee,
+                                     line=base + body[:m.start()].count('\n'),
+                                     confidence=0.6, strategy='scala_bare_member')
                     bare += 1
                 for m in re_call.finditer(body, max(head_end, 0)):
                     name = m.group(1)
@@ -1964,9 +1986,12 @@ class Exporter:
                                     callee = methods.get(c, {}).get(name)
                     if callee is None or callee == s:
                         continue
-                    self.add_rel('INVOKES', s, callee,
-                                 line=base + body[:m.start()].count('\n'),
-                                 confidence=0.7, strategy='scala_unqualified')
+                    if (s, callee) in guess:
+                        guess[(s, callee)].update(confidence=0.7, strategy='scala_unqualified')
+                    else:
+                        self.add_rel('INVOKES', s, callee,
+                                     line=base + body[:m.start()].count('\n'),
+                                     confidence=0.7, strategy='scala_unqualified')
                     added += 1
         self.stats['scala_unqualified_calls'] = added
         self.stats['scala_bare_member_calls'] = bare
