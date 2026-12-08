@@ -467,9 +467,10 @@ from the tool calls the two runs reported.
 
 - Use the agent as usual. Where the graph helps most: call chains, "who
   reaches X", hierarchies, impact of a change across modules.
-- After a pull or a commit the graph rebuilds in the background, build
-  included, starting at the agent's next codegraph call. Until it is done,
-  answers carry the `[stale graph]` note.
+- After a pull or a commit the graph rebuilds in the background, starting
+  at the agent's next codegraph call. Until it is done, answers carry the
+  `[stale graph]` note. It does not run the build: after larger changes,
+  build, then `codegraph refresh`.
 - `codegraph status` says which commit is indexed and what changed since.
   `codegraph refresh` rebuilds now. `codegraph stats` summarises the call
   log: calls, errors, stale answers and time per tool. The log holds tool
@@ -493,3 +494,8 @@ from the tool calls the two runs reported.
 Ask them to send that message, and later the output of `codegraph stats`,
 to the person who gave them this guide. The verdict and the problems list
 are the most useful parts.
+
+Tell them also that the tool is theirs to change. They have the source:
+the tools, their descriptions and the "Code graph" section are plain Python
+and text in the checkout, and they can reshape them to fit how they work.
+Improvements sent back to the repository are welcome.

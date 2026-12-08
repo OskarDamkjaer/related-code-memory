@@ -152,3 +152,11 @@ Four names, one tool: this repository is `related-code-memory`, the tool is
 (MIT, © DeusData) with patches for JVM code; we do not merge from upstream.
 Build it here even if you have the original installed: the graph depends on
 the patches, and the two do not share data.
+
+## Make it yours
+
+You have the source, so change it as you see fit: the tools and what they
+answer, their descriptions, the text `install` writes into CLAUDE.md, the
+schema. The tool side is plain Python in `codegraph/` with no dependencies,
+and `python3 codegraph/test_units.py` checks it. Improvements are welcome
+back here, as a pull request or just a note about what you changed and why.
