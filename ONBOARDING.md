@@ -38,7 +38,8 @@ Say this much, in your own words, and no more:
 
 - codegraph turns a JVM repository into a graph of types, methods, calls,
   inheritance and git history. The agent asks it from the shell
-  (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`, `query`).
+  (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`, `query`);
+  `codegraph --usage` is the short version an agent reads once.
 - It is for questions that take grep several steps: callers through
   overrides, implementations, can A reach B. Where one grep does it, it
   does not help.
@@ -173,12 +174,13 @@ make no codegraph calls yourself until both runs are done.
 
 **Run A, with the graph.** A subagent (or a second session or headless
 run; if there is none, do it yourself and say so) in the repository, with
-the task word for word, plus:
+the task word for word, plus the note from step 5:
 
-> Before changing a signature, or when you need the callers of something,
-> run `codegraph usages Type.member` in the shell instead of grep. It
-> returns every call site with file, line and source. `codegraph help`
-> lists the other commands.
+> In Java, Kotlin or Scala code, grep misses or mixes up calls through
+> interfaces and superclasses, overloads, method references and inherited
+> members. `codegraph` has an index of the code built from the compiled
+> classes, and is faster for exploring it. When working in these languages,
+> start by running `codegraph --usage` once to learn how to use the tool.
 
 **Run B, without.** A second subagent, same task text, plus:
 
@@ -225,23 +227,22 @@ Ask whether the result matches what they know about the code.
 Two things to set up. Show each and ask before writing.
 
 **The note.** Without an instruction of their own, the agent keeps to grep
-and does not use codegraph. A sentence that says when to run which command
-works; a general "prefer codegraph" does not
-([docs/FINDINGS.md](docs/FINDINGS.md), "The tools as shell commands,
-against MCP"). It goes into their personal agent instructions
-(`~/.claude/CLAUDE.md` for Claude Code), not into the repository:
+and does not use codegraph. The note is the one run A had; the details
+are in `codegraph --usage`, so they stay current with the tool. It goes
+into their personal agent instructions (`~/.claude/CLAUDE.md` for Claude
+Code), not into the repository:
 
 ```
-In repositories that have a .codegraph directory: before changing a
-signature, or when you need the callers, implementations or users of
-something, run `codegraph usages Type.member` in the shell instead of
-grep. It returns every call site with file, line and source.
-`codegraph help` lists the other commands.
+In Java, Kotlin or Scala code, grep misses or mixes up calls through interfaces and
+superclasses, overloads, method references and inherited members. `codegraph` has an
+index of the code built from the compiled classes, and is faster for exploring it.
+When working in these languages, start by running `codegraph --usage` once to learn
+how to use the tool.
 ```
 
-If they want it shared with the team instead, `codegraph install` writes a
-longer section into the repository's CLAUDE.md. If step 3 ended with the
-MCP server, the note names the `usages` tool instead of the command.
+If they want it shared with the team instead, `codegraph install` writes
+a section into the repository's CLAUDE.md. If step 3 ended with the
+MCP server, the note names the MCP tools instead of the command.
 
 Then ask them to open a new session in the repository and ask "What do
 your instructions say about codegraph?". If it does not quote the note,
@@ -251,8 +252,8 @@ the right file before going on.
 **Permissions.** An agent that asks before each shell command will ask for
 every `codegraph` call. Offer allow rules for the commands that only read
 (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`, `query`,
-`help`, `status`) in their personal settings for this repository (Claude
-Code: `.claude/settings.local.json`). Leave `index`, `refresh` and
+`help`, `status`, `--usage`, and `codegraph` alone) in their personal
+settings for this repository (Claude Code: `.claude/settings.local.json`). Leave `index`, `refresh` and
 `install` to ask.
 
 ## Step 6/6: Close
