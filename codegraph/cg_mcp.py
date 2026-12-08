@@ -1846,7 +1846,9 @@ class Tools:
             RETURN DISTINCT s.fqn AS `of`, c.fqn AS `in`, c.path + ':' + toString(r.line) AS at
             ORDER BY at LIMIT $limit''', {'subs': [r[0] for r in subs], 'limit': limit + 1})
         if not rows:
-            return []
+            _, c, _ = self.db.query('MATCH (t:Type {fqn:$f}) RETURN t.compiled', {'f': fqn})
+            return ['\nAnonymous subclasses: none in the class files.'] \
+                if c and c[0][0] else []
         return [f'\nAnonymous subclasses, written where they are created (not nodes; from '
                 f'class files) ({len(rows) if len(rows) <= limit else str(limit) + "+"}):',
                 table(cols, rows, limit, total_note=False)]

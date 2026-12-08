@@ -246,6 +246,8 @@ def const_args(insns, ncalls, lvt=()):
 # compiler plumbing nobody asks about
 NOISE = ('kotlin.jvm.internal.', 'scala.runtime.', 'kotlin.coroutines.jvm.internal.',
          'kotlin.coroutines.intrinsics.', 'java.lang.invoke.')
+OBJECT_METHODS = {'toString', 'hashCode', 'equals', 'getClass', 'wait', 'notify', 'notifyAll',
+                  'clone', 'finalize'}
 NOISE_SUPERS = ('scala.Product', 'scala.Equals', 'scala.Serializable', 'kotlin.jvm.internal.',
                 'kotlin.coroutines.jvm.internal.', 'scala.runtime.')
 SCALA_OPS = {'$plus': '+', '$minus': '-', '$times': '*', '$div': '/', '$bang': '!',
@@ -1133,6 +1135,28 @@ def merge(ex, classes):
             todo += supers[c]
         return None
 
+    lib_super_memo = {}
+
+    def library_super(cls):
+        """The nearest supertype of compiled class `cls` that is not in the class
+        files given (a library type), None when there is only Object."""
+        if cls not in lib_super_memo:
+            got, seen, todo = None, set(), [cls]
+            while todo and got is None:
+                c = todo.pop(0)
+                if c in seen or c not in classes:
+                    continue
+                seen.add(c)
+                for s_ in classes[c]['supers']:
+                    if s_ in classes:
+                        todo.append(s_)
+                    elif got is None and s_ not in ('java.lang.Object', 'java.lang.Record') \
+                            and not s_.startswith('java.lang.Enum') \
+                            and not s_.startswith(NOISE_SUPERS):
+                        got = s_
+            lib_super_memo[cls] = got
+        return lib_super_memo[cls]
+
     field_memo = {}
 
     def declaring_field(cls, name):
@@ -1556,6 +1580,13 @@ def merge(ex, classes):
                     d = declaring(rc, rn, rd)
                     if d is None:
                         # declared by a library supertype of a repo class
+                        # (`owners.save(x)` on a Spring Data repository): a call to
+                        # that library method, with the repository type as receiver
+                        lib = library_super(rc)
+                        if lib is not None and rn not in OBJECT_METHODS \
+                                and not SYNTHETIC.match(rn):
+                            put('INVOKES', src, ext_method(lib, rn), line, readable(rd, rn), rc)
+                            st['bytecode_calls_to_inherited_library_methods'] += 1
                         continue
                     st[f'bytecode_{lang}_calls'] += 1
                     callee, op = find_member(d, rn)
