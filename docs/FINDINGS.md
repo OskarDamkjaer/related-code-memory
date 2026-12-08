@@ -24,7 +24,10 @@ the section names for the measurements.
   without the graph ("Bench: add a parameter").
 - Agents do not reach for the graph unprompted. One instruction line makes
   them use it on some tasks, if it reaches them ("Trial: prefer
-  codegraph").
+  codegraph"). As shell commands, with a sentence that says when to run
+  `codegraph usages`, the agent called the graph in every run, against
+  about half through MCP; results were the same ("The tools as shell
+  commands, against MCP").
 - Since 2026-12-07 a build is required, and answers say where they rest on
   stale or source-only files ("A build is required").
 - Dependency injection and reflection are edges of their own where the
@@ -1337,6 +1340,82 @@ level and does not attach source to callers. The size limit here follows
 the same idea (whole lines, cut with a note); the language tables for
 functions and calls were not reused because they count lambdas as
 functions.
+
+### The tools as shell commands, against MCP (2026-12-08)
+
+Why: agents do not reach for the graph unprompted, and MCP tools are
+deferred behind `ToolSearch`. The tools are now also commands (`codegraph
+usages`, `find`, `hierarchy`, `path`, `impact`, `query`; REFERENCE, "From
+the shell"), answering from the shared graph server.
+
+Setup (`codegraph/eval/cli_trial.py`, results and transcripts in
+`codegraph/eval/results/cli-trial/`): apache/commons-cli at `ef1162e`,
+built with Maven and indexed with class files, a headless Sonnet agent,
+three tasks of the shape "add a parameter, pass `false` in every caller,
+tests included, check with `mvn -o -q -DskipTests test-compile`":
+`help.Util.isEmpty(CharSequence)`, `OptionFormatter.Builder.build(Option)`
+and `Options.getOption(String)`. Two runs per cell. The instruction went in
+with `--append-system-prompt`. Arms:
+
+- `baseline`: built-in tools.
+- `line`: "Prefer using codegraph over grep, awk, etc for code
+  exploration." For the CLI the line names the `codegraph` shell command
+  and `codegraph help`.
+- `when`: "Before changing a signature, or when you need the callers of
+  something, call the codegraph `usages` tool instead of grep. It returns
+  every call site with file, line and source." For the CLI:
+  "run `codegraph usages Type.member` in the shell".
+- `block`: the section `codegraph install` writes, or `install --cli`.
+
+Runs that called the graph, of 6 per cell:
+
+| instruction | MCP | CLI |
+| --- | --- | --- |
+| none (baseline) | 0 | |
+| `line` | 1 | 0 |
+| `when` | 3 | 6 |
+| `block` | 4 | 6 |
+
+All 42 runs compiled. Cost ($0.02 to $0.13 a run) and time (19 to 75 s)
+do not separate the arms.
+
+Read from the transcripts:
+
+- With the CLI and an instruction that names the command, `codegraph
+  usages` was in the agent's first tool call in 12 of 12 runs. With MCP
+  and the same instructions, 10 of 12 runs loaded the tool through
+  `ToolSearch` as their first call; 7 then called `usages` (after a
+  `Grep` in the `when` runs) and 3 went on with grep alone.
+- The CLI call is a hedge. In all 12 runs it shared one Bash command with
+  a grep (`codegraph usages Options.getOption statement; grep -n
+  "getOption(String" ...`), and the edits that followed were `sed` or
+  `perl` patterns on receiver names, as in the baseline. Whether the agent
+  read the callers from the graph answer or from the grep cannot be told
+  from these runs.
+- The one line that only says "prefer codegraph" does nothing for the CLI:
+  the agent does not know what the command offers and did not run
+  `codegraph help`. The sentence that names the moment and the command is
+  as good as the whole block here.
+- On `isEmpty` the agent typed `Util.isEmpty` in all four CLI runs that
+  called the graph. Two classes are named `Util`, so the answer was a list
+  of three candidates; the agent did not ask again and worked from the
+  grep. A call that returns nothing usable. (Being changed: answer for
+  each candidate when there are few.)
+- One MCP `block` run on `isEmpty` that did not call the graph wrote a
+  regex that also changed calls to the other `Util.isEmpty`, noticed it
+  from the diff and reverted those files.
+
+Reading: from the shell the agent asks the graph every time it is told
+when to, and through MCP about half the time; the step of loading the
+tool is where MCP loses it. That is about reach, not about results: grep
+solves these tasks, so correctness, cost and time are the same. Two runs
+per cell on one small project.
+
+Also measured while building it: a command against the running server
+answers in about 0.1 s on this graph (`usages` median 98 ms in `codegraph
+stats`), and starting the server takes 0.1 s here, so the `[cold start]`
+note never showed. On a neo4j-sized graph the start is the 4 to 9 s of
+"Relate", item 3; not measured with the CLI.
 
 ### Post-edit hook: off by default, 10x faster (2026-12-07)
 

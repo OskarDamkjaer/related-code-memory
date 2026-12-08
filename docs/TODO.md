@@ -34,25 +34,37 @@ prebuilt binary per platform would remove the largest step.
 First step: one person runs the guide on their own machine and repository,
 and sends back the closing summary with its problems list.
 
-## 2. The agent does not reach for the graph by itself
+## 2. The agent asks the graph, then does not rely on it
 
-Cost: under one session for a first test.
+Cost: one session.
 
-What we know: on apache/commons-cli, two signature-change tasks, one Sonnet
-run each (FINDINGS, "`usages` with source context"). With the codegraph MCP
-server connected and only the line "Prefer using codegraph over grep, awk,
-etc for code exploration." in the system prompt, the agent made no graph
-call and grepped. With one more sentence that names `usages`, it called it
-once and edited from the answer without grep. In that Claude Code version
-MCP tools are deferred behind `ToolSearch`, so a line that does not name a
-tool may never get the tool loaded. `codegraph install` writes a block that
-names the tools; it was not part of these runs.
+What we know (FINDINGS, "The tools as shell commands, against MCP",
+commons-cli, three signature changes, two Sonnet runs per cell): with
+`codegraph` as a shell command and a sentence that says when to run
+`codegraph usages`, the agent called it first in 12 of 12 runs; through MCP
+in 7 of 12, because the tool has to be loaded first. In every CLI run the
+call shared one Bash command with a grep, and the edits were name patterns
+as in the baseline, so the answer may not have been used. Grep solves
+these tasks, so nothing could show in the result. A sentence that names
+the moment and the command did as much as the whole install block; "prefer
+codegraph" alone did nothing.
 
-First step: the same two tasks with the `codegraph install` block instead
-of the one line, then with a one-line variant that names the tools
-("... use the codegraph tools `find` and `usages` ..."), and read whether
-`usages` is called. If the install block is enough, change the personal
-line in ONBOARDING.md to name the tools.
+First steps, in this order:
+
+- Rerun `isEmpty` once `usages` answers for each of a few ambiguous
+  candidates (the agent typed `Util.isEmpty`, two classes), and read
+  whether the edit follows the answer.
+- A task where the grep in the hedge is wrong or too wide and the graph
+  answer is right: a method reference (`Connection::memoryTracker`, neo4j
+  TO1, failed 2 of 3 in both arms), the injection question on
+  `CommunitySecurityLog` (FINDINGS, "Guesses, and a comparison with
+  grep"), or a call site whose line shares no identifier with the
+  declaration. Needs a built neo4j. CLI arm against baseline, and read
+  which of the two sources the agent trusts when they differ.
+- The cold-start note on a neo4j-sized graph: not seen yet, the start is
+  too short on commons-cli.
+- If the CLI holds up: the personal line in ONBOARDING.md becomes the
+  `when` sentence, and `install` may default to `--cli`.
 
 ## 3. `usages` context: what is left
 
