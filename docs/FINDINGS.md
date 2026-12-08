@@ -3326,6 +3326,15 @@ file end with a `[source only]` note. Checked on a two-module fixture:
 refusal without class files, `--build`, an unbuilt module reported, an
 edit picked up as a compiled edge by `refresh`.
 
+### `--build` removed (2026-12-08)
+
+`index --build CMD` is gone. It ran a shell command in the repository and
+`refresh`, including the MCP server's own rebuilds, ran it again without
+being asked. We do not know how a given project builds, so the person
+builds; `index` still stops without class files and names a command, and
+stale or unbuilt files are still reported. A `build` option stored by an
+earlier index is ignored. Checked on a three-class fixture, one run.
+
 ## Memory and query speed (2026-12-04)
 
 Each MCP server used to keep its own `relate serve` with the whole graph:

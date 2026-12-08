@@ -8,8 +8,7 @@ describes behaviour and leaves out measurements; those are in
 ## Indexing
 
 ```bash
-codegraph index --build "mvn -q -DskipTests test-compile"   # build, then index; refresh does both
-codegraph index                     # you built already: finds the class files by itself
+codegraph index                     # after your own build: finds the class files by itself
 codegraph index --bytecode ~/jars   # or point it at jars or class directories
 codegraph index --libs              # also the types of the dependency jars (runs mvn or gradle)
 codegraph index --no-bytecode       # source parsing only, on purpose
@@ -61,7 +60,8 @@ file, so it knows which source files differ now.
 - An MCP answer ends with `[stale graph]` when files it used have changed
   since indexing, and names them. No note means the answer is current.
 - `refresh` (MCP tool) or `codegraph refresh` rebuilds in the background
-  with the options of the last index, `--build` included. Readers keep the
+  with the options of the last index. It does not build: files edited
+  since the last build are reported and get source-only edges. Readers keep the
   old graph until the new one is swapped in.
 - The MCP server starts a rebuild by itself when the checkout moves to
   another commit. `CODEGRAPH_AUTO_REFRESH` changes that.
@@ -351,6 +351,23 @@ All optional.
 | `CODEGRAPH_LINES` | `numbered` | `grep`: `usages` prints source lines as `grep -n` does unless `lines` says otherwise |
 | `CODEGRAPH_IDLE_MIN` | `15` | minutes without a call after which the shared graph process stops, when no MCP session is running |
 | `CODEGRAPH_TRACE_MS` | unset | `N`: the MCP server prints each graph statement that took N ms or more on stderr |
+
+## What leaves the machine
+
+Nothing from `codegraph` itself: indexing, queries, the MCP server and the
+edit hook talk only to a Relate server on loopback and to `git`, `javap` and
+the indexer. Two things can reach the network:
+
+- Relate has usage telemetry (an install id, OS, version, the kind of
+  command; no query text or paths). `codegraph` sets `RELATE_TELEMETRY=0` on
+  every call it makes. Running `relate` by hand does not, unless you set it.
+- `index --libs`, which is off unless asked for, runs `mvn` or `./gradlew` in
+  the repository to read the classpath, offline first and online if that
+  fails. That executes the repository's build files. Once asked for, it is
+  kept for `refresh`, which runs it again when a build file changed.
+
+`codegraph` never runs the project's build. `index` stops when there are no
+class files and names a build command to run.
 
 ## Limits
 

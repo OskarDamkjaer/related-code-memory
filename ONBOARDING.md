@@ -1,301 +1,164 @@
 # codegraph onboarding
 
-> codegraph is an idea-stage prototype with one user so far. This guide is
-> for a first trial by a colleague. It is expected to have rough spots:
-> what goes wrong is as useful to hear as what works.
+> An idea-stage prototype with one user so far. This guide is for a first
+> trial by a colleague. What goes wrong is as useful to hear as what works.
 
-This file is written for a coding agent. A person starts it with:
+Written for a coding agent. A person starts it with:
 
 > Read ONBOARDING.md in the codegraph checkout and take me through it.
 
-If you are a person, you can read along: the steps are the same by hand.
+## For the agent
 
-## For the agent: how to run this
+Six steps, in order. Rules for the whole run:
 
-You are walking one person through a first trial of codegraph. Eight steps,
-in order, one at a time.
-
-- Start every message with the progress line and the step's title, in a
-  code block:
+- **Be brief.** A message is the progress line, the result in at most five
+  lines, and at most one question with a default the person can accept by
+  saying "ok". Do not explain what a step is for, do not repeat this guide,
+  do not list risks nobody asked about. Details go in the state file.
 
   ```
-  codegraph onboarding  [■■■□□□□□]  3/8  Install
+  codegraph onboarding  [■■□□□□]  2/6  Install
   ```
 
-  One filled box per step reached. Under it, what this step does in one or
-  two sentences, then do it.
-- Run the commands yourself. Ask before anything that installs software,
-  downloads a script, or runs their build. Show the command in the question.
-- After each step, say what was checked and what came out, in a few lines.
-  Then go on. Stop only where a step says "ask".
-- Keep state in `<their repo>/.codegraph/onboarding-state.md` once that
-  directory exists (it ignores itself in git): the step reached, the paths,
-  the build command, their test task, and every problem you hit. If the
-  session ends before the guide does, the state file is how you resume.
-  When asked to "continue the codegraph onboarding", read it first.
-- Write problems down as they happen, with the command and the message.
-  Step 8 hands them back. This guide has not been run on a clean machine
-  yet, so expect some.
-- The person may be running any coding agent. Where this guide names
-  something of Claude Code (`~/.claude/CLAUDE.md`,
-  `~/.claude/projects/`, subagents), use the equivalent of the agent you
-  are, and tell the person which file or feature you used instead. If your
-  agent has no equivalent, say so and write it down as a problem.
-- Do not edit their repository outside what a step says. Do not commit to
-  their branches or push anything.
-- If a step fails and you cannot fix it in two or three attempts, stop,
-  show the error and say which step it was. Do not skip ahead.
+- Run the commands yourself and go on without asking. Ask only before
+  installing software, downloading a script, running their build, or
+  writing a file outside `.codegraph/`. Show the command in the question.
+- Keep `<their repo>/.codegraph/onboarding-state.md` once that directory
+  exists (it ignores itself in git): step reached, paths, build command,
+  the task, and every problem with its command and message. To "continue
+  the codegraph onboarding", read it first.
+- Where this guide names something of Claude Code, use the equivalent of
+  the agent you are and say which.
+- Do not commit to their branches or push. If a step fails after two or
+  three attempts, stop and show the error. Do not skip ahead.
 
-## Step 1/8: What it is
+## Step 1/6: The repository
 
-Tell them this, briefly, in your own words. Do not paste the section.
+Say this much, in your own words, and no more:
 
-**What it is.** codegraph turns a JVM repository into a graph: types,
-methods, calls, inheritance, field access, module dependencies and git
-history. It is stored in Relate. The agent asks it from its shell with a
-few commands (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`,
-`query`); a person can query the same graph with Cypher.
+- codegraph turns a JVM repository into a graph of types, methods, calls,
+  inheritance and git history. The agent asks it from the shell
+  (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`, `query`).
+- It is for questions that take grep several steps: callers through
+  overrides, implementations, can A reach B. Where one grep does it, it
+  does not help.
+- It needs compiled class files, and it is a snapshot: after changes the
+  answers say `[stale graph]` and a refresh is the build plus a full
+  re-index. Calls through reflection or injection are best effort.
 
-**What it is for.** Questions that take grep several steps: who calls this
-through overrides, what implements this interface, can this method reach
-that one, what does my diff reach. On small edits where one grep is enough,
-it does not help and agents do not use it.
-
-**How it works.** A parser reads the source and gives every declaration a
-node. Then `javap` reads the compiled class files, and the calls, field
-accesses and supertypes in the graph are the ones the compiler emitted.
-Git history is joined in per file. The result is a snapshot of the working
-tree at index time.
-
-**Limits, say all of them:**
-
-- It needs a build. `codegraph index` stops without class files. A file
-  that was edited since the last build is answered from source parsing
-  only, and the answer says so (`[source only]`).
-- The graph goes stale when files change. Answers that touch a changed
-  file end with `[stale graph]` and name the files. A refresh is a full
-  rebuild: the project's own build, then minutes of indexing on a large
-  repository. It runs in the background, and by itself when the
-  checkout moves to another commit.
-- Java with Maven is the tested case. Kotlin and Scala work only as far
-  as their build succeeds, and were tried on libraries only. Gradle is
-  supported but barely tried.
-- A call made through reflection or dependency injection is not a call in
-  the graph. Injection points, bindings and reflection with constant names
-  are edges of their own, best effort; `usages` lists them with a
-  certainty.
-- The graph process holds the whole graph in memory: gigabytes for a very
-  large repository.
-- It is an idea-stage prototype, tried by one person on a few open-source
-  repositories. On routine changes, a small trial showed no clear gain and
-  no loss. The measurements are in docs/FINDINGS.md.
-- Installing needs a C toolchain and several minutes, because the indexer
-  is built from source. There is no prebuilt binary.
-
-Ask: any questions before we pick a repository?
-
-## Step 2/8: Pick the repository
-
-Ask which repository they want to try it on. A good first one:
-
-- Java, built with Maven or Gradle, and it builds on this machine today.
-- One they know well, so they can judge the answers.
-- Checked out locally with a clean or nearly clean working tree.
-
-Then check, in that repository:
+Then check the current directory:
 
 ```bash
-git rev-parse --show-toplevel && git status --short | head
-```
-
-```bash
+git rev-parse --show-toplevel && git status --short | head -5
 git ls-files '*.java' '*.kt' '*.scala' | sed 's/.*\.//' | sort | uniq -c
-```
-
-```bash
 ls pom.xml build.gradle build.gradle.kts gradlew build.sbt 2>/dev/null
 ```
 
-Report the file counts per language and the build tool. Say plainly if it
-is a poor fit: mostly Kotlin or Scala (works only with a passing build,
-less tested), no JVM code (does not work), or over about 15,000 source
-files (larger than anything it was tried on).
+Report the counts and the build tool in one line. Warn only if there is no
+JVM code, or if it is mostly Kotlin or Scala (less tested). Size is not a
+reason to warn.
 
-Ask for the build command that compiles main and test code without running
-tests. Offer the usual one: `mvn -q -DskipTests test-compile` for Maven,
-`./gradlew classes testClasses -q` for Gradle. Record the repository path
-and the build command.
+Ask, in one question: is this the repository, and which command compiles
+main and test code without running tests? Offer one default:
+`mvn -q -DskipTests test-compile` for Maven (`./mvnw` if it is there),
+`./gradlew classes testClasses -q` for Gradle. If the repository documents
+its own build command, offer that instead. If `test-compile` fails on
+modules that need each other's test jars, `install -DskipTests` is the
+fallback.
 
-## Step 3/8: Install
+## Step 2/6: Install
 
-Three things: Relate, the indexer, `codegraph` on the PATH. Check first,
-install only what is missing.
+Relate, the indexer, `codegraph` on the PATH. Check first, install only
+what is missing.
 
 ```bash
 python3 --version; git --version; cc --version | head -1; c++ --version | head -1; make --version | head -1; javap -version
-```
-
-Needs python3 3.9 or later, a C and a C++ compiler, make, and a JDK. If the
-compiler is missing: on macOS `xcode-select --install`, on Debian or Ubuntu
-`sudo apt-get install -y build-essential`. Ask before running either.
-
-**Relate**, version 1.5.0 or later:
-
-```bash
 relate --version || ~/.local/bin/relate --version
 ```
 
-If missing or older, ask, then:
+Needs python3 3.9 or later, a C and a C++ compiler, make, a JDK, and Relate
+1.5.0 or later. Missing compiler: `xcode-select --install` on macOS,
+`sudo apt-get install -y build-essential` on Debian or Ubuntu. Missing or
+old Relate:
 
 ```bash
 curl -sSfL https://relatedb.ai/install.sh | bash
 ```
 
-**The indexer.** It is built in the codegraph checkout, the directory this
-file is in. The checkout must stay where it is afterwards. If you are
-reading this file from somewhere else than a checkout, ask where to clone
-it first. Then, in the checkout root (several minutes; run it in the
-background and say so):
+**The indexer** is built in the codegraph checkout, which must stay where it
+is afterwards. If you read this file from somewhere else, ask where to
+clone it. In the checkout root, in the background (several minutes):
 
 ```bash
 make -f Makefile.cbm cbm -j"$(getconf _NPROCESSORS_ONLN)"
-```
-
-```bash
 ls -l build/c/codebase-memory-mcp
 ```
 
-Build it even if they have codebase-memory-mcp installed already. This copy
-has patches the graph depends on, and it does not touch the other one's
-data.
+Build it even if they have codebase-memory-mcp installed: this copy has
+patches the graph depends on, and it does not touch the other one's data.
 
-**codegraph on the PATH:**
+**On the PATH:**
 
 ```bash
 mkdir -p ~/.local/bin && ln -sf "$PWD/codegraph/codegraph" ~/.local/bin/codegraph
+command -v codegraph
 ```
+
+If `command -v` prints nothing, show the PATH line for their shell profile
+and ask them to add it. Do not edit their profile.
+
+## Step 3/6: Index
+
+In their repository, in the background:
 
 ```bash
-command -v codegraph && codegraph --help | head -5
+<build command>
+codegraph index
 ```
 
-If `command -v` prints nothing, `~/.local/bin` is not on their PATH. Show
-the line for their shell's profile and ask them to add it; do not edit
-their profile yourself.
+`codegraph` does not run the build: it reads the class files the build left
+and stops when there are none. Indexing takes seconds on a small
+repository, minutes on a very large one. If the build fails, show the end
+of the output and ask. Do not fall back to `--no-bytecode` without asking.
 
-## Step 4/8: Build and index
-
-In their repository, with the build command from step 2:
-
-```bash
-codegraph index --build "<build command>"
-```
-
-This builds, then indexes. Run it in the background and tell them what to
-expect: their build, then seconds of indexing for a small repository and
-minutes for a very large one. Report the time it took. `--build` is remembered, so every later refresh builds first.
-
-If the build fails, show the end of the output and ask. Do not fall back to
-`--no-bytecode` without asking: that graph is close to complete for Java
-but has about half of the calls for Kotlin and Scala, and it is not what
-this trial is about.
-
-When it finishes, read the last lines of its output and report:
-
-- node and relationship counts,
-- the `confirmed_*` and `added_*` counts of the bytecode merge (how much of
-  the source graph the compiler agreed with, and how much it added),
-- `stale_files` and `uncompiled_files` in the merge line: source files
-  whose class files are older or missing. Zero means every file is covered.
-
-Then two checks:
+Then check:
 
 ```bash
 codegraph status
-```
-
-The output is long JSON. Read `commit`, `nodes`, `relationships`, `stale`,
-`bytecode_stale_files` and `bytecode_uncompiled_files`; leave the rest.
-
-```bash
-codegraph query "MATCH (t:Type) WHERE NOT t:External AND (t:Java OR t:Kotlin OR t:Scala) RETURN count(t) AS types"
-```
-
-The count should be at least the number of source files and usually not
-more than a few times that (nested types count). If it is zero or far
-off, stop and show both numbers.
-
-## Step 5/8: Connect the agent
-
-There is nothing to register and nothing to restart: the agent runs
-`codegraph` in its shell, inside their repository. Check that it works
-from your own shell, the way a later session will use it:
-
-```bash
-codegraph help
+codegraph query "MATCH (t:Type) WHERE NOT t:External RETURN count(t) AS types"
 codegraph query "MATCH (t:Type) WHERE NOT t:External RETURN t.fqn LIMIT 3"
+codegraph usages <one of those types>
 ```
 
-Take one of the types it prints and run:
+From the long JSON of `status` read only `nodes`, `relationships`, `stale`
+and the lengths of `bytecode_stale_files` and `bytecode_uncompiled_files`
+(source files without current class files; zero is best). The type count
+should be at least the number of source files. Open one file that `usages`
+names and check that the line is there.
 
-```bash
-codegraph usages <that type>
-```
+Report in three lines: time taken, nodes and relationships, files without
+class files. What can go wrong:
 
-The answer should list what uses the type, with files and lines. Open one
-of the files and check that the line is there. If the first call ends
-with a `[cold start]` note, that is the graph server starting; it stops by
-itself when idle. If a command prints `[no index]`, you are not in the
-repository that step 4 indexed. If `codegraph` is not found, step 3 did
-not put it on the PATH of the shell your agent uses: fix that, and write
-it down as a problem.
+- `[no index]`: you are not in the indexed checkout. Git worktrees of it
+  count as another checkout and are not supported yet. Tell them if their
+  agent works in worktrees.
+- `[cold start]`: the graph server was starting. It stops when idle.
+- The command works in a plain terminal but not from the agent: its
+  sandbox blocks 127.0.0.1 or background processes. Then
+  `codegraph install --mcp` writes `.mcp.json`, the agent restarts, and it
+  calls MCP tools of the same names instead of shell commands.
 
-**Permission prompts.** An agent that asks before each shell command will
-ask for every `codegraph` call, also when it is joined with a grep in one
-command. Offer to allow the commands that only read: `codegraph usages`,
-`find`, `hierarchy`, `path`, `impact`, `query`, `help`, `status`. Use the
-personal, uncommitted settings of their agent for this repository (Claude
-Code: allow rules for Bash commands with those prefixes in
-`.claude/settings.local.json`). Show the rules and ask before you write
-them. Leave `index`, `refresh` and `install` to ask: they write.
+## Step 4/6: One task, with and without
 
-If their agent runs shell commands in a sandbox without network or
-without leave to start background processes, the commands cannot reach
-the graph server, which listens on 127.0.0.1 and is started by the first
-call. Try one command the way a session would run it. If it fails there
-and works in a plain terminal, the MCP server is the option: `codegraph
-install --mcp` writes `.mcp.json`, the agent starts the server outside the
-sandbox and calls its tools (`usages`, `find` and the others) instead of
-shell commands. It needs a restart of the agent, and the note in step 7
-then names the `usages` tool instead of the command. Write down which of
-the two they ended up with.
+A check that the answers are right on their code, and a first look at
+whether the graph changes anything.
 
-**Git worktrees are not supported at the moment.** The graph is in
-`.codegraph/` of the checkout that was indexed. In a worktree of the same
-repository the commands answer `[no index]`. Tell them, since some agents
-do their work in worktrees: codegraph then only answers in the main
-checkout.
-
-Nothing is written into their repository by this step. The instruction
-that makes the agent use the commands is step 7.
-
-## Step 6/8: Verify with a real task
-
-A check that the graph answers correctly on their code, and a first look at
-whether it changes anything. One task, done twice: once with the graph,
-once without.
-
-**Ask for the task.** One small thing they know the answer to, or can judge
-quickly. Either a question ("who calls X", "what implements Y and in which
-modules", "can A reach B") or a small change (add a parameter to a method
-and fix the callers, rename something used in several modules). If they
-have none, propose two from their code. Prefer a task where grep is
-noisy, because that is where the graph can show a difference: a method
-whose name many unrelated types also declare (`close`, `get`, `apply`),
-or one overridden in a hierarchy. A method with a unique name is solved
-by one grep, with or without the graph. `codegraph query "..."` can list
-candidates, methods with 10 to 50 callers whose name is declared in
-several other types:
+**The task.** Ask for one question they know the answer to ("who calls X",
+"what implements Y", "can A reach B"). A small change (add a parameter and
+fix the callers) is also possible, but each run then needs their build, so
+on a large repository prefer a question. If they have none, propose two.
+Good ones are where grep is noisy: a method name that many unrelated types
+declare, or one overridden in a hierarchy. Candidates:
 
 ```
 MATCH (m:Method) WHERE NOT m:External
@@ -305,95 +168,68 @@ WITH m, same_name, count(DISTINCT c) AS callers WHERE callers >= 10 AND callers 
 RETURN m.fqn, callers, same_name ORDER BY same_name DESC LIMIT 40
 ```
 
-If nothing comes back, drop the `same_name` condition. Confirm a pick with
-`codegraph usages` before proposing it.
+**Before the runs,** note the line count of `.codegraph/usage.jsonl`, and
+make no codegraph calls yourself until both runs are done.
 
-**Set up.** Note the current branch and commit as the base. Note the line
-count of `.codegraph/usage.jsonl` now. It is not zero: your own calls so
-far are in it. Make no codegraph calls yourself until both runs are done,
-so that the growth during run A is run A's.
-
-**Run A, with the graph.** For a change: create branch
-`codegraph-trial/graph` from the base in the main checkout. Start a
-subagent (or the equivalent in your agent: a second session or a headless
-run; if there is none, do the run yourself and say so) with the task, word
-for word as they gave it, plus this line:
+**Run A, with the graph.** A subagent (or a second session or headless
+run; if there is none, do it yourself and say so) in the repository, with
+the task word for word, plus:
 
 > Before changing a signature, or when you need the callers of something,
 > run `codegraph usages Type.member` in the shell instead of grep. It
 > returns every call site with file, line and source. `codegraph help`
 > lists the other commands.
 
-For a change, tell it to commit on the branch when done. When it returns,
-note where its transcript is (for step 8), and note its tool calls, tokens and time, and the new line count of
-`usage.jsonl`. If the run's result does not list tool calls, count them in
-its transcript. For a change, run their build command now, while the main
-checkout is still on the branch, and note whether it compiles. Then switch
-the main checkout back to the base branch and run their build command
-again, so the class files match the base.
-
-**Run B, without.** For a change: `git worktree add` a second checkout
-outside the repository on a new branch `codegraph-trial/baseline` from the
-same base. It has no graph: `.codegraph/` is not part of a worktree, so
-`codegraph` answers `[no index]` there. Start a second subagent in that
-directory, with the same task text and this line instead:
+**Run B, without.** A second subagent, same task text, plus:
 
 > Do not use the `codegraph` command.
 
-Do not tell it what run A found or changed. When it returns, note the same
-numbers and its transcript, and check that `usage.jsonl` did not grow during run B. If it
-grew, say so: the comparison is then not clean.
+Do not tell it what run A found. Check that `usage.jsonl` did not grow
+during run B.
 
-If you use a headless run for either (Claude Code: `claude -p`), it needs a permission mode that lets it edit and run the build
-without prompts: ask the person which one they accept, do not pick one
-for them. For a question instead of a change,
-skip the branches and keep both answers as text.
+For a change instead of a question: run A on a branch
+`codegraph-trial/graph` in the main checkout, run B in a `git worktree`
+outside the repository on `codegraph-trial/baseline` from the same base
+(codegraph answers `[no index]` there). Each run commits on its branch.
+Compile each with their build command, then put the main checkout back on
+the base and run `codegraph refresh`. Leave the branches and give the
+command to remove them. A headless run needs a permission mode that lets
+it edit and build: ask which one they accept.
 
-**Break down the results** in one table and a few lines:
+**Report.** Read the tool calls of both transcripts in order, not the
+runs' own summaries. Then one table and a verdict:
 
 | | with graph | without |
 | --- | --- | --- |
 | Result | | |
 | Same answer or same files changed? | | |
-| Compiles (for a change: their build command, A in the main checkout, B in the worktree) | | |
-| codegraph calls, by tool | | 0 |
+| codegraph calls, by command | | 0 |
 | Other tool calls | | |
 | Time, tokens | | |
 
-- For a change: `git diff --stat` of each branch against the base, and
-  `git diff codegraph-trial/graph codegraph-trial/baseline`. Name every
-  file one run changed and the other did not, and say which is right.
-- For a question: list what one answer has and the other lacks, and check
-  each difference in the code.
-- If run A made no codegraph calls, say so first. Then the commands work
-  but the instruction did not take, and that is the finding.
-- If run A ran `codegraph` and a grep for the same thing, say which of the
-  two its edit followed, as far as the transcript shows.
-- Any `[stale graph]` or `[source only]` notes run A saw.
-- Say that this is one run of one task. It shows that the installation
-  works and what the two ways look like on their code. It does not show
-  which is better.
+- Each difference between the two results, checked in the code, and which
+  is right.
+- What run A did after each codegraph call: a search or read that checked
+  the answer, fetched source the answer lacked, or looked for something
+  the graph does not hold. This says whether the graph replaced work or
+  was added on top.
+- If run A made no codegraph calls, say that first: the instruction did
+  not take, and that is the finding.
+- The verdict in two sentences: saved steps, cost steps, or no difference,
+  and why. It is one run of one task.
 
-Ask them whether the result matches what they know about the code. Run
-`codegraph refresh` so the graph is back on the base. Leave
-both branches for them to look at, and give the commands to remove them
-later:
+Ask whether the result matches what they know about the code.
 
-```bash
-git worktree remove <path> && git branch -D codegraph-trial/graph codegraph-trial/baseline
-```
+## Step 5/6: Daily use
 
-## Step 7/8: The personal note
+Two things to set up. Show each and ask before writing.
 
-Tell them this plainly: without an instruction of their own, the agent
-will not use codegraph. It keeps to grep and file reads. In a small trial
-a general line ("prefer codegraph over grep") did close to nothing, and a
-sentence that says when to run which command made the agent run it every
-time, usually together with a grep
+**The note.** Without an instruction of their own, the agent keeps to grep
+and does not use codegraph. A sentence that says when to run which command
+works; a general "prefer codegraph" does not
 ([docs/FINDINGS.md](docs/FINDINGS.md), "The tools as shell commands,
-against MCP").
-
-The note:
+against MCP"). It goes into their personal agent instructions
+(`~/.claude/CLAUDE.md` for Claude Code), not into the repository:
 
 ```
 In repositories that have a .codegraph directory: before changing a
@@ -403,90 +239,52 @@ grep. It returns every call site with file, line and source.
 `codegraph help` lists the other commands.
 ```
 
-It goes into their personal agent instructions, not into the repository,
-so it does not land in a commit their team did not ask for. For Claude
-Code that is `~/.claude/CLAUDE.md`; for another agent, its user-level
-instruction file (for example a global `AGENTS.md` or rules file). The
-first words make it apply only where there is a graph.
+If they want it shared with the team instead, `codegraph install` writes a
+longer section into the repository's CLAUDE.md. If step 3 ended with the
+MCP server, the note names the `usages` tool instead of the command.
 
-Show the file and the note, and ask before you write it. If they would
-rather have it per repository and shared with the team, `codegraph
-install` writes a longer "Code graph" section into the repository's
-CLAUDE.md.
+Then ask them to open a new session in the repository and ask "What do
+your instructions say about codegraph?". If it does not quote the note,
+the note is in a file their agent does not load. This has happened. Find
+the right file before going on.
 
-**Check that it is seen.** This has failed before: the line was in a
-CLAUDE.md that the agent process never loaded. Ask them to open a new
-agent session in the repository and ask:
+**Permissions.** An agent that asks before each shell command will ask for
+every `codegraph` call. Offer allow rules for the commands that only read
+(`codegraph usages`, `find`, `hierarchy`, `path`, `impact`, `query`,
+`help`, `status`) in their personal settings for this repository (Claude
+Code: `.claude/settings.local.json`). Leave `index`, `refresh` and
+`install` to ask.
 
-> What do your instructions say about codegraph?
+## Step 6/6: Close
 
-If it does not quote their note ("run `codegraph usages` ... instead of
-grep"), the note is in the wrong place for their setup. Find out where
-their agent reads instructions from before going on.
+One last message, in this order:
 
-## Step 8/8: Judge it
+- the verdict and the table from step 4,
+- what was installed and where (Relate version, checkout, repository,
+  build command), index time, nodes and relationships,
+- whether a new session saw the note,
+- every problem from the state file, with its step,
+- how it stays current: after a pull or commit the graph rebuilds in the
+  background at the next codegraph call, and answers say `[stale graph]`
+  until then. It does not run the build: after larger changes, build, then
+  `codegraph refresh`. `codegraph status` shows what is indexed. To remove
+  it: delete `.codegraph/`.
+- that the tool is theirs to change: they have the source, the tools and
+  their descriptions are plain Python and text in the checkout, and
+  improvements sent back to the repository are welcome.
+- this prompt, to run after a week or so of real work, in a new session in
+  the repository:
 
-The journey ends with the question that matters: did the graph change
-anything? There is one prompt for that. Run it now on the two runs from
-step 6, and give it to them to keep for later.
-
-**The prompt.** Show it to them in a code block:
-
-```
-Read the agent transcripts for this repository (Claude Code keeps them in
-~/.claude/projects/, one directory per repository path; another agent, its
-own session logs) and the codegraph call log in .codegraph/usage.jsonl.
-Tell me in which sessions codegraph was used, where it saved steps or gave
-a wrong or stale answer, and where the agent used grep for something the
-graph would have answered. For each grep that followed a codegraph call,
-say what the grep gave that the graph answer did not.
-```
-
-**Run it now.** Do what the prompt says, on the transcripts of run A and
-run B only. Read the tool calls in order; do not go by the runs' own
-summaries. Report, in this order:
-
-1. What run A asked the graph, what came back, and what it did next.
-2. Every search or file read in run A after a codegraph call, and what it
-   was for: checking the answer, getting source text the answer did not
-   include, or something the graph does not hold. This is the part that
-   says whether the graph replaced work or was added on top.
-3. What run B did instead, and whether it got to the same place in fewer
-   or more steps.
-4. A verdict in two or three sentences: on this task, did the graph save
-   steps, cost steps, or make no difference, and why. Say that it is one
-   run of one task.
-
-If they have no agent transcripts (an agent that keeps none), do the same
-from the tool calls the two runs reported.
-
-**Daily use,** briefly:
-
-- Use the agent as usual. Where the graph helps most: call chains, "who
-  reaches X", hierarchies, impact of a change across modules.
-- After a pull or a commit the graph rebuilds in the background, build
-  included, starting at the agent's next codegraph call. Until it is done,
-  answers carry the `[stale graph]` note.
-- `codegraph status` says which commit is indexed and what changed since.
-  `codegraph refresh` rebuilds now. `codegraph stats` summarises the call
-  log: calls, errors, stale answers and time per tool. The log holds tool
-  names, times and sizes only, no arguments and no answers.
-- It answers in the checkout that was indexed, not in git worktrees of
-  it.
-- To remove it from a repository: delete `.codegraph/`, and the "Code
-  graph" section in CLAUDE.md if `codegraph install` wrote one.
-
-**Close.** The last message, in this order:
-
-- the verdict from above,
-- the table from step 6,
-- what was installed and where (Relate version, checkout path, repository,
-  build command), index time, node and relationship counts,
-- whether the personal note was seen by a new session,
-- every problem from the state file, with the step it happened in,
-- the prompt again, with one line: run this after a week or so of real
-  work, in a new session in this repository.
+  ```
+  Read the agent transcripts for this repository (Claude Code keeps them in
+  ~/.claude/projects/, one directory per repository path; another agent, its
+  own session logs) and the codegraph call log in .codegraph/usage.jsonl.
+  Tell me in which sessions codegraph was used, where it saved steps or gave
+  a wrong or stale answer, and where the agent used grep for something the
+  graph would have answered. For each grep that followed a codegraph call,
+  say what the grep gave that the graph answer did not.
+  ```
 
 Ask them to send that message, and later the output of `codegraph stats`,
-to the person who gave them this guide. The verdict and the problems list
-are the most useful parts.
+to the person who gave them this guide. The verdict and the problems are
+the most useful parts.

@@ -288,6 +288,7 @@ class Exporter:
         self.bytecode_libs = bytecode_libs or {}
         self.bytecode = None
         self.db = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+        self.db.text_factory = lambda b: b.decode('utf-8', 'replace')
         self.repo = os.path.abspath(repo)
         self.out = out_dir
         self.with_git = with_git

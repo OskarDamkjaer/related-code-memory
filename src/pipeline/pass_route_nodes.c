@@ -15,7 +15,7 @@
  *   Service B: create_order() → HANDLES → Route("POST /api/orders")
  */
 #include "foundation/constants.h"
-#include "foundation/str_util.h" // cbm_json_escape
+#include "foundation/str_util.h" // cbm_json_escape, cbm_utf8_trim_partial
 #include <yyjson/yyjson.h>       // validate assembled DATA_FLOWS props
 
 enum {
@@ -64,6 +64,7 @@ static const char *json_extract(const char *json, const char *key, char *buf, in
     }
     memcpy(buf, start, (size_t)len);
     buf[len] = '\0';
+    cbm_utf8_trim_partial(buf);
     return buf;
 }
 
@@ -123,6 +124,7 @@ static void route_edge_visitor(const cbm_gbuf_edge_t *edge, void *userdata) {
     } else {
         snprintf(route_qn, sizeof(route_qn), "__route__%s__%s", broker ? broker : "async", url);
     }
+    cbm_utf8_trim_partial(route_qn);
 
     /* Build properties for Route node */
     char route_props[CBM_SZ_256];
@@ -407,6 +409,7 @@ static void emit_client_route_call(cbm_gbuf_t *gb, int64_t func_id, const char *
     char cpath[CBM_SZ_256];
     snprintf(route_qn, sizeof(route_qn), "__route__%s__%s", rm,
              cbm_route_canon_path(path, cpath, sizeof(cpath)));
+    cbm_utf8_trim_partial(route_qn);
     char esc_m[CBM_SZ_128];
     cbm_json_escape(esc_m, sizeof(esc_m), rm);
     char rprops[CBM_SZ_256];

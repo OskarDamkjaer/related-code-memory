@@ -19,7 +19,7 @@ indexed). Costs are guesses in working sessions of a few hours.
 Cost: open; a separate piece of work.
 
 [ONBOARDING.md](../ONBOARDING.md) is a guide a colleague points their agent
-at: eight steps from introduction through install, index, a with-and-without
+at: six steps from picking the repository through install, index, a with-and-without
 run of one task of theirs, the personal instruction line and a prompt to
 judge usefulness later.
 
@@ -340,3 +340,29 @@ there. What the passes left:
 - **Not covered:** a large Gradle build indexed from its own `build/`
   directories (all Kotlin repositories here used released jars), delta
   refresh after these changes on anything but the unit fixture.
+
+## 7. A build command given at setup, used only when asked
+
+Cost: under one session.
+
+`index --build CMD` was removed on 2026-12-08 (FINDINGS, "`--build`
+removed"): it ran a shell command in the repository and `refresh`, including
+the MCP server's own rebuilds, repeated it without being asked. What is left
+is manual: build, then `codegraph refresh`. After a pull the graph rebuilds
+by itself from whatever class files are there, so files changed since the
+last build get source-only edges until the person builds and refreshes
+again.
+
+The idea: the person states their build command once, at setup (`codegraph
+install` or step 1 of the onboarding guide, where it is asked for already).
+It is stored with the graph's options and shown by `status`. It runs only
+when asked for, for example `codegraph refresh --build`, never from the MCP
+server's own rebuilds and never from the edit hook. The stale and
+`[source only]` notes then name that one command instead of a guess.
+
+Open: whether the MCP `refresh` tool may take the option, since that lets
+the agent run a stored shell command. The safe default is no.
+
+First step: store the command from `install --build-command CMD`, add
+`refresh --build`, and check on the two-module fixture that a plain
+`refresh` and a rebuild after a checkout do not run it.

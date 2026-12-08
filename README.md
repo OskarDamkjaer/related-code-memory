@@ -31,7 +31,7 @@ affects, what changes together.
   answers the question, agents do as well without it.
 - **Agents do not use it unless told to.** A sentence in the agent's
   instructions that says when to run which command is needed; see
-  [ONBOARDING.md](ONBOARDING.md), step 7. Told so, they run it, usually
+  [ONBOARDING.md](ONBOARDING.md), step 5. Told so, they run it, usually
   next to a grep.
 - **Partly covered:** dependency injection and reflection, where the code
   names the class or member in an annotation or as a constant; what it
@@ -75,15 +75,17 @@ mkdir -p ~/.local/bin && ln -sf "$PWD/codegraph/codegraph" ~/.local/bin/codegrap
 **Index and connect**, in the repository you want a graph of:
 
 ```bash
-codegraph index --build "mvn -q -DskipTests test-compile"
+mvn -q -DskipTests test-compile   # your own build; codegraph never runs it
+codegraph index
 ```
 
 ```bash
 codegraph install
 ```
 
-`index --build CMD` runs your build, then indexes; later refreshes build
-first too. `install` writes a "Code graph" section into CLAUDE.md that
+`index` reads the class files your build left and stops, naming a build
+command, when there are none. After later edits: build, then
+`codegraph refresh`. `install` writes a "Code graph" section into CLAUDE.md that
 tells the agent which `codegraph` command to run when. Any agent with a
 shell can use it; nothing has to be restarted. The graph is in
 `.codegraph/`, which ignores itself in git.
@@ -150,3 +152,11 @@ Four names, one tool: this repository is `related-code-memory`, the tool is
 (MIT, © DeusData) with patches for JVM code; we do not merge from upstream.
 Build it here even if you have the original installed: the graph depends on
 the patches, and the two do not share data.
+
+## Make it yours
+
+You have the source, so change it as you see fit: the tools and what they
+answer, their descriptions, the text `install` writes into CLAUDE.md, the
+schema. The tool side is plain Python in `codegraph/` with no dependencies,
+and `python3 codegraph/test_units.py` checks it. Improvements are welcome
+back here, as a pull request or just a note about what you changed and why.
