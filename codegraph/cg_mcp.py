@@ -26,6 +26,16 @@ def arg(a, *names):
     return ''
 
 
+def dots(sym):
+    """`Type#member` and Rust's `Type::member` as `Type.member`; parameter types stay."""
+    head, par, rest = sym.partition('(')
+    return head.replace('#', '.').replace('::', '.') + par + rest
+
+
+RE_RUST_PARAM = re.compile(r"&|::|'\w|\bdyn\b|\bimpl\b|\bmut\b|^\[|\b[iuf](?:8|16|32|64|128|size)\b"
+                           r"|\bstr\b|\bbool\b")
+
+
 def symbol_params(sym):
     """'(Path, String)' for `Type.name(java.nio.file.Path p, String s)`: the parameter
     types as (:Method).params has them. None when the symbol names no parameters."""
@@ -34,6 +44,15 @@ def symbol_params(sym):
         return None
     import cg_export
     types = []
+    if RE_RUST_PARAM.search(m.group(1)):
+        # Rust: `(&str, name: Vec<T>)`; the types are kept as written
+        import cg_rust
+        for prm in cg_export._java_split_top(m.group(1)):
+            prm = ' '.join(prm.split())
+            k = cg_rust._top_colon(prm)
+            if prm:
+                types.append(prm[k + 1:].strip() if k >= 0 else prm)
+        return '(' + ', '.join(types) + ')'
     for prm in cg_export._java_split_top(m.group(1)):
         prm = re.sub(r'\s+', ' ', re.sub(r'\bfinal\s+|@\w+\s*', '', prm)).strip()
         if not prm:
@@ -1125,7 +1144,7 @@ class Tools:
     def resolve(self, sym, kinds=('Type', 'Method', 'Field'), limit=25):
         """Find candidate nodes for a user-given symbol. Returns rows
         [labels, fqn, path, startLine, signature, isTest]."""
-        sym = sym.strip().replace('#', '.')
+        sym = dots(sym.strip())
         want = symbol_params(sym)
         sym = sym.split('(')[0]
         lab = '|'.join(kinds)
@@ -1195,7 +1214,7 @@ class Tools:
             return None, (f'No overload of {sym.split("(")[0]} takes {want}. The graph has:\n'
                           + self.fmt_candidates(rows))
         if len(rows) > 1:
-            name = sym.split('(')[0].replace('#', '.')
+            name = dots(sym).split('(')[0]
             groups = {}                    # overloads of one method are one answer
             for r in rows:
                 groups.setdefault((r[1], 'Method' in r[0]), []).append(r)
@@ -1289,6 +1308,8 @@ class Tools:
         name = arg(a, 'name')
         if not name:
             return 'Give `name`: a simple name, Type.member, fully qualified name or free text.'
+        if '::' in name and re.fullmatch(r'[\w:]+(\(.*\))?', name):
+            name = dots(name)               # Rust: Type::member
         try:
             mode = parse_context(a.get('context'))
         except ValueError as e:
@@ -1387,7 +1408,7 @@ class Tools:
         """`find Type.member` with no declaration of that name: the member a supertype
         declares, or, when there is none, that the type has no such member and which of its
         members have a similar name. None when the type does not resolve either."""
-        owner, member = name.split('(')[0].replace('#', '.').rsplit('.', 1)
+        owner, member = dots(name).split('(')[0].rsplit('.', 1)
         if not owner or not member:
             return None
         types = self.rank_matches(self.resolve(owner, ('Type',), 50))
@@ -1554,7 +1575,7 @@ class Tools:
             row, err = self.pick(sym, ('Method',))
         if err and err.startswith('No symbol') and '.' in sym:
             # Type.member where a supertype of Type declares the member
-            owner, member = sym.split('(')[0].replace('#', '.').rsplit('.', 1)
+            owner, member = dots(sym).split('(')[0].rsplit('.', 1)
             trow, _ = self.pick(owner, ('Type',))
             if trow:
                 _, rows, _ = self.db.query(
@@ -1891,12 +1912,15 @@ class Tools:
                     # Scala: `f(a) { block }` is compiled as a call after the block, so the
                     # stored line is inside the block and the name a few lines above it
                     pat = re.compile(r'(?<![\w$])' + re.escape(name) + r'(?![\w$])')
-                    up = next((j for j in range(at - 1, max(at - 15, 0), -1)
-                               if j <= len(text) and pat.search(text[j - 1])), None)
-                    if up:
+                    here = path.endswith('.rs')
+                    up = None if here else next(
+                        (j for j in range(at - 1, max(at - 15, 0), -1)
+                         if j <= len(text) and pat.search(text[j - 1])), None)
+                    if here:
+                        pass        # Rust: the line is rust-analyzer's: a call written in a
+                        #             macro's arguments, `Self { }`, a name that is no call
+                    elif up:
                         rng, at = (min(up, rng[0]), max(at, rng[1])), up
-                    elif path.endswith('.rs') and at <= len(text) and pat.search(text[at - 1]):
-                        pass        # Rust: a call written in a macro's arguments is not parsed
                     else:
                         d['notes'].append(f'no call of {name} parsed on line {at}; showing '
                                           'what is there')
@@ -1977,7 +2001,7 @@ class Tools:
         if err and err.startswith('No symbol') and '.' in sym \
                 and not sym.rstrip(')').endswith('('):
             # Type.member where the member is declared in a supertype of Type
-            owner, member = sym.split('(')[0].replace('#', '.').rsplit('.', 1)
+            owner, member = dots(sym).split('(')[0].rsplit('.', 1)
             trow, _ = self.pick(owner, ('Type',))
             if trow:
                 _, rows, _ = self.db.query(
@@ -2240,6 +2264,9 @@ class Tools:
                             WHEN conf >= 0.8 THEN 'resolved' ELSE 'name-match' END AS how
                        {", reduce(s = '', o IN ov | s + CASE WHEN s = '' THEN '' ELSE ' | ' END + o) AS overload" if over else ''}
                 ORDER BY how = 'unconfirmed', how = 'name-match', caller LIMIT $limit''',
+                        '  [how: compiled = resolved by rust-analyzer; resolved, name-match = '
+                        'from source parsing, in a file rust-analyzer did not cover]'
+                        if 'Rust' in labels else
                         '  [how: compiled = in the bytecode, certain; resolved = type-resolved '
                         'from source; name-match = guess; unconfirmed = compiled caller without '
                         'this call: a macro, an inlined call, or wrong]')
@@ -2302,7 +2329,15 @@ class Tools:
                     'MATCH (m:Method {fqn:$f})-[:ANNOTATED_BY]->(a) RETURN collect(DISTINCT a.name)',
                     {'f': fqn})
                 annos = annos[0][0] if annos and annos[0][0] else []
-                out.append('\nNo callers found in the graph.'
+                if 'Rust' in labels:
+                    out.append(
+                        '\nNo callers found in the graph.'
+                        + (' See the sections above for how it is reached.' if w else '')
+                        + ' Not in the graph: a `From::from` reached through `.into()` or `?`, '
+                          'a `Drop::drop` when a value goes out of scope, and a call '
+                          'written by a macro that builds the name.')
+                else:
+                  out.append('\nNo callers found in the graph.'
                            + (f' It is annotated {", ".join("@" + x for x in annos[:6])}: a '
                               'framework may call it.' if annos else '')
                            + (' A container calls it: its arguments are injected.'
@@ -2317,7 +2352,9 @@ class Tools:
                 MATCH (t:Type {fqn:$f})<-[:EXTENDS|IMPLEMENTS]-+(s:Type)
                 RETURN DISTINCT s.fqn AS type, s.artifact AS module,
                        s.path + ':' + toString(s.startLine) AS at ORDER BY type LIMIT $limit''')
-            out += self.anonymous_subclasses(fqn, limit)
+            rust = 'Rust' in labels
+            if not rust:
+                out += self.anonymous_subclasses(fqn, limit)
             section('Dependent types', f'''
                 MATCH (c:Type)-[d:DEPENDS_ON]->(t:Type {{fqn:$f}}) WHERE true {tf}
                 RETURN c.fqn AS type, c.artifact AS module, d.weight AS refs, c.path AS path
@@ -2327,7 +2364,8 @@ class Tools:
                 MATCH (c)-[r:CREATES]->(t:Type {{fqn:$f}}) WHERE true {tf}
                 RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + toString(r.line) AS site
                 ORDER BY by LIMIT $limit''')
-            section('Used as a value (an object passed, matched on or compared) in', f'''
+            section('Named in (a signature, a field, a bound, a path or a pattern)' if rust else
+                    'Used as a value (an object passed, matched on or compared) in', f'''
                 MATCH (c)-[r:USES]->(t:Type {{fqn:$f}}) WHERE r.line IS NOT NULL {tf}
                 RETURN coalesce(c.sig, c.fqn) AS by, c.path + ':' + CASE WHEN size(coalesce(r.lines, [])) > 1
                          THEN reduce(t = '', x IN r.lines | t + CASE WHEN t = '' THEN '' ELSE ',' END + toString(x))
