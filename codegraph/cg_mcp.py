@@ -261,7 +261,9 @@ TOOLS = [
                     'lookups that are handed it when they ask for a supertype. For a field: '
                     'readers and writers. Reflection and injection hits carry a certainty; wide '
                     'guesses are counted, not listed. Give a fqn, '
-                    'or Type.member, or a simple name if it is unambiguous.',
+                    'or Type.member, or a simple name. A name that fits a few declarations '
+                    'is answered for each, in separate sections; one that fits many, with '
+                    'the list to choose from.',
      'inputSchema': {'type': 'object', 'properties': {
          'symbol': {'type': 'string'},
          'receiver': {'type': 'string',
@@ -753,6 +755,7 @@ def table(cols, rows, cap=200, total_note=True):
     return '\n'.join(out)
 
 
+USAGES_CANDIDATES = 4        # `usages` of an ambiguous name answers for up to this many declarations
 CONTEXT_CHARS = 24000        # source shown per `usages` answer; sites after that are listed bare
 CONTEXT_SNIPPET_LINES = 80   # one block/method snippet; longer ones are cut around the call
 
@@ -812,6 +815,7 @@ class Tools:
     def __init__(self, repo, p, db):
         self.repo, self.p, self.db = repo, p, db
         self.copies = self.also = None
+        self.candidates = None      # the rows of the last `pick` that was ambiguous
         self._st = (0, None)
         self._last_auto = 0
         # off | commit (default: rebuild when the checkout moved to another commit) | always
@@ -1155,6 +1159,7 @@ class Tools:
                          f'{self.at(r[2], r[3])}' for r in rows)
 
     def pick(self, sym, kinds):
+        self.candidates = None
         rows = self.resolve(sym, kinds)
         if not rows:
             return None, f'No symbol matches {sym!r}. Try `find` with part of the name.'
@@ -1197,6 +1202,7 @@ class Tools:
             elif len(groups) > 1 and len(nontest) == 1:
                 groups = {nontest[0]: groups[nontest[0]]}
             if len(groups) > 1:
+                self.candidates = rows     # `usages` answers for each when they are few
                 return None, (f'{sym!r} is ambiguous ({len(rows)} matches). Call again with '
                               f'one of these fqns:\n' + self.fmt_candidates(rows))
             rows = next(iter(groups.values()))
@@ -1588,13 +1594,10 @@ class Tools:
         sym = arg(a, 'symbol')
         if not sym:
             return 'Give `symbol`: a fqn, Type.member, or a simple name.'
-        limit = int(a.get('limit') or 60)
-        tests = a.get('include_tests', True)
         try:
             mode = parse_context(a.get('context'))
         except ValueError as e:
             return str(e)
-        budget = [CONTEXT_CHARS]
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
         recv, inherited = (a.get('receiver') or '').strip(), ''
         if err and err.startswith('No symbol') and '.' in sym \
@@ -1613,8 +1616,91 @@ class Tools:
                     recv = recv or trow[1]
                     inherited = (f'{trow[1]} does not declare {member} itself; it comes from '
                                  f'{rows[0][0]}.')
+        if err and self.candidates:
+            return self.usages_each(sym, a, self.candidates, recv, inherited, mode) or err
         if err:
             return err
+        return self.usages_of(a, row, recv, inherited, mode, [CONTEXT_CHARS])
+
+    def usages_each(self, sym, a, rows, recv, inherited, mode):
+        """`usages` for a name that fits a few declarations: one section for each, in one
+        answer. None when there are too many, so that the caller answers with the list."""
+        decls = {}                 # one declaration in several source trees is one section
+        for r in rows:
+            decls.setdefault((r[1], 'Method' in r[0], r[6]), []).append(r)
+        # a simple type name also fits the constructors: the types are what was asked for,
+        # and their answer lists the constructor calls under "Instantiated in"
+        types = {k[0] for k, v in decls.items() if 'Type' in v[0][0]}
+        ctors = [k for k, v in decls.items()
+                 if 'Constructor' in v[0][0] and k[0].rsplit('.', 1)[0] in types]
+        if types and len(ctors) == len(decls) - len(types):
+            for k in ctors:
+                del decls[k]
+        else:
+            ctors = []
+        skipped = 0
+        if a.get('args') is not None:
+            # `args`: only the overloads with this many parameters, where the graph knows
+            import cg_export
+
+            def fits(k):
+                return not k[1] or k[2] is None or \
+                    len(cg_export._java_split_top(k[2].strip()[1:-1])) == int(a['args'])
+            keep = {k: v for k, v in decls.items() if fits(k)}
+            if keep:
+                skipped, decls = len(decls) - len(keep), keep
+        n = len(decls)
+        if n > USAGES_CANDIDATES:
+            return None
+        kinds = {self.kind_of(v[0][0]) for v in decls.values()}
+        what = 'constructors' if kinds == {'constructor'} else \
+            'methods' if kinds <= {'method', 'constructor'} else \
+            'fields' if kinds == {'field'} else \
+            'types' if not kinds & {'method', 'constructor', 'field'} else 'declarations'
+        users = {'methods': 'a caller listed in one section does not call the others',
+                 'constructors': 'a caller listed in one section does not call the others',
+                 'fields': 'a reader or writer listed in one section does not touch the others',
+                 }.get(what, 'what uses one does not use the others')
+
+        def name(k):
+            return k[0] + ((k[2] or '') if k[1] else '')
+        first = next(iter(decls))
+        out = [f'{sym!r} matches {n} different {what}'
+               + (f' with {a["args"]} parameter(s) ({skipped} more with another number are '
+                  'left out)' if skipped else '')
+               + f'. This is {n} answers in one: a section for each, headed "=== 1 of {n}" to '
+                 f'"=== {n} of {n}". They are not one result: {users}. For one of them only, '
+                 f'call again with its fqn as in the section header, e.g. `{name(first)}`.'
+               if n > 1 else
+               f'{sym!r} matches several methods; one has {a["args"]} parameter(s) '
+               f'({skipped} with another number left out).']
+        if ctors:
+            out[0] += (f' The {len(ctors)} constructor(s) of these types have no section: their '
+                       'calls are under "Instantiated in"; for one constructor ask for '
+                       f'`{name(ctors[0])}`.')
+        left = CONTEXT_CHARS       # the source budget of one answer, shared by the sections
+        for i, (k, rs) in enumerate(decls.items()):
+            r = rs[0]
+            more = len({x[2] for x in rs if x[2]}) - 1
+            head = (f'=== {i + 1} of {n}: {self.kind_of(r[0])} {name(k)}  {self.at(r[2], r[3])}'
+                    + (f' (and {more} more file(s) with the same qualified name)'
+                       if more > 0 else '') + ' ===')
+            budget = [left // (n - i)]
+            given = budget[0]
+            text = self.usages_of(a, r, recv, inherited, mode, budget, head)
+            if text.startswith('receiver: '):      # the receiver type was not found
+                return text
+            out.append('\n' + text)
+            left -= given - budget[0]
+        if n > 1:
+            out.append(f'\n=== end of the {n} sections for {sym!r} ===')
+        return '\n'.join(out)
+
+    def usages_of(self, a, row, recv, inherited, mode, budget, head=None):
+        """The `usages` answer for one resolved declaration. `head` replaces the first line
+        (one section of several); `budget` is the source characters left, see site_context."""
+        limit = int(a.get('limit') or 60)
+        tests = a.get('include_tests', True)
         labels, fqn, path, line, sig, _ = row[:6]
         params = row[6] if len(row) > 6 else None
         tf = '' if tests else 'AND NOT coalesce(c.isTest, false) AND NOT c.path CONTAINS "/test/" '
@@ -1627,7 +1713,8 @@ class Tools:
               if a.get('args') is not None else '')
         # one overload when the symbol named its parameter types, else all of them
         M = '(m:Method {fqn:$f, params:$params})' if params is not None else '(m:Method {fqn:$f})'
-        out = [f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
+        out = [head or
+               f'{self.kind_of(labels)} {fqn}{sig if "Method" in labels else ""}  {self.at(path, line)}']
         if under:
             out.append(f'Only users under {under} are listed (subtypes and overriders: all).')
         P = {'f': fqn, 'limit': limit + 1, 'params': params,
@@ -1665,7 +1752,8 @@ class Tools:
                 'm.overloadCount, m.overloads ORDER BY m.startLine', {'f': fqn})
             if len(orow) > 1 and params is None:
                 over = True                # one node per overload
-                out[0] = f'{self.kind_of(labels)} {fqn}: {len(orow)} overloads'
+                out[0] = (head + '\n' if head else '') + \
+                    f'{self.kind_of(labels)} {fqn}: {len(orow)} overloads'
                 out += [f'  {fqn}{r[0] or r[1] or ""}  {self.at(r[2], r[3])}' for r in orow]
                 out.append('Everything below is for all of them; `overload` says which one a '
                            'caller binds to. For one, give the symbol with its parameter types: '

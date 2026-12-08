@@ -332,6 +332,99 @@ def test_cli_commands():
             run(d, 'stop')
 
 
+def test_usages_ambiguous():
+    """`usages` of a name that fits a few declarations: one section for each, the source
+    budget shared; the list of candidates when there are many (needs `relate`; skipped
+    without it)."""
+    relate = shutil.which('relate') or os.path.expanduser('~/.local/bin/relate')
+    if not os.path.exists(relate):
+        print('skip test_usages_ambiguous: relate not found')
+        return
+    import cg_mcp
+    with tempfile.TemporaryDirectory() as d:
+        for n in 'AB':
+            with open(os.path.join(d, n + '.java'), 'w') as f:
+                f.write('class %s {\n    void run() {\n        Util.isEmpty("%s");\n    }\n}\n'
+                        % (n, 'x' * 80))
+        p = cli.paths(d)
+        os.makedirs(p['base'])
+        subprocess.run([relate, '-d', p['graph'],
+                        "CREATE (:Type:Class {name:'Util', fqn:'p.Util', path:'p/Util.java', startLine:1}),"
+                        "(:Type:Class {name:'Util', fqn:'q.Util', path:'q/Util.java', startLine:1}),"
+                        "(:Method:Constructor {name:'Util', fqn:'p.Util.Util', params:'()', path:'p/Util.java', startLine:2}),"
+                        "(s:Method {name:'isEmpty', fqn:'p.Util.isEmpty', params:'(String)', arity:1, path:'p/Util.java', startLine:3}),"
+                        "(o:Method {name:'isEmpty', fqn:'p.Util.isEmpty', params:'(Object[], int)', arity:2, path:'p/Util.java', startLine:5}),"
+                        "(c:Method {name:'isEmpty', fqn:'q.Util.isEmpty', params:'(CharSequence)', arity:1, path:'q/Util.java', startLine:7}),"
+                        "(a:Method {name:'run', fqn:'p.A.run', path:'A.java', startLine:2}),"
+                        "(b:Method {name:'run', fqn:'q.B.run', path:'B.java', startLine:2}),"
+                        "(t:Method {name:'run', fqn:'t.T.run', path:'src/test/T.java', startLine:2}),"
+                        "(a)-[:INVOKES {line:3, origin:'both', confidence:1.0}]->(s),"
+                        "(b)-[:INVOKES {line:3, origin:'both', confidence:1.0}]->(c),"
+                        "(t)-[:INVOKES {line:9, origin:'both', confidence:1.0}]->(c)"],
+                       check=True, capture_output=True, env=cli.ENV)
+        subprocess.run([relate, '-d', p['graph'],
+                        "UNWIND range(1, 5) AS i CREATE (:Method {name:'get', "
+                        "fqn:'p.G' + toString(i) + '.get', params:'()', path:'G.java', startLine:i})"],
+                       check=True, capture_output=True, env=cli.ENV)
+        with open(p['meta'], 'w') as f:
+            f.write('{}')
+        tools = cg_mcp.Tools(d, p, cg_mcp.Relate(relate, p))
+        out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'none'})
+        first, _, rest = out.partition('\n')
+        assert first.startswith("'Util.isEmpty' matches 3 different methods.") \
+            and 'not one result' in first and '`p.Util.isEmpty(String)`' in first, out
+        h = [rest.index(f'=== {i} of 3: method {m}  {at} ===') for i, m, at in (
+            (1, 'p.Util.isEmpty(String)', 'p/Util.java:3'),
+            (2, 'p.Util.isEmpty(Object[], int)', 'p/Util.java:5'),
+            (3, 'q.Util.isEmpty(CharSequence)', 'q/Util.java:7'))]
+        assert h == sorted(h) and "=== end of the 3 sections for 'Util.isEmpty' ===" in rest, out
+        one, two, three = rest[h[0]:h[1]], rest[h[1]:h[2]], rest[h[2]:]
+        # each caller under the declaration it calls, and nowhere else
+        assert 'p.A.run | A.java:3' in one and 'q.B.run' not in one, out
+        assert 'No callers found' in two and '.run' not in two, out
+        assert 'q.B.run | B.java:3' in three and 't.T.run' in three and 'p.A.run' not in three, out
+        # the options hold for every section
+        out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'none', 'include_tests': False})
+        assert 'q.B.run' in out and 'p.A.run' in out and 't.T.run' not in out, out
+        out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'none', 'path': 'B.java'})
+        assert 'q.B.run' in out and 'p.A.run' not in out and 't.T.run' not in out, out
+        # `args`: the overloads with that many parameters
+        out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'none', 'args': 1})
+        assert 'matches 2 different methods with 1 parameter(s) (1 more' in out \
+            and '=== 2 of 2: method q.Util.isEmpty(CharSequence)' in out \
+            and '(Object[], int)' not in out, out
+        out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'none', 'args': 2})
+        assert '=== 1 of 1: method p.Util.isEmpty(Object[], int)' in out and 'q.Util' not in out, out
+        # one source budget for the whole answer, not one for each section
+        keep = cg_mcp.CONTEXT_CHARS
+        try:
+            cg_mcp.CONTEXT_CHARS = 400
+            out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'line'})
+            assert out.count('Util.isEmpty("xxx') == 2 and 'source not shown' not in out, out
+            cg_mcp.CONTEXT_CHARS = 150          # one call line is about 110 characters
+            out = tools.usages({'symbol': 'Util.isEmpty', 'context': 'line'})
+            assert out.count('Util.isEmpty("xxx') < 2 and 'source not shown' in out, out
+        finally:
+            cg_mcp.CONTEXT_CHARS = keep
+        # what was one answer stays one: a fqn with its overloads, one overload
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'none'})
+        assert out.startswith('method p.Util.isEmpty: 2 overloads') and '===' not in out, out
+        out = tools.usages({'symbol': 'Util.isEmpty(CharSequence)', 'context': 'none'})
+        assert out.startswith('method q.Util.isEmpty') and '===' not in out, out
+        # two types of one name: their constructors are not sections
+        out = tools.usages({'symbol': 'Util', 'context': 'none'})
+        assert out.startswith("'Util' matches 2 different types.") \
+            and '=== 1 of 2: class p.Util  p/Util.java:1 ===' in out \
+            and '=== 2 of 2: class q.Util  q/Util.java:1 ===' in out \
+            and 'The 1 constructor(s)' in out and '`p.Util.Util()`' in out, out
+        # many candidates: the list, as before; the other tools get the list for a few too
+        out = tools.usages({'symbol': 'get'})
+        assert out.startswith("'get' is ambiguous (5 matches). Call again with one of these "
+                              "fqns:\nmethod p.G1.get()  G.java:1"), out
+        out = tools.path({'from': 'Util.isEmpty', 'to': 'p.A.run'})
+        assert 'is ambiguous (3 matches)' in out and '===' not in out, out
+
+
 def test_stale_class_files():
     """Class files older than their source are left out of the merge (needs the indexer,
     relate and a JDK; skipped without them)."""

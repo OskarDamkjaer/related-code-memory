@@ -234,6 +234,25 @@ compared is listed under "Used as a value" with its line.
 `path: "core/src/main"`, or one of several source trees that declare the
 same class. Subtypes and overriders are not filtered.
 
+A symbol that fits a few different declarations (`Util.isEmpty` with a
+`Util` in two packages, or a method of that name with overloads in one of
+them) is answered for each of them in one answer. The first line says how
+many declarations the name fits and that they are not one result. Then
+comes one section per declaration, headed `=== 1 of 3: method
+fqn(parameter types)  path:line ===`, with the normal `usages` answer for
+that declaration only: an overload is its own section, so a caller is
+listed under the overload it binds to. The options (`receiver`, `path`,
+`args`, `include_tests`, `context`, `limit`) hold for every section, and
+the source shown is limited for the answer as a whole, not per section.
+With `args`, overloads with another number of parameters are left out.
+When a simple type name fits several types, the sections are the types;
+their constructors get no section, because a type's answer lists them
+under "Instantiated in". A name that fits more declarations than that
+(`USAGES_CANDIDATES` in `cg_mcp.py`) is answered with the list of
+candidates to choose from, as the other tools do for any ambiguous name.
+A fully qualified method name with overloads was never ambiguous: it is
+one answer for all overloads, with an `overload` column.
+
 A compiled call whose line is not in the caller's file came with the body
 of an inline function (Kotlin); the answer says so instead of showing a
 line.
