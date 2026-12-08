@@ -111,13 +111,41 @@ a crate outside every workspace) keep declarations and calls from source
 parsing, without the calls matched by name alone. `index` and `status`
 count them and answers that use one end with `[source only]`.
 
+Calls nobody writes. rust-analyzer gives the inferred type of every local
+variable, and with the signatures of the functions called that is enough to
+add three kinds of call that have no name at the site. They are `INVOKES`
+edges with `implicit: true` and a `strategy`, and `usages` labels them
+`inferred`:
+
+- `question_mark`: a `?` where the error of the expression is not the error
+  the function returns, to the `From::from` that converts it.
+- `into`: an `.into()` whose source and target types are known, to that
+  `From::from`.
+- `scope_end`: a local of a type with `impl Drop` that the function does
+  not pass on, to that `drop`.
+
+How often these are right and how many the compiler has that they miss is
+in FINDINGS, "Rust: conversions, drops, receivers and a compiler view".
+Drops are the weakest: fields, temporaries and values inside collections
+are not found.
+
+`INVOKES.receiver` is the type a method is called on: the type of the impl,
+and for a trait's own (default) method the type of the receiver expression
+where it could be worked out. So `usages Circle::name`, where `name` is a
+default method of a trait `Circle` implements, lists the calls made on a
+`Circle`, and `receiver` narrows `usages` of a trait method to one
+implementor. A call on a generic or `dyn` value has no receiver and is
+always listed.
+
 Not in the graph for Rust:
 
-- A `From::from` reached through `.into()` or `?`, `Drop::drop`, and what
-  a procedural macro writes. `path` says so when it finds no chain.
-- The receiver type of a call. A call on `T: Trait` or `dyn Trait` ends
-  at the trait method; `usages` and `path` continue through
-  `OVERRIDDEN_BY` to the impls, as for an interface call.
+- What a procedural macro writes, a derived method reached through a
+  collection (`Vec<T>::clone` calling `T::clone`), auto-deref to a
+  `Deref` impl, and the drops named above. `path` says so when it finds
+  no chain.
+- A call on `T: Trait` or `dyn Trait` ends at the trait method; `usages`
+  and `path` continue through `OVERRIDDEN_BY` to the impls, as for an
+  interface call.
 - `WRITES` and `CREATES` are told apart from reads and uses by the text
   at the site (an assignment, a struct literal), since rust-analyzer does
   not say.
@@ -138,9 +166,13 @@ file, so it knows which source files differ now.
   old graph until the new one is swapped in.
 - The MCP server starts a rebuild by itself when the checkout moves to
   another commit. `CODEGRAPH_AUTO_REFRESH` changes that.
-- For Rust a refresh runs rust-analyzer again when a `.rs` or Cargo file
-  has changed, over the whole workspace. Until it is done, answers on
-  edited files carry the stale note.
+- For Rust a refresh does not run rust-analyzer again, as a JVM refresh
+  does not build. The `.rs` files edited since rust-analyzer last ran are
+  taken from source parsing and answers that use them end with
+  `[source only]`; the other files keep rust-analyzer's edges, including
+  their calls into the edited files where the function is still there.
+  `codegraph index` runs rust-analyzer again. A changed manifest or lock
+  file, or many edited files at once, makes the refresh run it too.
 - A rebuild is a full rebuild. With `--no-compact` the indexer step reads
   only changed files, at the cost of a large cache in `.codegraph/`.
 

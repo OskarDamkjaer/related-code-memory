@@ -71,11 +71,13 @@ FINDINGS says how many.
   constant, plus a few labelled guesses. One agent question so far. Gradle
   support is checked on a small fixture only. Kotlin and Scala were tried
   with released jars as class files, not from their own builds.
-- **Rust** has no second view to check the graph against, as bytecode is
-  for source parsing: it is as right as rust-analyzer. Conversions
-  through `.into()` and `?`, `Drop` and what procedural macros write are
-  not calls in it, and a call has no receiver type. Any `.rs` edit makes
-  the next refresh run rust-analyzer over the whole workspace again.
+- **Rust** is as right as rust-analyzer, checked against the calls in the
+  compiler's own output for three crates (FINDINGS, "Rust: conversions,
+  drops, receivers and a compiler view"). Conversions behind `?` and
+  `.into()` and receiver types are inferred from types written as text,
+  which works well where tried; drops are found for locals only. A first
+  index of a large workspace takes minutes. Three agent questions, one
+  run each.
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user. Separately, the answers were checked for correctness with
   agent questions on a set of Java, Kotlin and Scala repositories

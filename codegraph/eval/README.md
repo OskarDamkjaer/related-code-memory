@@ -32,6 +32,7 @@ written down before the runs (`tasks.json`, `truth/`).
 | `wiring_vs_grep.py` | for every `REFLECTS` and `WIRED_TO` edge of an indexed repository: whether the using file contains the target's name, and in how many source files that name occurs |
 | `semanticdb.py` | Scala: references from scalac's SemanticDB files for one module, compared with the graph's call and read edges there |
 | `rust_grep.py` | Rust: for functions whose name is declared once in the repository, the lines where grep finds a call compared with the lines of the graph's `INVOKES` and `REFERENCES` edges |
+| `rust_ir.py` | Rust: the graph's calls for one crate against the direct calls in the LLVM IR of a debug build, the nearest thing to class files; counts per kind what each side has alone and how many inferred edges the compiler confirms |
 | `usage.py` | which graph tools the agents called, errors, and the Cypher they wrote |
 | `matrix.sh` | runs and scores all tasks for several models, with and without a shell |
 | `matrix_report.py` | the tables across that model matrix |

@@ -375,34 +375,39 @@ First step: store the command from `install --build-command CMD`, add
 `refresh --build`, and check on the two-module fixture that a plain
 `refresh` and a rebuild after a checkout do not run it.
 
-## 8. Rust: what is left after the first pass
+## 8. Rust: what is left
 
 Cost: one session each; low priority until someone works on a Rust
 repository with it.
 
-What we know (FINDINGS, "Rust on Relate", one run each on ripgrep and on
-Relate's own source): the graph is built from `rust-analyzer scip` and
-every tool answers on it. Open, in the order it would matter to an agent:
+What we know (FINDINGS, "Rust on Relate" and "Rust: conversions, drops,
+receivers and a compiler view"; one run each): the graph is built from
+`rust-analyzer scip`, every tool answers on it, and it has most of the
+direct calls the compiler emits. Open, in the order it would matter:
 
-- **No agent has used it.** Whether the graph helps on Rust the way it
-  does on JVM questions is a guess. First step: three questions on Relate
-  where grep is weak (who implements `Vfs` and which impl a call site
-  reaches, what reaches `Vfs::rename` from the CLI, what a change to a
-  widely derived trait affects), with and without the graph, one run.
-- **Refresh cost.** Any `.rs` edit makes the next refresh run
-  rust-analyzer over every workspace again, minutes on Relate. First step:
-  run it per cargo root and only for roots with a changed file; then see
-  whether a long-lived rust-analyzer (LSP) can give the same references
-  for changed files only.
-- **Conversions.** `.into()` and `?` reach a `From::from` that the graph
-  does not link, so `path` can miss a chain through an error conversion.
-  First step: count on Relate how many `impl From` methods have no caller
-  in the graph; if many, link `.into()` sites by the expected type where
-  rust-analyzer's hover or inlay output gives it.
-- **Receiver types.** `INVOKES` has no `receiver` for Rust, so "calls made
-  on this type" is not answerable as it is for JVM code. SCIP does not
-  carry it. First step: see what the type of the receiver expression
-  costs through rust-analyzer's LSP for one file.
+- **Agent evidence is thin.** Three questions on Relate, one run each.
+  First step: a change task on Relate where the agent has to find the
+  impls and conversions a signature change touches, scored by `cargo
+  check`.
+- **Drops.** Only a local that is not passed on gets an edge to its
+  `drop`; fields, temporaries and values in collections do not, and about
+  a quarter of the edges added are wrong on the crates checked. First
+  step: read the misses `eval/rust_ir.py` prints for one crate and see
+  whether "the function creates the value and no local holds it" covers
+  most.
+- **Derived methods through collections and auto-deref** are the largest
+  group the compiler has and the graph lacks. They need the type
+  arguments at the call site, which the text of a local's type has. First
+  step: for `.clone()` and `==` on a local whose type has a repository
+  type as argument, add the edge and check it with `rust_ir.py`.
+- **Types are matched by name.** rust-analyzer prints `io::Error` as
+  `Error`; the inference picks by the names the file uses and a few rules.
+  It held on Relate. First step: run `rust_ir.py` on a repository with
+  several error types of the same name and read the wrong ones.
+- **First index cost.** rust-analyzer reads every cargo root; the roots
+  outside the main workspace cost more than the main one on Relate. First
+  step: run the roots in parallel when memory allows, and skip a root
+  whose files another root already covered.
 - **Other targets.** Code under a `cfg` for another operating system or a
   feature that is off is source-only. First step: a second rust-analyzer
   run with `--all-features` where the workspace allows it, merged by

@@ -3617,9 +3617,9 @@ defined; doc-comment links count as references.
 
 What it says: with rust-analyzer the Rust graph answers the same
 questions as the JVM one, for the price of minutes instead of a build.
-The gaps are conversions through `.into()` and `?`, `Drop`, procedural
-macros, and no receiver type on a call. It has not been used by an agent
-on a task. Follow-ups are in TODO.
+The gaps at that point were conversions through `.into()` and `?`, `Drop`,
+procedural macros, no receiver type on a call, and no agent use. The next
+section takes them up.
 
 ## Known gaps
 
@@ -3646,10 +3646,11 @@ As of 2026-12-08. Numbers are in the sections named.
 - Reflection and dependency injection are edges only where the code names
   the class or member in an annotation or as a constant, or as a labelled
   guess, and never calls ("Dependency injection and reflection").
-- Rust: no `From::from` through `.into()` or `?`, no `Drop`, nothing a
-  procedural macro writes, no receiver type on a call, and code under a
-  cfg that is off is source-only ("Rust on Relate"). A refresh after a
-  `.rs` edit runs rust-analyzer over the whole workspace.
+- Rust: drops are found for locals only, and nothing a procedural macro
+  writes, no derived method reached through a collection, no auto-deref;
+  code under a cfg that is off is source-only. Conversions and receiver
+  types are inferred from type text ("Rust: conversions, drops, receivers
+  and a compiler view").
 - Gradle: generated sources and `--libs` are checked on one fixture, not
   on a real project ("Gradle: generated sources and library types").
 - Class files are assumed to match the checked-out source; only "older
