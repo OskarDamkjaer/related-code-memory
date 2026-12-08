@@ -79,6 +79,45 @@ Decisions the vision left open:
 
 A rebuild with bytecode is measured under "Staleness and refresh".
 
+### Where the open time goes (2026-12-08)
+
+neo4j at 2994b43b44f, indexed without bytecode (360,003 nodes, 3,006,355
+relationships, 63 MB on disk), Relate 1.5.0, four cores, files in the page
+cache. One session; each time is the best of two or three opens of
+`relate -d graph --read-only 'RETURN 1'`.
+
+The open takes 7.0 s wall and 11.6 s CPU, and peaks at 1.4 GB. It is not
+disk and not Parquet decoding: pyarrow reads all five files on one thread
+in 0.8 s. Relate loads the whole snapshot into heap objects at every open,
+then rebuilds adjacency, statistics and all indexes, which are not stored
+(the manifest only has their definitions). Stack samples (34, with gdb)
+show the main thread waiting on one loader thread for most of the load,
+and the adjacency and index rebuild on the main thread alone.
+
+| Store (variants imported from the same CSV) | Open |
+|---|---|
+| as indexed, 13 indexes | 7.0 s |
+| without the two full-text indexes | 7.1 s |
+| without any index | 5.6 s |
+| no index, no git history (288k nodes, 1.6M relationships) | 4.3 s |
+| no index, relationships without properties | 4.7 s |
+| no index, nodes with only name, fqn and path | 4.3 s |
+| no index, nodes only | 2.4 s |
+| no index, no properties on either | 3.3 s |
+| no index, no git, no properties | 2.1 s |
+
+So roughly: nodes 2.4 s (half of it their properties), relationships and
+adjacency 3.1 s (0.9 s of it their properties), indexes 1.3 s. Git history
+is 1.3 s of the total. Nothing we store stands out; the cost follows the
+row count, about 7 microseconds a node and 1 a relationship.
+
+Settings tried: `RELATE_LOAD_THREADS` 1, 2, 4, 8 gives 10.5, 8.8, 7.1,
+6.4 s (4 is the default here). A `.rl` bundle and a `relate clone` open in
+the same time; a JSON snapshot takes 14 s. A writable open takes the same.
+An empty store opens in 7 ms, so there is no fixed start-up cost.
+
+What follows is in TODO, "Open time".
+
 ### Install in a fresh environment
 
 A new cloud session on this repository's environment followed the README's
@@ -3132,7 +3171,8 @@ Issues, in order of how much they cost:
    child (half of physical memory by default, `CODEGRAPH_QUERY_MEM_GB`),
    restarts it, and answers with how to bound the path.
 3. **Cold open takes 4 to 9 s** per CLI call, so the MCP server keeps a warm
-   `relate serve` child process.
+   `relate serve` child process. Relate rebuilds its in-memory graph and
+   every index at each open; see "Where the open time goes".
 4. `relate import` only creates new stores (no incremental update), needs
    string ids, and rejects CSV files with a header but no rows.
 5. The `relate` binary does not trust the system CA bundle behind a TLS

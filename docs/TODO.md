@@ -239,3 +239,28 @@ two passes left:
 - **Not covered:** a large Gradle build indexed from its own `build/`
   directories (all Kotlin repositories here used released jars), delta
   refresh after these changes on anything but the unit fixture.
+
+## 7. Open time
+
+Cost: the first step is an hour or two.
+
+What we know (FINDINGS, "Where the open time goes", one session on neo4j):
+7 s per open, all of it Relate building its in-memory graph and indexes
+from the snapshot. No setting or store format changes that. On our side
+the most there is to take is about 1.3 s for git history and 0.9 s for
+relationship properties, and the floor with everything stripped is 2 s.
+So the open cannot be made fast from here; the way out is to open less
+often.
+
+- **`codegraph query`, `check` and `stats` open the store themselves**,
+  7 s each time, also while a shared server for the repository is running
+  and would answer in milliseconds. First step: when `server.json` names a
+  live server on the current store, send the statement there
+  (`SharedRelate(client=False)`, as the edit hook does) and print the
+  rows; fall back to the CLI for relate flags the HTTP API has no
+  counterpart for.
+- **Report to Relate:** indexes are rebuilt at open instead of stored, and
+  the load uses one thread most of the time. Needs the user's go-ahead
+  (`relate agent-feedback`).
+- **Not worth doing for speed alone:** dropping `CO_CHANGED` or git
+  history by default. It saves about a second and the agent uses both.
