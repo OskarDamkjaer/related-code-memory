@@ -31,7 +31,7 @@ affects, what changes together.
   answers the question, agents do as well without it.
 - **Agents do not use it unless told to.** A sentence in the agent's
   instructions that says when to run which command is needed; see
-  [ONBOARDING.md](ONBOARDING.md), step 7. Told so, they run it, usually
+  [ONBOARDING.md](ONBOARDING.md), step 5. Told so, they run it, usually
   next to a grep.
 - **Partly covered:** dependency injection and reflection, where the code
   names the class or member in an annotation or as a constant; what it

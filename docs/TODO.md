@@ -19,7 +19,7 @@ indexed). Costs are guesses in working sessions of a few hours.
 Cost: open; a separate piece of work.
 
 [ONBOARDING.md](../ONBOARDING.md) is a guide a colleague points their agent
-at: eight steps from introduction through install, index, a with-and-without
+at: six steps from picking the repository through install, index, a with-and-without
 run of one task of theirs, the personal instruction line and a prompt to
 judge usefulness later.
 
