@@ -1604,6 +1604,17 @@ pub fn label_square(s: &Square) -> String {
                                capture_output=True, text=True, env=env)
             assert 'shapes.geo.square' in r.stdout and 'called from src/lib.rs' in r.stdout, \
                 r.stdout + r.stderr
+            # a refresh does not run rust-analyzer again: the edited file comes from source
+            # parsing, and what the other files call in it is kept
+            rc, out, err = run('refresh')
+            assert rc == 0 and 'edited since rust-analyzer last ran' in err, err[-1500:]
+            rc, out, err = run('usages', 'geo::square', 'none')
+            assert '[stale graph]' not in out and 'src/geo.rs was edited after' in out, out + err
+            assert 'shapes.Circle.area' in out and 'shapes.Square.area' in out, out
+            rc, out, err = run('index', '--no-git')         # and index runs it again
+            assert rc == 0 and 'rust-analyzer scip' in err, err[-1500:]
+            rc, out, err = run('usages', 'geo::square', 'none')
+            assert '[source only] src/geo.rs' not in out and 'shapes.Circle.area' in out, out
         finally:
             run('stop')
 

@@ -467,7 +467,9 @@ ASSIGN_AFTER = re.compile(r'\s*(?:=(?!=)|[-+*/%&|^]=|<<=|>>=)')
 
 # ---------------------------------------------------------------- build
 class Rust:
-    def __init__(self, ex, scip_paths):
+    def __init__(self, ex, scip_paths, edited=()):
+        self.edited = set(edited)       # .rs files changed since rust-analyzer ran
+        self.stale = {}                 # symbol declared in one of them -> (kind, fqn)
         self.ex = ex
         self.scip_paths = scip_paths
         self.types = {}         # id -> row dict
@@ -544,6 +546,9 @@ class Rust:
                     continue        # a dependency's or generated file outside the repository
                 if path in self.covered:
                     continue        # read for an earlier workspace already (a path dependency)
+                if path in self.edited:
+                    self.stale_doc(path, b)
+                    continue
                 self.docs.append((path, b))
                 self.covered.add(path)
         # symbol information of every document first: a reference may come before its
@@ -1276,6 +1281,7 @@ class Rust:
                 if sym.startswith('local ') and ':' in sig:
                     ltype[sym] = sig.split(':', 1)[1].strip()
             by_end, local_defs, calls = {}, [], []
+            moved = set()
             for rng, sym, roles, enc in occ:
                 if not rng or rng[0] >= nlines or rng[2] >= nlines:
                     continue
@@ -1285,6 +1291,11 @@ class Rust:
                         local_defs.append((a, z, sym, rng[0]))
                     continue
                 by_end[z] = (a, sym)
+                if sym.startswith('local '):
+                    # used as a value (passed on, returned, stored): it moves away
+                    if code[z:z + 1] != '.' and not re.search(r'&\s*(?:mut\s+)?$',
+                                                              code[max(0, a - 6):a]):
+                        moved.add(sym)
                 if not sym.startswith('local ') and code[z:z + 1] in ('(', ':') \
                         and code[a - 1:a] == '.':
                     calls.append((a, z, sym, rng[0]))
@@ -1483,7 +1494,7 @@ class Rust:
                         t = self.type_node(rt, crate, ft) if rt else None
                     if isinstance(t, str):
                         convert(src, x, t, l0 + 1, 'into')
-                    elif x is not None and len(self.from_by_arg.get(x, ())) == 1:
+                    elif isinstance(x, str) and len(self.from_by_arg.get(x, ())) == 1:
                         self.edge('INVOKES', src, self.from_by_arg[x][0][1], l0 + 1,
                                   origin='compiler', implicit=True, strategy='into',
                                   confidence=0.6)
@@ -1515,7 +1526,7 @@ class Rust:
             if self.drop_of:
                 for da, dz, dsym, dl in local_defs:
                     lt = ltype.get(dsym)
-                    if not lt or lt.lstrip().startswith(('&', '*')):
+                    if not lt or lt.lstrip().startswith(('&', '*')) or dsym in moved:
                         continue
                     src = self.enclosing(path, (dl, da - starts[dl]))
                     if src is None or self.kind_of.get(src) != 'method':
@@ -1715,6 +1726,44 @@ class Rust:
                  'Field': ('field', K_FIELD), 'Variable': ('field', K_STATIC)}
     TRUSTED = ('qualified_suffix', 'import_map')
 
+    def stale_doc(self, path, b):
+        """A file edited since rust-analyzer ran. Its own document is not used, but what
+        the other files say about its symbols still holds for the ones that are still
+        there: remember them by name."""
+        occ, syms = document(b)
+        for sym, kind, name, sig, doc in syms:
+            if sym.startswith('local ') or not name:
+                continue
+            k = 'type' if kind in TYPE_KINDS else 'method' if kind in METHOD_KINDS \
+                else 'field' if kind in FIELD_KINDS else None
+            if k is None:
+                continue
+            s = self.sym(sym)
+            mod = self.module_fqn(s, path)
+            if s.impl is not None:
+                fq = '.'.join([mod, type_head(s.impl[0]), name])
+            else:
+                fq = '.'.join([mod] + s.chain)
+            self.stale[sym] = (k, fq, kind)
+
+    def adopt_stale(self):
+        """Symbols of edited files -> the nodes source parsing made for them."""
+        if not self.stale:
+            return
+        by = {}
+        for k, rows in (('type', self.types), ('method', self.methods), ('field', self.fields)):
+            for rid, row in rows.items():
+                if row.get('source_only') and row['path'] in self.edited:
+                    by.setdefault((k, row['fqn']), rid)
+        for sym, (k, fq, kind) in self.stale.items():
+            rid = by.get((k, fq))
+            if rid is not None:
+                self.node_of[sym] = rid
+                self.sym_kind[sym] = kind
+                self.stats['edited_file_symbols_kept'] += 1
+            else:
+                self.stats['edited_file_symbols_gone'] += 1
+
     def module_from_path(self, path):
         fi = self.ex.files.get(path)
         d = fi.artifact if fi is not None and fi.artifact is not None else ''
@@ -1838,11 +1887,12 @@ class Rust:
         self.resolve_impls()
         self.name_things()
         self.build_spans()
+        self.source_only()
+        self.adopt_stale()
         self.references()
         self.typed_pass()
         self.supertraits()
         self.macro_bodies()
-        self.source_only()
         for typ, d in self.edges.items():
             for (s, t), p in d.items():
                 ls = sorted(p.pop('_lines'))
@@ -1887,8 +1937,8 @@ class Rust:
         return self
 
 
-def build(ex, scip_paths):
-    r = Rust(ex, scip_paths).run()
+def build(ex, scip_paths, edited=()):
+    r = Rust(ex, scip_paths, edited).run()
     ex.rust = r
     # the indexer's own nodes of the covered files are replaced by these
     ex.rust_uncovered_files = r.source_only_files

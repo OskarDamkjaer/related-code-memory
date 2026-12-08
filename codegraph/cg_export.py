@@ -281,9 +281,10 @@ class Exporter:
     def __init__(self, db_path, repo, out_dir, with_git=True, max_changeset=50,
                  min_cochange=2, max_commits=0, bytecode_paths=None, bytecode_cache=None,
                  bytecode_libs=None,
-                 git_cache=None, rust_scip=None):
+                 git_cache=None, rust_scip=None, rust_edited=None):
         self.git_cache = git_cache
         self.rust_scip = rust_scip or []
+        self.rust_edited = set(rust_edited or [])
         self.rust = None
         self.bytecode_paths = bytecode_paths or []
         self.bytecode_cache = bytecode_cache
@@ -3167,7 +3168,7 @@ class Exporter:
         self.split_overloads()
         if self.rust_scip:
             import cg_rust
-            cg_rust.build(self, self.rust_scip)
+            cg_rust.build(self, self.rust_scip, self.rust_edited)
         # the same edge the other way round, so one path pattern can follow a call into
         # whatever implements the called method: -[:INVOKES|OVERRIDDEN_BY]->+
         for sub, sup, _ in list(self.rel_rows['OVERRIDES']):

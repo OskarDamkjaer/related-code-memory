@@ -276,10 +276,14 @@ def cargo_roots(repo):
     return roots
 
 
-def rust_scip(repo, base, timings, roots):
-    """Run `rust-analyzer scip` on each cargo workspace; -> the SCIP files written."""
+def rust_scip(repo, base, timings, roots, reuse=False):
+    """Run `rust-analyzer scip` on each cargo workspace; -> (the SCIP files written,
+    the .rs files edited since they were written). reuse: a refresh. rust-analyzer is
+    not run again over a workspace for a few edited files; those files are taken from
+    source parsing until the next `codegraph index`, as JVM files edited since the
+    build are."""
     if not roots:
-        return []
+        return [], []
     ra = os.environ.get('CODEGRAPH_RUST_ANALYZER') or shutil.which('rust-analyzer')
     if not ra:
         die('this repository has Rust code (Cargo.toml), and the graph takes Rust from '
@@ -289,7 +293,7 @@ def rust_scip(repo, base, timings, roots):
     out_dir = os.path.join(base, 'scip')
     # rust-analyzer reads the whole workspace every time. When no Rust source and no
     # manifest changed since the last run, its output is still right: use it again.
-    key = rust_state(repo, ra)
+    key, hashes, manifests = rust_state(repo, ra)
     key_file = os.path.join(out_dir, 'state.json')
     try:
         with open(key_file) as f:
@@ -300,7 +304,18 @@ def rust_scip(repo, base, timings, roots):
             all(os.path.exists(os.path.join(out_dir, x)) for x in old['files']):
         log('rust: no .rs or Cargo file changed since the last rust-analyzer run: using it again')
         timings['scip_s'] = 0.0
-        return [os.path.join(out_dir, x) for x in old['files']]
+        return [os.path.join(out_dir, x) for x in old['files']], []
+    if reuse and key and old.get('files') and old.get('manifests') == manifests \
+            and old.get('hashes') and \
+            all(os.path.exists(os.path.join(out_dir, x)) for x in old['files']):
+        oh = old['hashes']
+        edited = sorted(f for f, h in hashes.items() if oh.get(f) != h)
+        if len(edited) <= max(20, len(hashes) // 10):
+            log(f'rust: {len(edited)} .rs file(s) edited since rust-analyzer last ran: they '
+                'come from source parsing in this refresh; codegraph index runs '
+                'rust-analyzer again')
+            timings['scip_s'] = 0.0
+            return [os.path.join(out_dir, x) for x in old['files']], edited
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir)
     t = time.time()
@@ -326,40 +341,51 @@ def rust_scip(repo, base, timings, roots):
     timings['scip_s'] = round(time.time() - t, 1)
     if key and files:
         with open(key_file, 'w') as f:
-            json.dump({'key': key, 'files': [os.path.basename(x) for x in files]}, f)
-    return files
+            json.dump({'key': key, 'files': [os.path.basename(x) for x in files],
+                       'hashes': hashes, 'manifests': manifests}, f)
+    return files, []
 
 
 def rust_state(repo, ra):
-    """A hash of everything `rust-analyzer scip` reads from the repository: the tracked
-    and untracked .rs files, manifests and lock files, and the rust-analyzer version."""
+    """What `rust-analyzer scip` reads from the repository -> (a hash of all of it,
+    {.rs file: content hash}, a hash of the manifests, lock files, toolchain and the
+    rust-analyzer version). ('', {}, '') when git cannot say."""
     import hashlib
     pats = ['*.rs', 'Cargo.toml', '*/Cargo.toml', 'Cargo.lock', '*/Cargo.lock',
             'rust-toolchain.toml', 'rust-toolchain', '.cargo/config.toml']
-    h = hashlib.sha256()
+    files = {}
     try:
         v = subprocess.run([ra, '--version'], cwd=repo, capture_output=True, text=True,
                            timeout=60, env=ENV)
-        h.update(v.stdout.encode())
         r = subprocess.run(['git', 'ls-files', '-s', '--'] + pats, cwd=repo,
                            capture_output=True, text=True)
         if r.returncode != 0:
-            return ''
-        h.update(r.stdout.encode())
+            return '', {}, ''
+        for line in r.stdout.splitlines():
+            head, _, f = line.partition('\t')
+            if f:
+                files[f] = head.split()[1]
         r = subprocess.run(['git', 'ls-files', '-m', '-o', '-d', '--exclude-standard', '--']
                            + pats, cwd=repo, capture_output=True, text=True)
         for f in sorted(set(r.stdout.split('\n'))):
             if not f:
                 continue
-            h.update(f.encode())
             try:
                 with open(os.path.join(repo, f), 'rb') as fh:
-                    h.update(hashlib.sha256(fh.read()).digest())
+                    files[f] = 'w' + hashlib.sha256(fh.read()).hexdigest()
             except OSError:
-                h.update(b'gone')
+                files.pop(f, None)
     except (OSError, subprocess.TimeoutExpired):
-        return ''
-    return h.hexdigest()
+        return '', {}, ''
+    rs = {f: h for f, h in files.items() if f.endswith('.rs')}
+    m = hashlib.sha256(v.stdout.encode())
+    for f in sorted(files):
+        if not f.endswith('.rs'):
+            m.update(f'{f}\0{files[f]}\n'.encode())
+    h = hashlib.sha256(m.digest())
+    for f in sorted(rs):
+        h.update(f'{f}\0{rs[f]}\n'.encode())
+    return h.hexdigest(), rs, m.hexdigest()
 
 
 def jvm_sources(repo):
@@ -398,7 +424,11 @@ def coverage_lines(meta):
                    + '); their calls come from source parsing only')
     if out:
         out.append('For compiled edges: build, then codegraph refresh')
-    ru = meta.get('rust_uncovered_files') or []
+    red = set(meta.get('rust_edited_files') or [])
+    if red:
+        out.append(f'{len(red)} Rust file(s) were edited after rust-analyzer last ran; they '
+                   'come from source parsing only. codegraph index runs rust-analyzer again')
+    ru = [f for f in meta.get('rust_uncovered_files') or [] if f not in red]
     if ru:
         mods = sorted({f.split('/src/')[0] if '/src/' in f else os.path.dirname(f) for f in ru})
         out.append(f'{len(ru)} Rust file(s) are not in what rust-analyzer read (a cfg or '
@@ -555,6 +585,7 @@ def cmd_index(argv):
                              'found in the repository')
     sgroup.add_argument('--no-scip', action='store_true',
                         help='Rust: do not run rust-analyzer (no Rust code in the graph)')
+    ap.add_argument('--rust-reuse', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--libs', action='store_true',
                     help='library types: ask Maven or Gradle for the dependency classpath (Maven: '
                          '`mvn dependency:build-classpath`, writes target/codegraph.cp in each '
@@ -675,8 +706,9 @@ def cmd_index(argv):
     # cyclic collector rescans them again and again: on neo4j it cost about a third
     # of the export. Little of it forms cycles, so collect once afterwards instead.
     libs = build_libs(repo, p['base']) if a.libs and bc else {}
+    rust_edited = []
     if a.scip is None:
-        scip = rust_scip(repo, p['base'], timings, roots)
+        scip, rust_edited = rust_scip(repo, p['base'], timings, roots, reuse=a.rust_reuse)
     else:
         scip = [os.path.abspath(x) for x in a.scip]
         for x in scip:
@@ -689,7 +721,8 @@ def cmd_index(argv):
                             bytecode_paths=bc,
                             bytecode_cache=os.path.join(p['base'], 'bytecode-cache'),
                             git_cache=os.path.join(p['base'], 'git-log.cache'),
-                            bytecode_libs=libs, rust_scip=scip).run()
+                            bytecode_libs=libs, rust_scip=scip,
+                            rust_edited=rust_edited).run()
     gc.enable()
     timings['export_s'] = round(time.time() - t1, 1)
 
@@ -734,6 +767,7 @@ def cmd_index(argv):
             'export_stats': dict(ex.stats), 'git': not a.no_git,
             'rust_scip_inputs': len(scip),
             'rust_uncovered_files': getattr(ex, 'rust_uncovered_files', []),
+            'rust_edited_files': rust_edited,
             'bytecode_stale_files': getattr(ex, 'bytecode_stale_files', []),
             'bytecode_uncompiled_files': getattr(ex, 'bytecode_uncompiled_files', []),
             'source_accuracy': getattr(ex, 'source_accuracy', {}),
@@ -1067,7 +1101,9 @@ def cmd_refresh(argv):
         if not cg_stale.state(repo, meta)['stale']:
             log('graph is current')
             return
-    cmd_index(refresh_argv(repo, meta))
+    # like a JVM refresh, which does not build: rust-analyzer is not run again for a
+    # few edited files
+    cmd_index(refresh_argv(repo, meta) + ['--rust-reuse'])
 
 
 # ---------------------------------------------------------------------- rules

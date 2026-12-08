@@ -76,6 +76,14 @@ def source_only_note(meta, mentioned):
     if not mentioned:
         return ''
     rust = [f for f in mentioned if f.endswith('.rs')]
+    edited = [f for f in rust if f in set(meta.get('rust_edited_files') or [])]
+    if edited:
+        note = ('[source only] ' + ', '.join(edited[:12]) + ' was edited after '
+                'rust-analyzer last ran, so its declarations and the calls written in it '
+                'come from source parsing only: verify them the way you normally would. '
+                '`codegraph index` runs rust-analyzer again.')
+        rest = [f for f in mentioned if f not in edited]
+        return note + ('\n\n' + source_only_note(meta, rest) if rest else '')
     if rust:
         note = ('[source only] ' + ', '.join(rust[:12]) + ' is not in what rust-analyzer '
                 'read at index time (code behind a cfg or feature that is off, another '
