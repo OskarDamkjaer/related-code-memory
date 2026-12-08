@@ -9,6 +9,8 @@ Arms:
   cli-line    `codegraph` on PATH, no MCP server, and the same line naming the command
   mcp-block   MCP server, and the "Code graph" section `codegraph install` writes
   cli-block   `codegraph` on PATH, and the section `codegraph install --cli` writes
+  mcp-when    MCP server, and one sentence: before changing a signature, call `usages`
+  cli-when    `codegraph` on PATH, and that sentence with `codegraph usages Type.member`
 
 The instruction goes in with --append-system-prompt (a nested `claude -p` does not load
 the checkout's CLAUDE.md, FINDINGS "Trial: prefer codegraph").
@@ -56,12 +58,21 @@ TASKS = {
 LINE_MCP = 'Prefer using codegraph over grep, awk, etc for code exploration.'
 LINE_CLI = ('Prefer using the `codegraph` shell command over grep, awk, etc for code '
             'exploration (`codegraph help`).')
+# one sentence that names the moment and the command
+WHEN_MCP = ('Before changing a signature, or when you need the callers of something, call the '
+            'codegraph `usages` tool instead of grep. It returns every call site with file, '
+            'line and source.')
+WHEN_CLI = ('Before changing a signature, or when you need the callers of something, run '
+            '`codegraph usages Type.member` in the shell instead of grep. It returns every '
+            'call site with file, line and source.')
 ARMS = {
     'baseline': (False, False, None),
     'mcp-line': (True, False, LINE_MCP),
     'cli-line': (False, True, LINE_CLI),
     'mcp-block': (True, False, cli.STEER),
     'cli-block': (False, True, cli.STEER_CLI),
+    'mcp-when': (True, False, WHEN_MCP),
+    'cli-when': (False, True, WHEN_CLI),
 }
 
 
@@ -170,7 +181,7 @@ def main():
     ap.add_argument('repo')
     ap.add_argument('out')
     ap.add_argument('--runs', type=int, default=2)
-    ap.add_argument('--arms', default=','.join(ARMS))
+    ap.add_argument('--arms', default=','.join(list(ARMS)[:5]))
     ap.add_argument('--tasks', default=','.join(TASKS))
     ap.add_argument('--model', default='sonnet')
     a = ap.parse_args()
