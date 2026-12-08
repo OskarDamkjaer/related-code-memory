@@ -2,8 +2,8 @@
 
 > **Status: an idea-stage prototype.** One person has used it. It is not a
 > product, has no releases and no support, and installs by building from
-> source. It is tested on a handful of open-source Java repositories on
-> Linux. Expect rough edges, and expect things to change or stop. If you
+> source. It is tested on a handful of open-source Java, Kotlin and Scala
+> repositories on Linux. Expect rough edges, and expect things to change or stop. If you
 > try it, treat its answers as a strong hint and check what matters.
 
 codegraph turns a JVM repository (Java, with Kotlin and Scala as far as
@@ -35,8 +35,9 @@ affects, what changes together.
   next to a grep.
 - **Partly covered:** dependency injection and reflection, where the code
   names the class or member in an annotation or as a constant; what it
-  half-names is listed as a guess. Maven is
-  the tested build tool; Gradle and sbt are much less so.
+  half-names is listed as a guess. Maven is the tested build tool; Gradle
+  and sbt are much less so. Released jars of the checked-out tag work as
+  class files without a build.
 
 Where it stands and what was learned: [docs/OVERVIEW.md](docs/OVERVIEW.md).
 Every measurement, with date and number of runs:
@@ -103,8 +104,8 @@ Shell commands, run inside the repository:
 | `codegraph usages SYMBOL [line\|statement\|block\|method]` | callers / implementors / dependents / readers+writers of a symbol; the declaration and each call site with its source |
 | `codegraph find NAME` | locate a type/method/field by name, `Type.member`, fqn or free text |
 | `codegraph hierarchy TYPE` | all supertypes and subtypes of a type |
-| `codegraph path FROM TO` | the shortest call chain from one method or type to another, following overrides |
-| `codegraph impact [SYMBOL]` | what the current diff reaches: changed members, callers, tests to run, modules |
+| `codegraph path FROM TO` | the shortest call chain from one method or type to another, following overrides, also those in anonymous classes; an object handed to a library is an assumed step |
+| `codegraph impact [SYMBOL]` | what the current diff, or a symbol you name, reaches: changed members, callers, tests to run, modules |
 | `codegraph query ["MATCH ..."]` | any read-only Cypher statement; without one, the schema |
 | `codegraph refresh` | rebuild the graph after edits |
 | `codegraph help [COMMAND]` | the commands, or the options of one |

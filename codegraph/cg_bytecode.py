@@ -347,6 +347,17 @@ def split_ref(ref, this):
     return this, head, desc
 
 
+RE_DESC_PARAM = re.compile(r'\[*(?:[BCDFIJSZ]|L[^;]+;)')
+
+
+def erases_to(sub, sup):
+    """Whether descriptor `sub` is `sup` with some Object parameters made specific."""
+    a = RE_DESC_PARAM.findall(sub[1:sub.index(')')])
+    b = RE_DESC_PARAM.findall(sup[1:sup.index(')')])
+    return len(a) == len(b) and a != b and all(
+        x == y or (y == 'Ljava/lang/Object;' and x[0] in 'L[') for x, y in zip(a, b))
+
+
 @lru_cache(maxsize=1 << 20)
 def readable(desc, name):
     """(ILjava/lang/String;[J)V -> name(int, String, long[])"""
@@ -1324,6 +1335,10 @@ def merge(ex, classes):
         and N[nid][3].endswith(('.java', '.kt', '.scala')) and N[nid][3] not in have})
     st['bytecode_uncompiled_files'] = len(ex.bytecode_uncompiled_files)
     ext_types, ext_methods = {}, {}
+    anon_over = {}
+
+    def forwarder(ref, name):
+        return ref[1] == name + '$' or (ref[1] == name and ref[0].endswith('$DefaultImpls'))
 
     def unbuilt(n):
         """The source type of a class that has no class file here: a module that was not
@@ -1458,18 +1473,33 @@ def merge(ex, classes):
                         if m.get('line') and 'ACC_BRIDGE' not in m['flags']:
                             decl_lines[mn].setdefault(readable(m['desc'], ''), set()).add(m['line'])
         lang = lang_of(c)
-        if t is not None:
+        anon = t is None and (RE_ANON.search(n) or '$$anon' in n)
+        if t is not None or anon:
             # what each method overrides: the nearest supertype declaring the same
             # name and descriptor (bridge methods carry the erased descriptor)
             for name, ms in c['methods'].items():
-                if name in ('<init>', '<clinit>') or not supers[n]:
+                if name in ('<init>', '<clinit>') or not supers[n] or '$anonfun$' in name \
+                        or name.startswith('lambda$'):
                     continue
-                descs = {m['desc'] for m in ms if 'ACC_STATIC' not in m['flags']
-                         and 'ACC_PRIVATE' not in m['flags']}
+                own = [m for m in ms if 'ACC_STATIC' not in m['flags']
+                       and 'ACC_PRIVATE' not in m['flags']]
+                if anon:
+                    # not written there: a Scala class gets a forwarder to Trait.name$ for
+                    # every method of a trait it mixes in, a Kotlin one to DefaultImpls
+                    own = [m for m in own if 'ACC_BRIDGE' in m['flags'] or not (
+                        len(m['calls']) == 1 and forwarder(split_ref(m['calls'][0][0], n), name))]
+                    if all('ACC_BRIDGE' in m['flags'] for m in own):
+                        continue
+                descs = {m['desc'] for m in own}
                 if not descs:
                     continue
-                mine, op = find_member(n, name)
-                if op != 'INVOKES':
+                if anon:
+                    # an anonymous class is no node: its code is in the member it is
+                    # written in, and that member gets the edge
+                    mine, op = caller_node(n, name), 'INVOKES'
+                else:
+                    mine, op = find_member(n, name)
+                if op != 'INVOKES' or mine is None:
                     continue
                 seen, todo = {n}, list(supers[n])
                 while todo:
@@ -1477,12 +1507,47 @@ def merge(ex, classes):
                     if sc in seen:
                         continue
                     seen.add(sc)
-                    if any(x['desc'] in descs and 'ACC_STATIC' not in x['flags']
-                           and 'ACC_PRIVATE' not in x['flags']
-                           for x in classes[sc]['methods'].get(name, ())):
+                    theirs_ms = [x for x in classes[sc]['methods'].get(name, ())
+                                 if 'ACC_STATIC' not in x['flags']
+                                 and 'ACC_PRIVATE' not in x['flags']]
+                    hit = [x for x in theirs_ms if x['desc'] in descs]
+                    if not hit and lang in ('scala', 'kotlin'):
+                        # a trait that narrows a type parameter (`trait A extends
+                        # Foldable[EitherK]`) has foldLeft(EitherK, ..) against
+                        # foldLeft(Object, ..), and the bridge is in the classes that mix
+                        # it in, not here
+                        hit = [x for x in theirs_ms if any(erases_to(d, x['desc']) for d in descs)]
+                        if len(hit) != 1:
+                            hit = []
+                        elif not anon:
+                            st['bytecode_overrides_by_erasure'] += 1
+                    if hit:
                         theirs, op2 = find_member(sc, name)
-                        if op2 == 'INVOKES':
-                            put('OVERRIDES', mine, theirs)
+                        if op2 == 'INVOKES' and theirs is not None and theirs != mine:
+                            if anon:
+                                ln = min((m['line'] for m in own if m.get('line')
+                                          and 'ACC_BRIDGE' not in m['flags']), default=0)
+                                k = (mine, theirs)
+                                q = anon_over.get(k)
+                                if q is None:
+                                    q = anon_over[k] = {'origin': 'bytecode', 'line': ln or None,
+                                                        '_odesc': readable(hit[0]['desc'], name)}
+                                    ex.rel_rows['OVERRIDES_IN_ANONYMOUS'].append((mine, theirs, q))
+                                    st['bytecode_overrides_in_anonymous'] += 1
+                                if ln:
+                                    q.setdefault('_lines', set()).add(ln)
+                                    # the lines of the override, its lambdas included: which
+                                    # of the member's calls are made from it
+                                    body = [m for m in own if 'ACC_BRIDGE' not in m['flags']] + [
+                                        m for k2, ms2 in c['methods'].items() for m in ms2
+                                        if k2.startswith((f'$anonfun${name}$', f'lambda${name}$'))]
+                                    ls_ = [l for m in body for l in
+                                           [m.get('line')] + [x[1] for x in m['calls']]
+                                           + [x[2] for x in m['fields']] if l]
+                                    q.setdefault('_ranges', {})[ln] = max(
+                                        q.get('_ranges', {}).get(ln, 0), max(ls_))
+                            else:
+                                put('OVERRIDES', mine, theirs)
                         continue
                     todo += supers[sc]
         for name, ms in c['methods'].items():
@@ -1676,6 +1741,13 @@ def merge(ex, classes):
                 f = fields_of[dt].get(name)
                 if f is not None:
                     constants.add(f)
+    for q in anon_over.values():
+        ls = sorted(q.pop('_lines', ()))
+        if ls:
+            q['lines'] = ls[:200]
+        rg = q.pop('_ranges', None)
+        if rg:
+            q['ranges'] = [x for a_ in sorted(rg)[:200] for x in (min(a_, rg[a_]), rg[a_])]
     dropped = set()
     wrong_supers = set()
     dropped_access = set()

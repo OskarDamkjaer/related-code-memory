@@ -35,7 +35,8 @@ What the class files give, read with `javap`:
   so a call edge points at the overload the compiler bound it to.
   `INVOKES.receiver` is the static type it is called on.
 - **Lambdas and anonymous classes.** Their calls belong to the enclosing
-  method.
+  method, or to the type or field for one written outside a method. They
+  are not nodes.
 
 A source file that is newer than its class files, or has none, keeps its
 edges from source parsing. `index` and `status` count those files, and
@@ -110,6 +111,7 @@ CLAUDE.md, and the `codegraph` entry in `.mcp.json` if there is one.
 (:Artifact)-[:CONTAINS]->(:File {path})-[:DECLARES]->(:Type:Class|Interface|Enum)-[:DECLARES]->(:Method|:Field)
 (:Package)-[:CONTAINS]->(:Type)
 (:Type)-[:EXTENDS|IMPLEMENTS]->(:Type)        (:Method)-[:OVERRIDES|OVERRIDDEN_BY]->(:Method)
+(:Method|:Field|:Type)-[:OVERRIDES_IN_ANONYMOUS {line, ranges}]->(:Method)   (an anonymous class written there overrides it)
 (:Method)-[:INVOKES {line, confidence}]->(:Method)   (:Method)-[:CREATES|USES]->(:Type)
 (:Method)-[:READS|WRITES]->(:Field)           (:File)-[:IMPORTS]->(:Type)
 (:Method)-[:REFERENCES]->(:Method)            (a method reference such as Foo::bar, no call)
@@ -168,7 +170,21 @@ Naming a symbol:
 `hierarchy`, and `usages` on a type, list anonymous subclasses where they
 are created (`new T() { }`, `object : T`, `new C with T`). They are not
 nodes; the list comes from the class files (`CREATES` with
-`strategy: 'anonymous'`).
+`strategy: 'anonymous'`). A method that an anonymous class overrides has
+an `OVERRIDES_IN_ANONYMOUS` edge from the member the class is written in;
+`usages` on the method lists those places after the named overriders, and
+`path` steps from a call to the method into that member. Where the member
+is a type or a field, it goes on with the calls on the lines of the
+override only.
+
+`path` follows calls and overrides. When they give no chain it tries once
+more with hand-offs: a method creates an object of a class that extends a
+library type, and that class has a method nothing in the repository calls
+(`Runnable.run` given to an executor, a listener). Such a step is an
+assumption and the answer says so. A lambda needs none of this where it is
+written, since its code belongs to the enclosing method; a chain that
+starts inside a framework and ends in a lambda registered with it is still
+not found.
 
 An argument a tool does not have is named in an `[ignored]` line, and an
 empty `cypher` answer names relationship types that do not exist.
@@ -321,7 +337,10 @@ All optional.
 
 - Tested on Java with Maven. Gradle builds work, including `--libs` and
   `build/generated`, but that is checked on a small fixture only. Kotlin
-  and Scala rely on class files.
+  and Scala rely on class files; they were tried on libraries with their
+  released jars, not from a Gradle or sbt build of their own.
+- Anonymous subclasses, what they override, and the hand-off step in
+  `path` come from class files only.
 - Overloads of one method share `fqn`; `params` and `sig` tell them
   apart, and tools take `Type.name(int, String)`, with or without type
   arguments. A call the compiler does not have, from code without class
