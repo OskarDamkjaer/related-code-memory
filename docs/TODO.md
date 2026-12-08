@@ -71,9 +71,11 @@ Beliefs, strongest first:
    answered per declaration, one run of four asked again for the right
    one; before, none did.
 5. The agent edits with `sed` and `perl` patterns over files, written on
-   receiver names. A list of call sites is not what that habit needs; 2
-   runs of 28 edited by the line numbers of the answer. Guess, not tested:
-   the answer would be used more if it were shaped for that edit.
+   receiver names; a few runs edit by the line numbers of the answer (5
+   of 40, all on `build`). Printing the source lines as `grep -n` does, so
+   that the answer pipes, changed nothing and costs source under `block`
+   and `method` (FINDINGS, "Source lines shaped like `grep -n` output").
+   So the shape of the lines is not what holds it back, on these tasks.
 6. Agents cut the answer (`| head -50`, 4 of 8 runs on the long one). What
    matters has to be in the first lines.
 7. Not known: which source the agent follows when the graph and the grep
@@ -92,9 +94,6 @@ Next steps, in this order:
   list and a grep for callers is not needed. Only to see whether an
   instruction moves the opening command; the sentence is false on a
   source-only graph, so it is not one to ship as it is.
-- Belief 5: a `usages` output of bare `file:line` rows that pipes into
-  `sed` or `xargs` (`context: none` is close), named in the instruction.
-  Count the runs that edit by line.
 - "Tested by" lists the same tests for every overload of a name, also for
   one without callers (seen on `cli.Util.isEmpty(Object[])`), and it comes
   before the callers. In a cut answer that is what the agent reads first.

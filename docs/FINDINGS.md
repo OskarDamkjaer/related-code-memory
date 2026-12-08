@@ -1449,6 +1449,32 @@ What changed and what did not:
 - All 12 compiled. Wall time is not compared: the first batch ran five
   arms at once, this one two.
 
+Source lines shaped like `grep -n` output, tried and not adopted (same
+day). The thought: the agent edits with patterns over files and pipes
+everything, and a call site printed as `   371 | code` under a header that
+holds the path cannot be piped, where `path:371:code` can. With
+`CODEGRAPH_LINES=grep` the answer prints call lines as `path:line:text`
+and context lines as `path-line-text`. An arm `cli-grep` (the `when`
+sentence plus "Its source lines are `path:line:text`, as from `grep -n`")
+against `cli-when`, three tasks, two runs per cell
+(`results/cli-trial/grep-lines/`):
+
+- No run piped the answer into anything, in either arm. The opening
+  command, the greps and the edits look the same. Editing by the line
+  numbers of the answer happened in 2 of 2 `build` runs with the grep
+  lines and in 1 of 2 without; on the other tasks in neither.
+- Turns 3 to 4 against 3 to 6, cost the same. All 12 compiled.
+- The cost, measured on `usages Options.getOption` (37 callers): with
+  `line` or `statement` the answer is 18,200 characters against 15,400.
+  With `block` 21 callers lose their source to the size limit against 3,
+  with `method` 25 against 13, because the path is on every line.
+- A pipe through `grep` would also drop the caller lines, which carry the
+  certainty (`compiled`, `name-match`).
+
+So nothing gained on these tasks and a real cost for the wider contexts.
+The option stays in the code, off, for the tasks where the graph and grep
+disagree.
+
 Also measured while building it: a command against the running server
 answers in about 0.1 s on this graph (`usages` median 98 ms in `codegraph
 stats`), and starting the server takes 0.1 s here, so the `[cold start]`
