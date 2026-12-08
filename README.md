@@ -75,15 +75,17 @@ mkdir -p ~/.local/bin && ln -sf "$PWD/codegraph/codegraph" ~/.local/bin/codegrap
 **Index and connect**, in the repository you want a graph of:
 
 ```bash
-codegraph index --build "mvn -q -DskipTests test-compile"
+mvn -q -DskipTests test-compile   # your own build; codegraph never runs it
+codegraph index
 ```
 
 ```bash
 codegraph install
 ```
 
-`index --build CMD` runs your build, then indexes; later refreshes build
-first too. `install` writes a "Code graph" section into CLAUDE.md that
+`index` reads the class files your build left and stops, naming a build
+command, when there are none. After later edits: build, then
+`codegraph refresh`. `install` writes a "Code graph" section into CLAUDE.md that
 tells the agent which `codegraph` command to run when. Any agent with a
 shell can use it; nothing has to be restarted. The graph is in
 `.codegraph/`, which ignores itself in git.

@@ -185,15 +185,18 @@ their profile yourself.
 
 ## Step 4/8: Build and index
 
-In their repository, with the build command from step 2:
+In their repository, run the build command from step 2 yourself, then index:
 
 ```bash
-codegraph index --build "<build command>"
+<build command>
+codegraph index
 ```
 
-This builds, then indexes. Run it in the background and tell them what to
-expect: their build, then seconds of indexing for a small repository and
-minutes for a very large one. Report the time it took. `--build` is remembered, so every later refresh builds first.
+`codegraph` does not run the build: it reads the class files the build left
+and stops when there are none. Run both in the background and tell them what
+to expect: their build, then seconds of indexing for a small repository and
+minutes for a very large one. Report the time it took. After later edits the
+order is the same: build, then `codegraph refresh`.
 
 If the build fails, show the end of the output and ask. Do not fall back to
 `--no-bytecode` without asking: that graph is close to complete for Java
