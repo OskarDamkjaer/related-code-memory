@@ -586,7 +586,10 @@ class SharedRelate:
                 so.bind(('127.0.0.1', 0))
                 port = so.getsockname()[1]
             stamp = self._stamp()
-            log = open(os.path.join(self.p['base'], 'server.log'), 'w')
+            log_path = os.path.join(self.p['base'], 'server.log')
+            # relate prints its auth token at startup: keep the log to the owner
+            log = os.fdopen(os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w')
+            os.chmod(log_path, 0o600)            # a log from before this had 0644
             proc = subprocess.Popen(
                 [self.bin, 'serve', '-d', self.p['graph'], '--read-only', '--host', '127.0.0.1',
                  '--http', str(port), '--query-timeout-secs', '60'],

@@ -242,32 +242,26 @@
   "by_email": [
    {
     "author": "Mattias Finn\u00e9",
-    "email": "mattias@neotechnology.com",
     "commits": 63
    },
    {
     "author": "Anton Persson",
-    "email": "anton.persson@neotechnology.com",
     "commits": 58
    },
    {
     "author": "Anton Klaren",
-    "email": "anton.klaren@neotechnology.com",
     "commits": 14
    },
    {
     "author": "MishaDemianenko",
-    "email": "mikhaylo.demianenko@neotechnology.com",
     "commits": 13
    },
    {
     "author": "Sergey Zaporozhtsev",
-    "email": "sergey.zaporozhtsev@neotechnology.com",
     "commits": 10
    },
    {
     "author": "Emma Holmberg Ohlsson",
-    "email": "emma.holmberg.ohlsson@neo4j.com",
     "commits": 10
    }
   ]

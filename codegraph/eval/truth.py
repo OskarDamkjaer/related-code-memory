@@ -239,7 +239,7 @@ def main():
         'files': files,
         'by_name': [{'author': a, 'commits': len(c)} for a, c in
                     sorted(by_name.items(), key=lambda kv: -len(kv[1]))[:6]],
-        'by_email': [{'author': names[a], 'email': a, 'commits': len(c)} for a, c in
+        'by_email': [{'author': names[a], 'commits': len(c)} for a, c in
                      sorted(by_email.items(), key=lambda kv: -len(kv[1]))[:6]]}
 
     # Q6
