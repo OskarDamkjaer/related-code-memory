@@ -953,8 +953,11 @@ codegraph find Name [line|**statement**|block|method] [--output **table**|grep]
 codegraph hierarchy Type                # all supertypes and subtypes
 codegraph path Type.from Type.to        # a chain of calls from one to the other
 codegraph query                         # prints the schema
-codegraph query "MATCH (:Method {fqn:'pkg.Type.method'})-[:INVOKES|OVERRIDDEN_BY*1..3]->(m)-[r:INVOKES]->(c:Method) WHERE c.name STARTS WITH 'close' RETURN m.fqn, c.fqn, r.receiver, r.line"
-                                        # what a method reaches within 3 calls, through overrides
+codegraph query "MATCH (m:Method)-[:INVOKES]->(:Method {name:'lock'}) WHERE NOT (m)-[:INVOKES]->(:Method {name:'unlock'}) RETURN m.fqn, m.path, m.startLine"
+                                        # methods that lock but never unlock: two greps and a diff, as one question
+
+Answers say when the graph may be out of date: [stale graph] names the files edited since
+indexing; read those yourself.
 
 codegraph --help for all commands and options.
 """
