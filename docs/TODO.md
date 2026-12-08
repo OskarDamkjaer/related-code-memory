@@ -393,17 +393,19 @@ direct calls the compiler emits. Open, in the order it would matter:
   cheaper on closures since `impact --all`. First step: a change where
   the callers are not found by name, such as changing what
   `From<io::Error> for Error` does for one call path, scored by the tests.
+  A harder change task was set up and not run (session limit): add a
+  parameter to `Vfs::open`, which shares its name with `File::open`,
+  `Database::open` and about 50 other `open` functions, scored by
+  `cargo check --workspace --all-targets`, two runs per arm.
 - **A variable-length match over `INVOKES` does not finish on Relate.**
   `MATCH (c)-[:INVOKES*1..15]->(t)` ran for minutes; agents reach for it.
   First step: see whether Relate has a reachability form that does not
   enumerate paths, and put it in the `query` tool's description.
-- **The LLVM IR step is manual.** `index` reads `.ll` files when a build
-  wrote them but does not ask for the build. One `cargo build` with
-  `RUSTFLAGS` covers a workspace (2 min 15 s and 20 GB on Relate, FINDINGS,
-  "Rust: the build's calls merged into the graph"). First step: have
-  setup offer that command the way it offers a build command for JVM
-  code, with its own target directory so the normal build is not
-  invalidated.
+- **The LLVM IR step is opt-in.** `index --rust-build` runs the build
+  (checked on the unit-test fixture only; 2 min 15 s and 20 GB on Relate
+  when run by hand, FINDINGS, "Rust: the build's calls merged into the
+  graph"). First step: run `--rust-build` on Relate and ripgrep and
+  decide whether it should be the default when cargo is there.
 - **Edges to one of several functions of the same name.** The merge adds
   an edge to the first node of a fqn; 33 pairs on Relate went to the wrong
   cfg variant or impl. First step: pick by the impl's trait and type text,

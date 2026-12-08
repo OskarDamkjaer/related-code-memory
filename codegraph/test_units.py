@@ -1639,6 +1639,15 @@ pub fn label_square(s: &Square) -> String {
                 assert es['rust_ir_confirmed_INVOKES'] > 5, es
                 rc, out, err = run('index', '--no-git', '--no-rust-ir')
                 assert rc == 0 and 'LLVM IR' not in err, err[-1500:]
+                # index can run the build itself, into .codegraph/rust-ir
+                shutil.rmtree(os.path.join(d, 'target'))
+                rc, out, err = run('index', '--no-git')
+                assert rc == 0 and 'run `codegraph index --rust-build`' in err, err[-1500:]
+                rc, out, err = run('index', '--no-git', '--rust-build')
+                assert rc == 0 and "the compiler's calls (LLVM IR, 1 files)" in err, err[-1500:]
+                assert os.path.isdir(os.path.join(d, '.codegraph', 'rust-ir', '0'))
+                rc, out, err = run('index', '--no-git')         # and it is used again
+                assert rc == 0 and "the compiler's calls (LLVM IR, 1 files)" in err, err[-1500:]
             else:
                 print('  (no LLVM IR step: cargo rustc failed or c++filt is missing)', b.stderr[-1500:])
         finally:

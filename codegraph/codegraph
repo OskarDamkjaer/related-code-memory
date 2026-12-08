@@ -281,7 +281,32 @@ def cargo_roots(repo):
     return roots
 
 
-def rust_ir_files(repo, given, roots):
+def rust_build(repo, base, roots, timings):
+    """A debug build of each cargo workspace that writes LLVM IR, into .codegraph/rust-ir
+    (its own target directory: other flags than the normal build, which would otherwise
+    be rebuilt both ways)."""
+    if not shutil.which('cargo'):
+        die('--rust-build: cargo was not found')
+    t0 = time.time()
+    for i, r in enumerate(roots):
+        tgt = os.path.join(base, 'rust-ir', str(i))
+        env = dict(os.environ, CARGO_TARGET_DIR=tgt,
+                   RUSTFLAGS='--emit=llvm-ir -C symbol-mangling-version=v0')
+        log(f'rust: cargo build with LLVM IR output in {r or "."} ...')
+        cmd = ['cargo', 'build']
+        if os.path.exists(os.path.join(repo, r, 'Cargo.toml')):
+            with open(os.path.join(repo, r, 'Cargo.toml'), errors='replace') as f:
+                if '[workspace]' in f.read():
+                    cmd.append('--workspace')
+        b = subprocess.run(cmd, cwd=os.path.join(repo, r), env=env, capture_output=True,
+                           text=True)
+        if b.returncode != 0:
+            log(f'rust: the build in {r or "."} failed; what it wrote before is still used. '
+                'Its last lines:\n' + '\n'.join(b.stderr.strip().split('\n')[-8:]))
+    timings['rust_build_s'] = round(time.time() - t0, 1)
+
+
+def rust_ir_files(repo, given, roots, base=None):
     """The .ll files to merge: those given (files, or directories searched two levels
     deep), else target/debug/deps/*.ll of each cargo workspace. One file per crate: of
     several builds of one crate the newest."""
@@ -303,6 +328,8 @@ def rust_ir_files(repo, given, roots):
     else:
         for r in (roots if roots is not None else cargo_roots(repo)):
             found += glob.glob(os.path.join(repo, r, 'target', 'debug', 'deps', '*.ll'))
+        if base:                # what an earlier --rust-build wrote
+            found += glob.glob(os.path.join(base, 'rust-ir', '*', 'debug', 'deps', '*.ll'))
     if found and not shutil.which('c++filt'):
         log('rust: LLVM IR found, but c++filt (binutils) is needed to read its symbol names: '
             'not merged')
@@ -632,6 +659,11 @@ def cmd_index(argv):
                              '-C symbol-mangling-version=v0`. The calls in them confirm and '
                              'complete the graph\'s. Default: .ll files found in '
                              'target/debug/deps of each cargo workspace')
+    igroup.add_argument('--rust-build', action='store_true',
+                        help='Rust: build each cargo workspace now with LLVM IR output (cargo '
+                             'build, debug profile, into .codegraph/rust-ir so the normal '
+                             'target directory is left alone) and take the compiler\'s calls '
+                             'from it. Later runs of index and refresh use that output again')
     igroup.add_argument('--no-rust-ir', action='store_true',
                         help='Rust: do not read LLVM IR, even if it is there')
     ap.add_argument('--libs', action='store_true',
@@ -762,7 +794,14 @@ def cmd_index(argv):
         for x in scip:
             if not os.path.isfile(x):
                 die(f'--scip: no such file: {x}')
-    rust_ir = rust_ir_files(repo, a.rust_ir, roots) if scip and not a.no_rust_ir else []
+    if a.rust_build and scip:
+        rust_build(repo, p['base'], roots if roots is not None else cargo_roots(repo), timings)
+    rust_ir = rust_ir_files(repo, a.rust_ir, roots, p['base']) \
+        if scip and not a.no_rust_ir else []
+    if scip and not rust_ir and not a.no_rust_ir:
+        log('rust: no build output (LLVM IR) found: calls are rust-analyzer\'s. For the '
+            'compiler\'s own calls as well, run `codegraph index --rust-build` (a debug '
+            'build of each workspace)')
     import gc
     gc.disable()
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,

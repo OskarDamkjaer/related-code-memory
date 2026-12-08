@@ -140,6 +140,7 @@ way it reads class files for JVM code:
 ```bash
 RUSTFLAGS="--emit=llvm-ir -C symbol-mangling-version=v0" cargo build    # the whole workspace
 cargo rustc -p CRATE --lib -- --emit=llvm-ir -C symbol-mangling-version=v0   # or one crate
+codegraph index --rust-build        # or let index run that build, into .codegraph/rust-ir
 codegraph index                     # finds target/debug/deps/*.ll of each workspace
 codegraph index --rust-ir DIR...    # or name the .ll files or their directories
 codegraph index --no-rust-ir        # leave them out
@@ -155,7 +156,10 @@ trait object is not a direct call in the IR, and rust-analyzer reads code
 under features the build may not have on. It covers the crates that were
 built that way and nothing else; a `.rs` file newer than the IR, or edited
 since rust-analyzer ran, is left as it is. It needs `c++filt`. Unlike class
-files it is optional, and `index` does not ask for it.
+files it is optional; without it `index` says so and names `--rust-build`.
+That flag runs `cargo build` with the flags above into its own target
+directory under `.codegraph/rust-ir`, so the normal build is left alone,
+and later runs of `index` and `refresh` use its output again.
 
 `INVOKES.receiver` is the type a method is called on: the type of the impl,
 and for a trait's own (default) method the type of the receiver expression

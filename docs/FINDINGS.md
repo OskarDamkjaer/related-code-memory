@@ -3926,7 +3926,9 @@ comparison: scala-parser-combinators at tag v2.4.0 with the released
 `scala-parser-combinators_2.13-2.4.0.jar` (53 Scala files, one run). The
 index's line for the source graph against the compiler: calls 48% found
 and 71% confirmed, supertypes 69% found, reads 55% found. That agrees
-with "about half" from the larger repositories ("Kotlin and Scala"). Rust
+with "about half" from the larger repositories ("Kotlin and Scala"). A
+second small one, scopt 4.1.0 against `scopt_2.13-4.1.0.jar` (29 Scala
+files, one run): calls 71% found and 86% confirmed, supertypes 95% found. Rust
 without a build has 96 to 97% of the compiler's calls, so Rust from
 rust-analyzer alone is well above Scala from source, and with a build
 both take the compiler's calls.
