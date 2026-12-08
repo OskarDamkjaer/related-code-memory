@@ -1008,6 +1008,16 @@ def test_usages_context():
         assert 'System.out' not in out, out                          # the if body is not shown
         out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'none'})
         assert 'p.A.A | A.java:11,16,22 |' in out and 'Util.isEmpty(' not in out, out
+        # lines: grep prints each line as `grep -n -C` would, and only for that call
+        out = tools.usages({'symbol': 'p.Util.isEmpty', 'lines': 'grep'})
+        for want in ('p.A.A  [compiled]\n',
+                     'A.java:11:        if (Util.isEmpty("a") && Util.isEmpty("b")) {',
+                     'A.java-15-                boolean e = Util',
+                     'A.java:16:                        .isEmpty('):
+            assert want in out, (want, out)
+        assert ' | ' not in out.split('Callers')[1].split('\n', 1)[1], out
+        assert '    11 |' in tools.usages({'symbol': 'p.Util.isEmpty'})
+        assert 'not one of numbered, grep' in tools.usages({'symbol': 'p.Util.isEmpty', 'lines': 'x'})
         out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 'line'})
         assert '    16 |                         .isEmpty(' in out and 'boolean e' not in out, out
         out = tools.usages({'symbol': 'p.Util.isEmpty', 'context': 1})

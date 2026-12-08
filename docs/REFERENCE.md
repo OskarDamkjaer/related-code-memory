@@ -245,6 +245,23 @@ from its answer. The `context` parameter says how much:
 | `method` | the enclosing method or constructor. A call in a field initializer has none: the block or statement is shown |
 | `none` | no source: a table of caller and `file:line` |
 
+`lines` (`--lines` on the command) sets how those source lines are
+printed:
+
+| `lines` | a call site looks like |
+| --- | --- |
+| `numbered` (default) | the caller with its file on one line, then `   371 \|     foo.bar(x);` under it; among several lines the call is marked `>` |
+| `grep` | the caller on one line, then `src/main/java/p/A.java:371:    foo.bar(x);`, as `grep -n` prints a match; lines around the call as `path-370-...`, as `grep -n -C` does |
+
+`grep` is for piping the answer into `grep`, `cut`, `sed` or `xargs`. It
+repeats the path on every line, so the answer is longer, and with `block`
+or `method` fewer callers fit with their source before the size limit. A
+pipe that keeps only the `path:line:` lines drops the caller lines, which
+carry the certainty (`compiled`, `name-match`). `CODEGRAPH_LINES=grep`
+makes it the default. It was tried on agents and changed nothing they
+did (FINDINGS, "Source lines shaped like `grep -n` output"), which is why
+`numbered` is the default.
+
 For a method the answer starts with its declaration under "Declared": the
 comment above it, its annotations and the signature to its end, so that a
 signature can be changed from the answer as well. Up to four overloads are
@@ -331,6 +348,7 @@ All optional.
 | `CODEGRAPH_JAVAP_THREADS` | `2` | parallel `javap` processes when reading class files |
 | `CODEGRAPH_HOOK_BUDGET_S` | `10` | seconds the post-edit hook (`install --hook`) may take before it names the files it did not check |
 | `CODEGRAPH_SHARED` | `1` | `0`: each MCP server keeps its own graph process instead of sharing one per repository, and each shell command opens the graph itself |
+| `CODEGRAPH_LINES` | `numbered` | `grep`: `usages` prints source lines as `grep -n` does unless `lines` says otherwise |
 | `CODEGRAPH_IDLE_MIN` | `15` | minutes without a call after which the shared graph process stops, when no MCP session is running |
 | `CODEGRAPH_TRACE_MS` | unset | `N`: the MCP server prints each graph statement that took N ms or more on stderr |
 

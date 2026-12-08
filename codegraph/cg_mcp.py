@@ -293,6 +293,14 @@ TOOLS = [
                                     'after. `block`: the enclosing { } block. `method`: the '
                                     'whole enclosing method. `none`: a table of file:line '
                                     'only.'},
+         'lines': {'type': 'string', 'enum': ['numbered', 'grep'],
+                   'description': 'How source lines are printed. `numbered` (default): the '
+                                  'file once per caller, then `  371 | code`, the call line '
+                                  'marked `>` among others. `grep`: every line as `grep -n` '
+                                  'prints it, `path:371:code` for a call and '
+                                  '`path-370-code` for a line around it, so the answer '
+                                  'pipes into grep, cut, sed and xargs. Longer: with '
+                                  '`block` and `method` fewer callers fit with their source.'},
          'suspected': {'type': 'boolean',
                        'description': 'Also list the wide guesses (a reflective lookup by name '
                                       'that fits more than 5 members). Default: counted only.'},
@@ -829,8 +837,10 @@ class Tools:
         self.auto = os.environ.get('CODEGRAPH_AUTO_REFRESH', 'commit').lower()
         self.cli = False     # answers go to a shell: name commands, not MCP tools
         # source lines as `grep -n` prints them (path:line:text, context lines path-line-text),
-        # so that an answer pipes into grep, cut, sed and xargs; trial, off by default
-        self.grep_lines = os.environ.get('CODEGRAPH_LINES', '').lower() == 'grep'
+        # so that an answer pipes into grep, cut, sed and xargs: `lines` of `usages`, and
+        # CODEGRAPH_LINES for the default
+        self.grep_default = os.environ.get('CODEGRAPH_LINES', '').lower() == 'grep'
+        self.grep_lines = self.grep_default
 
     # -- staleness
     def meta(self):
@@ -1689,6 +1699,10 @@ class Tools:
             mode = parse_context(a.get('context'))
         except ValueError as e:
             return str(e)
+        style = str(a.get('lines') or '').strip().lower()
+        if style not in ('', 'numbered', 'grep'):
+            return f'lines: {style!r} is not one of numbered, grep'
+        self.grep_lines = style == 'grep' if style else self.grep_default
         row, err = self.pick(sym, ('Type', 'Method', 'Field'))
         recv, inherited = (a.get('receiver') or '').strip(), ''
         if err and err.startswith('No symbol') and '.' in sym \
@@ -1869,8 +1883,10 @@ class Tools:
                 shown = [d for d in (self.declaration_source(p_, l_, budget)
                                      for p_, l_ in decls[:USAGES_CANDIDATES]) if d]
                 if shown:
+                    # with grep lines the place is on every line, and a heading that ends in
+                    # path:line: would pass for one of them in a pipe
                     out.append('\nDeclared' + (f' at {self.at(path, line)}' if len(shown) == 1
-                                               else '') + ':')
+                                               and not self.grep_lines else '') + ':')
                     out.append('\n\n'.join(shown))
 
         simple = fqn.rsplit('.', 1)[-1]

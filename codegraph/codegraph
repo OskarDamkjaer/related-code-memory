@@ -627,7 +627,7 @@ def cmd_query(argv):
 CLI_TOOLS = {   # command -> (tool, positional arguments, usage)
     'usages': ('usages', ['symbol', 'context'],
                'SYMBOL [statement|line|block|method|none|N] [--receiver TYPE] [--path DIR] '
-               '[--args N] [--no-tests] [--suspected] [--limit N]'),
+               '[--args N] [--no-tests] [--lines grep] [--suspected] [--limit N]'),
     'find': ('find', ['name'], 'NAME [--kind type|method|field] [--limit N]'),
     'hierarchy': ('hierarchy', ['type'], 'TYPE [--limit N]'),
     'path': ('path', ['from', 'to'], 'FROM TO [--max-depth N] [--include-tests]'),
