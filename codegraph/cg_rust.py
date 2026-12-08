@@ -467,7 +467,9 @@ ASSIGN_AFTER = re.compile(r'\s*(?:=(?!=)|[-+*/%&|^]=|<<=|>>=)')
 
 # ---------------------------------------------------------------- build
 class Rust:
-    def __init__(self, ex, scip_paths, edited=()):
+    def __init__(self, ex, scip_paths, edited=(), ir_paths=()):
+        self.ir_paths = list(ir_paths)
+        self.overrides = defaultdict(set)   # impl method -> trait methods
         self.edited = set(edited)       # .rs files changed since rust-analyzer ran
         self.stale = {}                 # symbol declared in one of them -> (kind, fqn)
         self.ex = ex
@@ -811,6 +813,7 @@ class Rust:
             tm = self.trait_method(tnode, row['name'])
             if tm:
                 ex.add_rel('OVERRIDES', nid, tm)
+                self.overrides[nid].add(tm)
                 self.stats['overrides'] += 1
 
     def parent_symbol(self, sym):
@@ -906,6 +909,7 @@ class Rust:
         tm = self.trait_method(t, s.name) if t else None
         if tm:
             self.ex.add_rel('OVERRIDES', nid, tm)
+            self.overrides[nid].add(tm)
         self.stats['derived_methods'] += 1
         return nid
 
@@ -1813,6 +1817,137 @@ class Rust:
                  'Field': ('field', K_FIELD), 'Variable': ('field', K_STATIC)}
     TRUSTED = ('qualified_suffix', 'import_map')
 
+    def ir_merge(self, ll_paths):
+        """The compiler's direct calls (LLVM IR of a build) over the graph's: a call both
+        have is marked confirmed, one only the compiler has is added. What class files are
+        to the JVM graph. Calls through `dyn` are not direct calls there and stay as they
+        are; functions of files edited since rust-analyzer ran are left alone."""
+        import cg_rust_ir
+        st = self.stats
+        calls, name = cg_rust_ir.read_ll(ll_paths)
+        if not calls:
+            log('rust: no functions with v0 symbol names in the LLVM IR given (build with '
+                '`-C symbol-mangling-version=v0`): nothing merged')
+            return
+
+        def key(row):
+            if row['name'] == 'from' and row['kind'] != K_MACRO:
+                types = sig_params(row['sig'])[0]
+                if types:
+                    return row['fqn'] + '(' + cg_rust_ir.head(types[0]) + ')'
+            return row['fqn']
+        known = defaultdict(list)
+        for nid, row in self.methods.items():
+            if row['kind'] != K_MACRO:
+                known[key(row)].append(nid)
+        # a binary named differently from its package (`rg` of ripgrep) has that name in
+        # the IR: map it to the crate most of its functions are found in
+        heads = defaultdict(list)
+        for sym in calls:
+            f = name[sym][0]
+            if f and '.' in f and f not in known:
+                heads[f.split('.', 1)[0]].append(f.split('.', 1)[1])
+        ren = {}
+        for h, rests in heads.items():
+            if h in self.crates:
+                continue
+            best = max(self.crates, key=lambda c: sum(1 for r in rests if c + '.' + r in known),
+                       default=None)
+            if best and sum(1 for r in rests if best + '.' + r in known) * 2 > len(rests):
+                ren[h] = best
+        if ren:
+            def rn(v):
+                f, tr = v
+                h = f.split('.', 1)[0] if f else ''
+                return (ren[h] + f[len(h):], tr) if h in ren else v
+            name = {k: rn(v) for k, v in name.items()}
+        inv, refs = self.edges['INVOKES'], self.edges['REFERENCES']
+        over = self.overrides
+        macro_calls = defaultdict(set)      # caller -> what the macros it uses call
+        macros = {n for n, row in self.methods.items() if row['kind'] == K_MACRO}
+        out = defaultdict(set)
+        for (s, t) in inv:
+            out[s].add(t)
+        for s, ts in out.items():
+            for mac in ts & macros:
+                for t in out.get(mac, ()):
+                    macro_calls[s].add(t)
+                    macro_calls[s] |= out.get(t, set()) if t in macros else set()
+        seen_callers = set()
+        ir_pairs = set()
+        # a file changed after the build: the build does not speak for it
+        built = min(os.path.getmtime(p) for p in ll_paths)
+        newer = {}
+
+        def fresh(path):
+            v = newer.get(path)
+            if v is None:
+                try:
+                    v = os.path.getmtime(os.path.join(self.ex.repo, path)) <= built
+                except OSError:
+                    v = False
+                newer[path] = v
+            return v
+        for c, callees in calls.items():
+            cf = name[c][0]
+            if not cf or cf not in known:
+                continue
+            cns = [n for n in known[cf] if self.methods[n]['path'] not in self.edited
+                   and fresh(self.methods[n]['path'])]
+            if not cns:
+                continue
+            seen_callers.update(cns)
+            done, todo = set(), [(t, 0) for t in callees]
+            while todo:
+                t, depth = todo.pop()
+                if t in done:
+                    continue
+                done.add(t)
+                tf, tr = name[t]
+                if tr == '{closure}':
+                    continue
+                if tf and tf in known:
+                    if tf == cf:
+                        continue
+                    tns = known[tf]
+                    hit = [(a, b) for a in cns for b in tns if (a, b) in inv]
+                    if not hit:
+                        hit = [(a, x) for a in cns for b in tns for x in over.get(b, ())
+                               if (a, x) in inv]
+                    for k in hit:
+                        ir_pairs.add(k)
+                        if not inv[k].get('confirmed'):
+                            inv[k]['confirmed'] = True
+                            st['ir_confirmed_INVOKES'] += 1
+                    if hit:
+                        continue
+                    if any((a, b) in refs for a in cns for b in tns):
+                        st['ir_passed_as_value'] += 1
+                    elif any(b in macro_calls.get(a, ()) for a in cns for b in tns):
+                        st['ir_confirmed_INVOKES_through_macro'] += 1
+                    else:
+                        e = self.edge('INVOKES', cns[0], tns[0], origin='compiler',
+                                      confidence=1.0, strategy='llvm_ir', confirmed=True,
+                                      through='a library generic' if depth else None)
+                        ir_pairs.add((cns[0], tns[0]))
+                        st['ir_added_INVOKES'] += 1
+                elif depth < 3 and t in calls:
+                    todo += [(x, depth + 1) for x in calls[t]]
+        for (s, t), e in inv.items():
+            if s in seen_callers and t in self.methods and t not in macros \
+                    and not e.get('confirmed'):
+                st['ir_unconfirmed_INVOKES'] += 1
+        st['ir_functions'] = len(seen_callers)
+        stale = sorted(p for p, ok in newer.items() if not ok)
+        self.ex.rust_ir_stale_files = stale
+        if stale:
+            log(f'rust: {len(stale)} .rs files are newer than the LLVM IR: their calls are '
+                'not checked against it (build again, then index)')
+        log(f'rust: the compiler\'s calls (LLVM IR, {len(ll_paths)} files) for '
+            f'{len(seen_callers)} functions: {st["ir_confirmed_INVOKES"]} calls confirmed, '
+            f'{st["ir_added_INVOKES"]} added, {st["ir_unconfirmed_INVOKES"]} not in it '
+            '(a call through a trait object, or code that build did not have on)')
+
     def stale_doc(self, path, b):
         """A file edited since rust-analyzer ran. Its own document is not used, but what
         the other files say about its symbols still holds for the ones that are still
@@ -1981,6 +2116,8 @@ class Rust:
         self.derived_bodies()
         self.supertraits()
         self.macro_bodies()
+        if self.ir_paths:
+            self.ir_merge(self.ir_paths)
         for typ, d in self.edges.items():
             for (s, t), p in d.items():
                 ls = sorted(p.pop('_lines'))
@@ -2025,8 +2162,8 @@ class Rust:
         return self
 
 
-def build(ex, scip_paths, edited=()):
-    r = Rust(ex, scip_paths, edited).run()
+def build(ex, scip_paths, edited=(), ir_paths=()):
+    r = Rust(ex, scip_paths, edited, ir_paths).run()
     ex.rust = r
     # the indexer's own nodes of the covered files are replaced by these
     ex.rust_uncovered_files = r.source_only_files

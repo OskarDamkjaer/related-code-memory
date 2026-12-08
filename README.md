@@ -26,7 +26,8 @@ affects, what changes together.
   class files the compiler wrote, so the graph is as right as the compiler
   for everything that was built. Without class files `index` stops. Rust
   needs no build: `index` runs rust-analyzer itself, which takes minutes
-  on a large workspace.
+  on a large workspace. Where a build has written LLVM IR, the compiler's
+  calls are taken from it as well.
 - **It is a snapshot.** Edits since indexing are not in it. Every answer
   says which of the files it used have changed (`[stale graph]`) or had no
   current class files (`[source only]`), so the agent knows where to check

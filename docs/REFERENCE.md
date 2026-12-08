@@ -133,6 +133,30 @@ in FINDINGS, "Rust: conversions, drops, receivers and a compiler view".
 Drops are the weakest: fields, temporaries and values inside collections
 are not found.
 
+The compiler's own calls, when there is a build. rust-analyzer is not the
+compiler. If the LLVM IR of a debug build is there, `index` reads it the
+way it reads class files for JVM code:
+
+```bash
+RUSTFLAGS="--emit=llvm-ir -C symbol-mangling-version=v0" cargo build    # the whole workspace
+cargo rustc -p CRATE --lib -- --emit=llvm-ir -C symbol-mangling-version=v0   # or one crate
+codegraph index                     # finds target/debug/deps/*.ll of each workspace
+codegraph index --rust-ir DIR...    # or name the .ll files or their directories
+codegraph index --no-rust-ir        # leave them out
+```
+
+Every function in the IR names the functions it calls directly. A call the
+graph already has gets `confirmed: true`; a call only the compiler has (a
+drop, a conversion, a derived method reached through a collection, a call
+made inside a library generic) is added with `strategy: 'llvm_ir'`, without
+a line. `index` prints how many were confirmed, added, and in the graph
+but not in the IR. The last group is not wrong by that: a call through a
+trait object is not a direct call in the IR, and rust-analyzer reads code
+under features the build may not have on. It covers the crates that were
+built that way and nothing else; a `.rs` file newer than the IR, or edited
+since rust-analyzer ran, is left as it is. It needs `c++filt`. Unlike class
+files it is optional, and `index` does not ask for it.
+
 `INVOKES.receiver` is the type a method is called on: the type of the impl,
 and for a trait's own (default) method the type of the receiver expression
 where it could be worked out. So `usages Circle::name`, where `name` is a
@@ -264,7 +288,11 @@ of Relate's own `git-to-graph` importer.
 
 `path` takes methods or types. A type as the target is reached at any of
 its methods or where it is created. `impact` takes a diff, or a `symbol`
-for "what if this changed". A tool error that is not a wrong argument is
+for "what if this changed". By default it counts what reaches the change
+within a few calls; `--all` follows callers to any depth and lists every
+function that reaches it, also for a JDK or library method, and
+`--no-overrides` leaves out callers of the supertype or trait method a
+method overrides. A tool error that is not a wrong argument is
 written with its traceback to `.codegraph/errors.log`.
 
 Naming a symbol:
@@ -316,7 +344,7 @@ codegraph usages SYMBOL [statement|line|block|method|none|N]
 codegraph find NAME [statement|line|block|method|none|N]
 codegraph hierarchy TYPE
 codegraph path FROM TO
-codegraph impact [SYMBOL]
+codegraph impact [SYMBOL] [--all] [--no-overrides]
 codegraph query ["MATCH ..."]
 codegraph help [COMMAND]
 codegraph --usage

@@ -60,10 +60,11 @@ FINDINGS says how many.
   graph (FINDINGS, "Rust on Relate"). Measured the same way as Java on a
   Java repository, it has about as many of the compiler's calls as Java
   from source, and agents answer the same questions equally well on both
-  (FINDINGS, "Rust and Java measured the same way"). What Java has and
-  Rust lacks is the second step: with class files the Java graph takes
-  the compiler's edges, Rust keeps its few percent of misses. No agent
-  has used it on a change task.
+  (FINDINGS, "Rust and Java measured the same way"). Where a debug build
+  has written its LLVM IR, the index takes the compiler's calls from it,
+  as it takes them from class files for JVM code (FINDINGS, "Rust: the
+  build's calls merged into the graph"). No agent has used it on a change
+  task.
 
 ## Where it is weak
 
@@ -81,9 +82,11 @@ FINDINGS says how many.
   compiler's own output for nine crates (FINDINGS, "Rust: conversions,
   drops, receivers and a compiler view"). Conversions behind `?` and
   `.into()` and receiver types are inferred from types written as text,
-  which works well where tried; drops are found for locals only. A first
-  index of a large workspace takes minutes. Four agent questions, one
-  run each, all answered as well with grep.
+  which works well where tried; drops are found for locals only unless a
+  build's LLVM IR is there. A first index of a large workspace takes
+  minutes. Six question shapes put to agents, most of them twice, all
+  answered as well with grep (FINDINGS, "Rust and Java measured the same
+  way").
 - **Evidence.** Usefulness is shown on questions, on one large repository,
   by one user. Separately, the answers were checked for correctness with
   agent questions on a set of Java, Kotlin and Scala repositories

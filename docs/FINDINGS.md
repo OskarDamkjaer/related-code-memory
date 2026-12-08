@@ -3759,8 +3759,8 @@ count caller and callee pairs inside the repository.
 The index's own line for commons-compress with the jar says the same in
 round numbers (calls 97% found, 98% confirmed; it counts overloads and
 JDK callees too). With class files the Java graph then takes the
-compiler's edges, so nothing is left to miss; Rust has no such second
-step, the few percent stay. Java from source also has supertypes at 278
+compiler's edges, so nothing is left to miss; for Rust that step was
+added afterwards (next section but one). Java from source also has supertypes at 278
 of 278 and field reads at 98.0% found with 81.4% confirmed on this
 repository; Rust has no field-read check.
 
@@ -3784,9 +3784,42 @@ answer, tool calls, seconds, tokens.
 | 4. A question about types: callers of `getName()` on exactly `ZipArchiveEntry`; functions that convert `io::Error` through `?` or `.into()` | right (17 of 17); 10, 41 s, 84k | right; 4, 29 s, 72k | right (43); 10, 58 s, 86k | right (43); 7, 52 s, 95k |
 | 5. Everything that reaches a method through direct calls, to any depth (`Inflater.inflate`; `vfs::bundle::write_page`) | right (29 of 29); 10, 122 s, 78k | right (29 of 29); 8, 50 s, 76k | right (24 of 24); 10, 177 s, 77k | right (24 of 24); 10, 45 s, 78k |
 
-The Java questions were asked once. Rust questions 1 to 4 are the second
-run of the four above, question 5 is one run. Over both runs of the four
-Rust questions all sixteen answers are right.
+The table is the first run of the Java questions and of Rust question 5,
+and the second run of Rust questions 1 to 4.
+
+**Second runs.** All five Java questions and Rust question 5 were then
+asked a second time, both arms (12 runs). Every answer was right again
+and equal to the first run's. Tool calls and seconds, graph then grep:
+Java 1: 3, 18 s and 3, 17 s. Java 2: 4, 28 s and 3, 26 s. Java 3: 3, 20 s
+and 3, 22 s. Java 4: 5, 37 s and 7, 36 s. Java 5: 8, 89 s and 7, 53 s.
+Rust 5: 14, 193 s and 8, 44 s. So every question shape has two runs per
+arm in both languages, 40 runs in all, and all 40 answers are right.
+
+**A larger closure (Rust question 6).** Everything in relate-executor that
+reaches the private generic `memory::fit_capacity`: 127 functions in the
+LLVM IR. One run per arm. Both arms listed 122 functions, found the same
+119 of the 127, missed the same 8 and added the same 3. The 8 are reached
+through a call on a generic parameter (`P::from_map` in `impl<P:
+PayloadProps> Payload<P>`) or through a closure handed to a library
+generic, which the IR resolves per instance, which the question as worded
+did not clearly include, and which the graph does not have either, with
+or without the IR merge; the 3 were not checked. The
+answers do not differ; the cost does: with the graph 19 tool calls, 236 s
+and 125k tokens, with grep 22 calls, 304 s and 161k tokens.
+
+**Why the graph was slow on closures, and the fix.** The agents with the
+graph walked callers one level per query, because `impact` stopped at
+three calls and printed counts, and a variable-length Cypher match over
+`INVOKES` did not finish on Relate. `impact` now takes `--all` (callers
+to any depth, listed by name, also for a JDK or library method) and
+`--no-overrides`. The three closure questions asked again with that
+command in the prompt, one run each, with the graph only:
+
+| Question | Before, with the graph | With `impact --all` | With grep |
+| --- | --- | --- | --- |
+| Java 5, 29 methods | right; 10 and 8 calls, 122 and 89 s | right; 2 calls, 22 s, 65k | right; 8 and 7 calls, 50 and 53 s |
+| Rust 5, 24 functions | right; 10 and 14 calls, 177 and 193 s | right; 5 calls, 21 s, 69k | right; 10 and 8 calls, 45 and 44 s |
+| Rust 6, 127 functions | 119 found; 19 calls, 236 s | the same 119 found; 15 calls, 83 s, 101k | 119 found; 22 calls, 304 s |
 
 What it says:
 
@@ -3795,22 +3828,71 @@ What it says:
   questions and no gain on questions 4 and 5.
 - Question 5 was chosen as one grep should fail on: a closure of 24 and
   29 functions over several files. It did not fail; the agent traced it
-  by hand in 8 to 10 calls. So no question tried in this session
-  separates the arms, in either language. The earlier JVM result that
+  by hand in 8 to 10 calls, and did the same for 127 functions in 22
+  calls. So no question tried in this session separates the arms on
+  correctness, in either language; on closures the graph is the cheaper
+  way once `impact --all` exists. The earlier JVM result that
   the graph changes answers came from larger repositories and harder
   tasks ("What helps: the agent evaluation"); nothing here repeats or
   contradicts it for Rust.
 - On the type question in Java the agent with the graph needed more
   calls than the one with grep: it tried several commands before finding
   the receiver filter. On question 5 the agents with the graph took two
-  to four times as long as the ones with grep, in both languages: they
-  walked the callers one level per query instead of asking for the
-  closure in one.
+  to four times as long as the ones with grep, in both languages, until
+  `impact --all` was added (above).
 - A bug seen on the way: a fixture function in a `tests.rs` file that its
   parent includes under `#[cfg(test)]` with a `#[path]` and another module
   name was not marked as test code. The agent left it out by reading the
   file. Fixed after the runs: a file named `tests.rs` or `*_test(s).rs`
   and a module named `*_test(s)` count as test code.
+
+## Rust: the build's calls merged into the graph (2026-12-08)
+
+What Java had and Rust lacked after the section above: with class files
+the JVM graph takes the compiler's edges. `index` now does the same for
+Rust with the LLVM IR of a debug build (REFERENCE, "Rust"): a call both
+have is marked `confirmed`, a call only the build has is added.
+
+| Repository, crates built | Functions in the IR | Confirmed | Added | In the graph, not in the IR | Compiler's calls the graph has afterwards |
+| --- | --- | --- | --- | --- | --- |
+| Relate: relate-storage, relate-executor | 5953 | 12,096 | 398 | 446 | 12,289 of 12,322, 99.7% (was 96.9%) |
+| ripgrep: `rg` and six libraries | 1911 | 1924 | 226 | 126 | 1298 of 1298 (was 95.6%) |
+
+The last column is `eval/rust_ir.py` on the index after the merge, so it
+is the merge checking itself; the 33 pairs left on Relate are functions
+that share a name with another (cfg variants, several impls), where the
+edge went to the other one. "Functions in the IR" is larger than the
+callers compared before because generic functions of one crate that
+another crate instantiates are in that crate's IR; ripgrep's libraries
+are mostly such code. "Not in the IR" is calls through trait objects and
+code under features the build did not have on, plus the inferred edges
+the build does not confirm (22 on Relate, see above). The index of Relate
+with the merge took 93 s with rust-analyzer's output reused; the merge
+itself is a few seconds. One run on each repository.
+
+The files above came from one `cargo rustc` per crate. A whole workspace
+in one go also works: `RUSTFLAGS="--emit=llvm-ir -C
+symbol-mangling-version=v0" cargo build` on ripgrep took 25 s and wrote 33
+files, dependencies included, and the index over them gave the same
+counts within one (1925 confirmed, 227 added). One run.
+
+So the state is the same as on the JVM side: rust-analyzer alone gives
+what Java from source gives, and with a build's output next to it the
+compiler's direct calls are in the graph. Two differences remain. The IR
+has calls only, where class files also give fields read and written,
+supertypes and overrides (rust-analyzer already has those right). And it
+covers the crates and features that were built, where a JVM build covers
+every compiled class.
+
+**Scala, measured in the same session** for the third leg of the
+comparison: scala-parser-combinators at tag v2.4.0 with the released
+`scala-parser-combinators_2.13-2.4.0.jar` (53 Scala files, one run). The
+index's line for the source graph against the compiler: calls 48% found
+and 71% confirmed, supertypes 69% found, reads 55% found. That agrees
+with "about half" from the larger repositories ("Kotlin and Scala"). Rust
+without a build has 96 to 97% of the compiler's calls, so Rust from
+rust-analyzer alone is well above Scala from source, and with a build
+both take the compiler's calls.
 
 ## Known gaps
 
@@ -3837,11 +3919,14 @@ As of 2026-12-08. Numbers are in the sections named.
 - Reflection and dependency injection are edges only where the code names
   the class or member in an annotation or as a constant, or as a labelled
   guess, and never calls ("Dependency injection and reflection").
-- Rust: drops are found for locals only, and nothing a procedural macro
-  writes, no derived method reached through a collection, no auto-deref;
-  code under a cfg that is off is source-only. Conversions and receiver
-  types are inferred from type text ("Rust: conversions, drops, receivers
-  and a compiler view").
+- Rust without a build's LLVM IR: drops are found for locals only, no
+  derived method reached through a collection, no call made inside a
+  library generic; conversions and receiver types are inferred from type
+  text ("Rust: conversions, drops, receivers and a compiler view"). With
+  the IR those calls are added for the crates built ("Rust: the build's
+  calls merged into the graph"). Either way code under a cfg that is off
+  is source-only, and a call through a trait object is an edge to the
+  trait method only.
 - Gradle: generated sources and `--libs` are checked on one fixture, not
   on a real project ("Gradle: generated sources and library types").
 - Class files are assumed to match the checked-out source; only "older

@@ -386,17 +386,29 @@ mostly one run each): the graph is built from
 `rust-analyzer scip`, every tool answers on it, and it has most of the
 direct calls the compiler emits. Open, in the order it would matter:
 
-- **No question separates the arms.** Five question shapes on Relate and
-  the same five on commons-compress (FINDINGS, "Rust and Java measured the
-  same way"): all right with and without the graph in both languages,
-  including a call closure of 24 and 29 functions that was meant to be
-  beyond grep. First step: a larger closure (a few hundred functions, as
-  "everything that reaches `Vfs::rename` through trait objects" would be),
-  then a change task scored by `cargo check`.
-- **Closure questions are slow with the graph.** Agents walked callers
-  one level per query (FINDINGS, question 5). First step: check that
-  `impact` on a Rust function prints the full caller closure, and say so
-  in its description.
+- **No question separates the arms on correctness.** Six question shapes
+  on Relate and five on commons-compress, two runs each for most (FINDINGS,
+  "Rust and Java measured the same way"): all right with and without the
+  graph, including call closures of 24, 29 and 127 functions. The graph
+  is cheaper on closures since `impact --all`. First step: a change task
+  scored by `cargo check` and the tests, where a missed caller breaks
+  the build.
+- **A variable-length match over `INVOKES` does not finish on Relate.**
+  `MATCH (c)-[:INVOKES*1..15]->(t)` ran for minutes; agents reach for it.
+  First step: see whether Relate has a reachability form that does not
+  enumerate paths, and put it in the `query` tool's description.
+- **The LLVM IR step is manual.** `index` reads `.ll` files when a build
+  wrote them (FINDINGS, "Rust: the build's calls merged into the graph")
+  but does not ask for the build. `RUSTFLAGS="--emit=llvm-ir -C
+  symbol-mangling-version=v0" cargo build` writes them for a whole
+  workspace (25 s on ripgrep, one run; not tried on Relate, where it is a
+  full rebuild with other flags than the normal build). First step: time
+  it on Relate, then decide whether setup should offer it the way it
+  offers a build command for JVM code.
+- **Edges to one of several functions of the same name.** The merge adds
+  an edge to the first node of a fqn; 33 pairs on Relate went to the wrong
+  cfg variant or impl. First step: pick by the impl's trait and type text,
+  which the demangled symbol has.
 - **Drops.** Only a local that is not passed on gets an edge to its
   `drop`; fields, temporaries and values in collections do not, and about
   a quarter of the edges added are wrong on the crates checked. First

@@ -43,6 +43,7 @@ store next to the old one and swaps it in; running MCP servers pick it up.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -193,6 +194,10 @@ def refresh_argv(repo, meta):
         argv += ['--scip'] + list(o['scip'])
     elif o.get('scip') is not None:              # stored [] = indexed without Rust
         argv.append('--no-scip')
+    if o.get('rust_ir'):
+        argv += ['--rust-ir'] + list(o['rust_ir'])
+    elif o.get('no_rust_ir'):
+        argv.append('--no-rust-ir')
     return argv
 
 
@@ -274,6 +279,40 @@ def cargo_roots(repo):
         except (OSError, ValueError, subprocess.TimeoutExpired):
             pass
     return roots
+
+
+def rust_ir_files(repo, given, roots):
+    """The .ll files to merge: those given (files, or directories searched two levels
+    deep), else target/debug/deps/*.ll of each cargo workspace. One file per crate: of
+    several builds of one crate the newest."""
+    import glob
+    found = []
+    if given:
+        for x in given:
+            x = os.path.abspath(x)
+            if os.path.isfile(x):
+                found.append(x)
+            elif os.path.isdir(x):
+                for pat in ('*.ll', '*/*.ll', '*/*/*.ll'):
+                    found += glob.glob(os.path.join(x, pat))
+            else:
+                die(f'--rust-ir: no such file or directory: {x}')
+        if not found:
+            die('--rust-ir: no .ll files there. Write them with\n'
+                '  cargo rustc -p CRATE --lib -- --emit=llvm-ir -C symbol-mangling-version=v0')
+    else:
+        for r in (roots if roots is not None else cargo_roots(repo)):
+            found += glob.glob(os.path.join(repo, r, 'target', 'debug', 'deps', '*.ll'))
+    if found and not shutil.which('c++filt'):
+        log('rust: LLVM IR found, but c++filt (binutils) is needed to read its symbol names: '
+            'not merged')
+        return []
+    newest = {}
+    for f in found:
+        k = re.sub(r'-[0-9a-f]{16}\.ll$', '', os.path.basename(f))
+        if k not in newest or os.path.getmtime(f) > os.path.getmtime(newest[k]):
+            newest[k] = f
+    return sorted(newest.values())
 
 
 def rust_scip(repo, base, timings, roots, reuse=False):
@@ -586,6 +625,15 @@ def cmd_index(argv):
     sgroup.add_argument('--no-scip', action='store_true',
                         help='Rust: do not run rust-analyzer (no Rust code in the graph)')
     ap.add_argument('--rust-reuse', action='store_true', help=argparse.SUPPRESS)
+    igroup = ap.add_mutually_exclusive_group()
+    igroup.add_argument('--rust-ir', nargs='+', default=None, metavar='PATH',
+                        help='Rust: LLVM IR files (.ll) of a build of this checkout, or '
+                             'directories of them, written by `cargo rustc -- --emit=llvm-ir '
+                             '-C symbol-mangling-version=v0`. The calls in them confirm and '
+                             'complete the graph\'s. Default: .ll files found in '
+                             'target/debug/deps of each cargo workspace')
+    igroup.add_argument('--no-rust-ir', action='store_true',
+                        help='Rust: do not read LLVM IR, even if it is there')
     ap.add_argument('--libs', action='store_true',
                     help='library types: ask Maven or Gradle for the dependency classpath (Maven: '
                          '`mvn dependency:build-classpath`, writes target/codegraph.cp in each '
@@ -714,6 +762,7 @@ def cmd_index(argv):
         for x in scip:
             if not os.path.isfile(x):
                 die(f'--scip: no such file: {x}')
+    rust_ir = rust_ir_files(repo, a.rust_ir, roots) if scip and not a.no_rust_ir else []
     import gc
     gc.disable()
     ex = cg_export.Exporter(db, repo, p['csv'], with_git=not a.no_git,
@@ -722,7 +771,7 @@ def cmd_index(argv):
                             bytecode_cache=os.path.join(p['base'], 'bytecode-cache'),
                             git_cache=os.path.join(p['base'], 'git-log.cache'),
                             bytecode_libs=libs, rust_scip=scip,
-                            rust_edited=rust_edited).run()
+                            rust_edited=rust_edited, rust_ir=rust_ir).run()
     gc.enable()
     timings['export_s'] = round(time.time() - t1, 1)
 
@@ -758,6 +807,7 @@ def cmd_index(argv):
                         'min_cochange': a.min_cochange, 'mode': a.mode,
                         'bytecode': a.bytecode, 'compact': a.compact,
                         'scip': a.scip,
+                        'rust_ir': a.rust_ir, 'no_rust_ir': a.no_rust_ir,
                         'libs': a.libs},
             'bytecode_inputs': len(bc), 'nodes': report.get('nodes'),
             'relationships': report.get('relationships'),
@@ -768,6 +818,8 @@ def cmd_index(argv):
             'rust_scip_inputs': len(scip),
             'rust_uncovered_files': getattr(ex, 'rust_uncovered_files', []),
             'rust_edited_files': rust_edited,
+            'rust_ir_inputs': len(rust_ir),
+            'rust_ir_stale_files': getattr(ex, 'rust_ir_stale_files', []),
             'bytecode_stale_files': getattr(ex, 'bytecode_stale_files', []),
             'bytecode_uncompiled_files': getattr(ex, 'bytecode_uncompiled_files', []),
             'source_accuracy': getattr(ex, 'source_accuracy', {}),
@@ -821,10 +873,11 @@ CLI_TOOLS = {   # command -> (tool, positional arguments, usage)
              '[--kind type|method|field] [--limit N]'),
     'hierarchy': ('hierarchy', ['type'], 'TYPE [--limit N]'),
     'path': ('path', ['from', 'to'], 'FROM TO [--max-depth N] [--include-tests]'),
-    'impact': ('impact', ['symbol'], '[SYMBOL] [--files A,B] [--depth N] [--limit N]'),
+    'impact': ('impact', ['symbol'], '[SYMBOL] [--files A,B] [--depth N] [--all] [--no-overrides] [--limit N]'),
     'query': ('cypher', ['query'], '["MATCH ..."] [--max-rows N] [--params JSON]'),
 }
-CLI_ALIASES = {'no-tests': ('include_tests', False), 'tests': ('include_tests', True)}
+CLI_ALIASES = {'no-tests': ('include_tests', False), 'tests': ('include_tests', True),
+               'all': ('all', True), 'no-overrides': ('overrides', False)}
 
 
 def tool_usage(cmd):

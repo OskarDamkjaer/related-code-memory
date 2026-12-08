@@ -38,12 +38,13 @@ defined = {name[s] for s in calls if name[s] and name[s].startswith(crate + '.')
 if len(sys.argv) > 4:
     fq = sys.argv[4]; a, b = ir_closure(fq), g_closure(fq) & defined
     print('IR', len(a), 'graph', len(b)); print('IR only', sorted(a - b)); print('graph only', sorted(b - a))
-    open(sys.argv[5], 'w').write('\n'.join(sorted(a | b)) + '\n') if len(sys.argv) > 5 else None
+    open(sys.argv[5], 'w').write('\n'.join(sorted(a)) + '\n') if len(sys.argv) > 5 else None
     sys.exit()
 out = []
+LO, HI = int(os.environ.get("LO", 20)), int(os.environ.get("HI", 60))
 for fq in sorted(defined):
     a = ir_closure(fq)
-    if 20 <= len(a) <= 60:
+    if LO <= len(a) <= HI:
         b = g_closure(fq) & defined
         out.append((len(a ^ b), len(a), len(b), fq))
 for x in sorted(out)[:40]: print(*x)

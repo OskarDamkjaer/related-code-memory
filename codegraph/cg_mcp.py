@@ -225,6 +225,9 @@ Rust (.rs files, labelled :Rust; from rust-analyzer, which `codegraph index` run
           receiver: the type a method is called on: the impl's type, or for a trait's own
           method the type of the receiver where it could be worked out (absent on a
           generic or `dyn` value).
+          confirmed:true = the LLVM IR of a build has this direct call (only when the index
+          was given one). strategy 'llvm_ir' = only the build has it (a drop, a conversion,
+          a call inside a library generic); no line.
         REFERENCES: a function named without a call (passed as a value).
         CREATES: a struct literal `T { .. }` or `Self { .. }`, a tuple struct `T(..)`.
         READS: a field, const, static or enum variant used (a variant in a pattern too).
@@ -410,7 +413,8 @@ TOOLS = [
                     'everything that reaches them within `depth` calls (through overridden '
                     'supertype methods too), the tests among those, and the modules touched. '
                     'Use it before finishing a change to see what to re-check and which '
-                    'tests to run. With `symbol`: the same for a change you have not made yet.',
+                    'tests to run. With `symbol`: the same for a change you have not made yet. '
+                    'With `all`: every transitive caller by name, for "what can end up in X".',
      'inputSchema': {'type': 'object', 'properties': {
          'symbol': {'type': 'string',
                     'description': 'A method (Type.name or Type.name(int, String)), field or '
@@ -418,6 +422,13 @@ TOOLS = [
          'files': {'type': 'array', 'items': {'type': 'string'},
                    'description': 'Repo-relative paths. Default: every changed file.'},
          'depth': {'type': 'integer', 'description': 'Call depth upstream (default 3, max 6).'},
+         'all': {'type': 'boolean',
+                 'description': 'Follow callers to any depth and list every function that '
+                                'reaches the change (the transitive callers), not counts.'},
+         'overrides': {'type': 'boolean',
+                       'description': 'false: follow calls of the declaration itself only, '
+                                      'not calls of a supertype or trait method it overrides '
+                                      '(default true).'},
          'limit': {'type': 'integer', 'description': 'Max rows per section (default 40).'}}}},
     {'name': 'path',
      'description': 'A chain of calls from one method (or any method of a type) to another: '
@@ -1036,6 +1047,10 @@ class Tools:
     def impact(self, a):
         limit = int(a.get('limit') or 40)
         depth = max(1, min(int(a.get('depth') or 3), 6))
+        every = bool(a.get('all'))
+        if every:
+            depth = 200                 # until nothing new is reached
+        follow = a.get('overrides') is not False
         commit = self.meta().get('commit')
         if not commit:
             return 'The graph has no indexed commit (not a git repository): cannot diff.'
@@ -1049,7 +1064,9 @@ class Tools:
                 return err
             _, picked, _ = self.db.query(
                 'MATCH (n {fqn:$f}) WHERE (n:Method OR n:Field OR n:Type) '
-                'AND ($p IS NULL OR n.params = $p) AND n.startLine IS NOT NULL '
+                'AND ($p IS NULL OR n.params = $p) '
+                # a library method has no source here, but its callers do
+                'AND (n.startLine IS NOT NULL OR n:Method) '
                 'RETURN labels(n), coalesce(n.sig, n.fqn), n.path, n.startLine, '
                 'coalesce(n.endLine, n.startLine)', {'f': row[1], 'p': row[6]})
             if not picked:
@@ -1112,6 +1129,8 @@ class Tools:
                        coalesce(c.isTest, false) OR c.path CONTAINS '/test/',
                        type(r), coalesce(m.sig, m.fqn), min(r.line)'''
             step = 'MATCH (c)-[r:INVOKES|OVERRIDDEN_BY]->(m:Method) WHERE m.sig IN $m ' + ret
+            if not follow:
+                step = step.replace('|OVERRIDDEN_BY', '')
             fields = 'MATCH (c)-[r:READS|WRITES]->(m:Field) WHERE m.fqn IN $m ' + ret
             seen, frontier, direct, reach = set(ms), ms, [], {}
             for d in range(1, depth + 1):
@@ -1149,13 +1168,19 @@ class Tools:
                 else:
                     mod = path.split('/src/')[0] if '/src/' in path else os.path.dirname(path)
                     mods[mod] = mods.get(mod, 0) + 1
-            out.append(f'\nReached within {depth} calls upstream (calls through overridden '
-                       f'supertype methods included): {sum(mods.values())} non-test callers in '
+            how = 'calls through overridden supertype methods included' if follow else \
+                'calls of this declaration only, not of a supertype method it overrides'
+            out.append(f'\nReached {"at any depth" if every else f"within {depth} calls"} '
+                       f'upstream ({how}): {sum(mods.values())} non-test callers in '
                        f'{len(mods)} module(s), {sum(tests.values())} test methods in '
                        f'{len(tests)} test file(s){" (stopped at 20000)" if len(reach) >= 20000 else ""}.')
             if mods:
                 out.append(table(['module', 'callers'],
                                  sorted(mods.items(), key=lambda kv: -kv[1]), limit, total_note=False))
+            if every:
+                rows = sorted([f, pth] for f, (pth, t) in reach.items() if not t)
+                out.append(f'\nEvery non-test function that reaches the change ({len(rows)}):')
+                out.append(table(['function', 'file'], rows, max(limit, 5000)))
             if tests:
                 out.append(f'\nTest files that reach the change ({len(tests)}):')
                 out.append(table(['test file', 'methods'],

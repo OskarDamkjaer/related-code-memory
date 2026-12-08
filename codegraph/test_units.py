@@ -1615,6 +1615,32 @@ pub fn label_square(s: &Square) -> String {
             assert rc == 0 and 'rust-analyzer scip' in err, err[-1500:]
             rc, out, err = run('usages', 'geo::square', 'none')
             assert '[source only] src/geo.rs' not in out and 'shapes.Circle.area' in out, out
+            rc, out, err = run('impact', 'geo::square', '--all', '--no-overrides')
+            assert 'Every non-test function that reaches the change' in out \
+                and 'shapes.Circle.area' in out, out + err
+            # the compiler's own calls: the LLVM IR of a build confirms and completes them
+            geo = os.path.join(d, 'src', 'geo.rs')      # the edit above does not compile
+            with open(geo) as f:
+                text = f.read()
+            with open(geo, 'w') as f:
+                f.write(text.replace(', _y: u8', ''))
+            b = subprocess.run(['cargo', 'rustc', '--offline', '--lib', '--', '--emit=llvm-ir',
+                                '-C', 'symbol-mangling-version=v0'], cwd=d,
+                               capture_output=True, text=True)
+            if b.returncode == 0 and shutil.which('c++filt'):
+                rc, out, err = run('index', '--no-git')
+                assert rc == 0 and "the compiler's calls (LLVM IR, 1 files)" in err, err[-1500:]
+                rc, out, err = run('query', '--raw', '--jsonl',
+                                   "MATCH (c:Method)-[r:INVOKES]->(m:Method) WHERE r.confirmed "
+                                   "AND m.fqn = 'shapes.geo.square' RETURN c.fqn AS c")
+                assert 'shapes.Circle.area' in out, out + err
+                with open(os.path.join(d, '.codegraph', 'meta.json')) as f:
+                    es = json.load(f)['export_stats']
+                assert es['rust_ir_confirmed_INVOKES'] > 5, es
+                rc, out, err = run('index', '--no-git', '--no-rust-ir')
+                assert rc == 0 and 'LLVM IR' not in err, err[-1500:]
+            else:
+                print('  (no LLVM IR step: cargo rustc failed or c++filt is missing)', b.stderr[-1500:])
         finally:
             run('stop')
 
