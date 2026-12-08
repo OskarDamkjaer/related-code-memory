@@ -52,6 +52,7 @@ Copied from `WORK` after each run. Each one is cited in FINDINGS.
 | `results/tool-usage.txt`, `results/graph-queries.txt` | output of `usage.py` and `usage.py --queries` |
 | `results/matrix/` | scores per model, with and without a shell |
 | `results/batch3/run1`, `run2` | two runs of batch 3 in four setups |
+| `results/cli-trial/` | `cli_trial.py`: 42 runs in seven arms (`table.md`), then the CLI arms again after two changes to the `usages` answer (`after-sections/`, `after-declaration/`) |
 | `results/bytecode.json` | graph accuracy after round three |
 | `results/bytecode-before-fixes.json` | the same before round three (the "was ... before" numbers) |
 

@@ -34,38 +34,70 @@ prebuilt binary per platform would remove the largest step.
 First step: one person runs the guide on their own machine and repository,
 and sends back the closing summary with its problems list.
 
-## 2. The agent asks the graph, then does not rely on it
+## 2. Why the graph does not replace grep: current beliefs, and how we test them
 
-Cost: one session.
+Cost: one session per step. Keep this item as the running note: change a
+belief here when a run moves it, and put the numbers in FINDINGS.
 
-What we know (FINDINGS, "The tools as shell commands, against MCP",
-commons-cli, three signature changes, two Sonnet runs per cell): with
-`codegraph` as a shell command and a sentence that says when to run
-`codegraph usages`, the agent called it first in 12 of 12 runs; through MCP
-in 7 of 12, because the tool has to be loaded first. In every CLI run the
-call shared one Bash command with a grep: in 6 to read the declaration
-that `usages` does not show, in 6 to search for callers as well (4 of
-those after an ambiguous name). Most edits were name patterns as in the
-baseline; one run edited by the line numbers of the answer. Grep solves
-these tasks, so nothing could show in the result. A sentence that names
-the moment and the command did as much as the whole install block; "prefer
-codegraph" alone did nothing.
+How we test (FINDINGS, "The tools as shell commands, against MCP"):
+`codegraph/eval/cli_trial.py` on a built and indexed apache/commons-cli,
+a headless Sonnet agent, tasks of the shape "add a parameter, pass `false`
+in every caller", two runs per cell, scored by compiling. Arms differ in
+how the graph is offered (none, MCP, shell command) and in the instruction
+(one "prefer" line, one sentence that says when to run `usages`, the
+install block). What we read is not the score, which is the same
+everywhere, but the transcript: the agent's first command, what the grep
+in it looks for, the commands between the answer and the edit, and what
+the edit is written from.
 
-First steps, in this order:
+Beliefs, strongest first:
 
-- `usages` on a method shows the source of the declaration too (its
-  Javadoc and signature lines), so that changing a signature needs no
-  second command. Then rerun `build` and `get` and count the greps.
-- Rerun `isEmpty` once `usages` answers for each of a few ambiguous
-  candidates (the agent typed `Util.isEmpty`, two classes), and read
-  whether the edit follows the answer.
-- A task where the grep in the hedge is wrong or too wide and the graph
-  answer is right: a method reference (`Connection::memoryTracker`, neo4j
-  TO1, failed 2 of 3 in both arms), the injection question on
-  `CommunitySecurityLog` (FINDINGS, "Guesses, and a comparison with
-  grep"), or a call site whose line shares no identifier with the
-  declaration. Needs a built neo4j. CLI arm against baseline, and read
-  which of the two sources the agent trusts when they differ.
+1. Grep is enough on the tasks we have. Every run compiles in every arm,
+   here and in the neo4j rounds. Nothing pushes the agent off grep, and no
+   arm can come out ahead on these tasks. Held since round one.
+2. Reach was a separate problem, and the shell command solves it. Told
+   when to run `codegraph usages`, the agent ran it in its first command
+   in 24 of 24 runs; through MCP, where the tool must be loaded first, in
+   7 of 12. One sentence that names the moment and the command is enough.
+   "Prefer codegraph" alone is not, for either.
+3. The agent asks both at once, and a better answer cannot change that.
+   It writes `codegraph usages X; grep ...` as one command before it has
+   seen any answer (24 of 24). The grep costs it nothing. Half of those
+   greps look at the declaring file, half search for callers.
+4. What a better answer does change is the step after. With the
+   declaration in the answer, the extra command that printed it went away
+   on one task (4 of 4 runs before, 0 of 4 after). With an ambiguous name
+   answered per declaration, one run of four asked again for the right
+   one; before, none did.
+5. The agent edits with `sed` and `perl` patterns over files, written on
+   receiver names. A list of call sites is not what that habit needs; 2
+   runs of 24 edited by the line numbers of the answer. Guess, not tested:
+   the answer would be used more if it were shaped for that edit.
+6. Agents cut the answer (`| head -50`, 4 of 8 runs on the long one). What
+   matters has to be in the first lines.
+7. Not known: which source the agent follows when the graph and the grep
+   disagree. On these tasks they agree, so the runs cannot say.
+
+Next steps, in this order:
+
+- Belief 7, which decides whether any of this matters: tasks where the
+  grep is wrong or too wide and the graph is right. A method reference
+  (`Connection::memoryTracker`, neo4j TO1, failed 2 of 3 in both arms),
+  the injection question on `CommunitySecurityLog` (FINDINGS, "Guesses,
+  and a comparison with grep"), or call sites whose line shares no
+  identifier with the declaration. Needs a built neo4j. CLI arm against
+  baseline; read which source the edit follows.
+- Belief 3: one arm with a sentence that says the answer is the complete
+  list and a grep for callers is not needed. Only to see whether an
+  instruction moves the opening command; the sentence is false on a
+  source-only graph, so it is not one to ship as it is.
+- Belief 5: a `usages` output of bare `file:line` rows that pipes into
+  `sed` or `xargs` (`context: none` is close), named in the instruction.
+  Count the runs that edit by line.
+- "Tested by" lists the same tests for every overload of a name, also for
+  one without callers (seen on `cli.Util.isEmpty(Object[])`), and it comes
+  before the callers. In a cut answer that is what the agent reads first.
+  Look at where the TESTS edges come from; put callers first.
 - The cold-start note on a neo4j-sized graph: not seen yet, the start is
   too short on commons-cli.
 - If the CLI holds up: the personal line in ONBOARDING.md becomes the

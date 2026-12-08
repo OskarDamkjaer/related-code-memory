@@ -1406,8 +1406,7 @@ Read from the transcripts:
 - On `isEmpty` the agent typed `Util.isEmpty` in all four CLI runs that
   called the graph. Two classes are named `Util`, so the answer was a list
   of three candidates; the agent did not ask again and worked from the
-  grep. A call that returns nothing usable. (Being changed: answer for
-  each candidate when there are few.)
+  grep. A call that returns nothing usable; changed below.
 - One MCP `block` run on `isEmpty` that did not call the graph wrote a
   regex that also changed calls to the other `Util.isEmpty`, noticed it
   from the diff and reverted those files.
@@ -1417,6 +1416,38 @@ when to, and through MCP about half the time; the step of loading the
 tool is where MCP loses it. That is about reach, not about results: grep
 solves these tasks, so correctness, cost and time are the same. Two runs
 per cell on one small project.
+
+Two changes to the answer, and the CLI arms again (same day, same setup,
+two runs per cell, 12 runs; `results/cli-trial/after-declaration/`; four
+`isEmpty` runs between the two changes are in `after-sections/`):
+
+- A name that fits up to four declarations is answered for each, in
+  numbered sections, with all of them named in the first lines (REFERENCE,
+  "`usages`"). `Util.isEmpty` gives three sections.
+- For a method the answer starts with its declaration: comment,
+  annotations, signature.
+
+What changed and what did not:
+
+- The opening move did not change: `codegraph usages ...` and a grep in
+  one Bash command, 12 of 12, split as before (6 look at the declaring
+  file, 6 search for callers). It could not change: the agent writes that
+  command before it has seen any answer.
+- The step after it did, on `get`. Before, all four runs then printed the
+  declaration (`sed -n 235,255p .../Options.java`) before editing; now
+  none did, and the four runs took 3, 3, 3 and 4 turns against 4, 4, 5
+  and 7. On `build` and `isEmpty` the turn counts are as before.
+- On `isEmpty` one run of four asked again with the name from a section
+  header (`help.Util.isEmpty(CharSequence)`); the others edited after the
+  first command. Four of the eight `isEmpty` runs since the sections
+  piped the answer through `head -50` or `head -40`. In the first version
+  that cut off the section that mattered, which is why the declarations
+  are now all named at the top.
+- Two runs (both `build`, one before and one after) edited with `sed` on
+  the line numbers from the answer. The rest wrote patterns on receiver
+  names over the files.
+- All 12 compiled. Wall time is not compared: the first batch ran five
+  arms at once, this one two.
 
 Also measured while building it: a command against the running server
 answers in about 0.1 s on this graph (`usages` median 98 ms in `codegraph
