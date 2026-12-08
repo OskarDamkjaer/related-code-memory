@@ -136,6 +136,10 @@ def reset(repo):
             shutil.rmtree(q)
 
 
+def tracked(repo, path):
+    return sh(['git', 'ls-files', '--error-unmatch', path], repo).returncode == 0
+
+
 def changed_modules(repo):
     changed = set()
     for p in sh('git diff --name-only', repo).stdout.split():
@@ -150,8 +154,12 @@ def changed_modules(repo):
 def hidden_tests(repo, task, hidden, changed):
     """Apply the fix's tests and run them; returns {test: passed}."""
     tk = TASKS[task]
-    sh('git add -A -- . ":!.codegraph"', repo)     # --3way needs the index to match
-    r = sh(['git', 'apply', '--3way', os.path.join(hidden, task.rstrip('b') + '.patch')], repo)
+    patch = os.path.join(hidden, task.rstrip('b') + '.patch')
+    # the fix's tests over the agent's main code: a test file the agent edited too is
+    # taken as it was, so that the two do not conflict
+    files = re.findall(r'^\+\+\+ b/(\S+)', open(patch).read(), re.M)
+    sh(['git', 'checkout', 'HEAD', '--'] + [f for f in files if tracked(repo, f)], repo)
+    r = sh(['git', 'apply', patch], repo)
     if r.returncode:
         return {'apply_failed': r.stderr[-500:]}
     out = {}

@@ -1,0 +1,16 @@
+{
+ "task": "T1b",
+ "arm": "usage",
+ "model": "sonnet",
+ "wall_s": 58,
+ "cost": 0.10976840000000002,
+ "turns": 10,
+ "hidden_tests": {
+  "apply_failed": "Applied patch to 'community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java' with conflicts.\nU community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java\n"
+ },
+ "files": 4,
+ "graph": 0,
+ "grep": 8,
+ "read": 1,
+ "mvn": 2
+}

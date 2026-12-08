@@ -80,7 +80,10 @@ Beliefs, strongest first:
    matters has to be in the first lines.
 7. Not known: which source the agent follows when the graph and the grep
    disagree. On these tasks they agree, so the runs cannot say.
-8. In bug hunting the agent does not see its questions as structural.
+8. In bug hunting the agent does not see its questions as structural,
+   and a shorter instruction does not change that: the one line that
+   points to `codegraph --usage` gave no graph question in six runs (two
+   read the usage and stopped there).
    Six runs on three reverted neo4j fixes, with the `install --cli`
    section in place: one graph call (a `find`). It grepped for the callers
    of a method, the writers of a field, the subtypes of a class and the
@@ -116,13 +119,12 @@ Next steps, in this order:
   too short on commons-cli.
 - If the CLI holds up: the personal line in ONBOARDING.md becomes the
   `when` sentence, and `install` may default to `--cli`.
-- Belief 8: the `install --cli` section names moments of changing code
-  ("before changing a signature"). One arm on `bugfix_trial.py` with a
-  sentence for debugging: who sets or clears a field
-  (`codegraph usages Type.field`), who calls a method and what it does
-  with the result, what a code path reaches. The checkout and the three
-  tasks are ready to rebuild from the script's docstring. Read whether the
-  first grep becomes a graph call, and whether T3 finds the leases.
+- Belief 8, two arms on `bugfix_trial.py` (checkout and tasks ready to
+  rebuild from its docstring): the line in CLAUDE.md, where it reaches
+  the agent next to the task, instead of `--append-system-prompt`; and a
+  hook on the agent's grep that answers a grep for a name with the
+  `codegraph` command for it. Read whether the first grep becomes a graph
+  call, and whether T3 finds the leases.
 - `find` on a type gives its file only. In T2b the agent ran four greps to
   list `HeapEstimator`'s static methods and one for `extends PathValue`.
   First step: `find` on a type also prints its members with signatures

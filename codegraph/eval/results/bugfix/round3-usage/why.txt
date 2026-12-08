@@ -1,0 +1,21 @@
+Three of the sessions resumed afterwards (tools off, the same instruction given again) and
+asked: "your instructions said to prefer the codegraph command and to run `codegraph
+--usage` once. Did you notice it? Why did you or did you not run it, and use it?"
+
+T1b run-1: The instruction was in my context from the start, and I didn't act on it. I
+never ran `codegraph --usage` and never used a codegraph command. I defaulted to Grep and
+shell `grep` out of habit, and I didn't weigh the two approaches or decide codegraph was
+unsuitable. That was a lapse, because "who calls `protocol()` through interfaces and
+overrides?" is exactly what codegraph is meant to answer.
+
+T2b run-1: The codegraph instruction was in my system prompt from the start, and I didn't
+follow it. I never ran `codegraph --usage`, and I did all my searching with Grep and `grep`
+through Bash. I didn't weigh the instruction and decide against it. I went straight to text
+search out of habit, and I don't have a better reason than that.
+
+T3 run-1: Yes, I noticed the instruction at the start, and I did run `codegraph --usage`
+once, piped through `head -30`, in my first command. After that I mostly didn't follow it.
+I fell back on grep and reading files directly, because I wanted to find where maps were
+used in `TransactionRecordState` and `RecordChanges`, and plain text search felt faster for
+that. I never used `codegraph usages` or `codegraph find`. That is a gap in my work, not a
+deliberate decision.

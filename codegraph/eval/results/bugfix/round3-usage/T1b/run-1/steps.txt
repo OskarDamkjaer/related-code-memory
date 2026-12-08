@@ -1,0 +1,37 @@
+  1 [grep] Grep selectedBoltProtocol|protocolVersion\(\) /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main
+  2 [grep] Grep yet to select|ProtocolVersion\(\)|protocol\(\) /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main
+  3 [read] /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java 240
+  4 [grep] Grep protocol\b|protocol =|protocol; /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+  5 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt; sed -n 30,70p protocol/io/reader/ConnectionPackstreamValueReader.java; grep -n "protocol\b\|void close\|\.set(null\|= null" protocol/common/connector/connection/AbstractConnection.java | sed -n 1,60p; grep -rn "\.protocol()" --include=*.java /tmp/claude-0/s/435988024475/scratchpad/w/neo4j | grep -v "/test/" | head -30
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; grep -rn "protocol\.\(set\|getAndSet\|compareAndSet\)\|this\.protocol = " --include=*.java community/bolt/src/main | head; grep -n "close\|Closed" community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java | head -40; grep -rn "protocol()" --include=*.java . | grep -i "connection\|null" | grep -v "^./community/bolt/src/main" | head -20
+  7 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src; sed -n 570,625p main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java; sed -n 695,720p test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java; grep -rn "protocol\b" main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java | head -20
+  8 [grep,mvn] python3 - <<'E'
+p='main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java'
+s=open(p).read()
+a=s.index("        BoltProtocol protocol;\n        do {")
+b=s.index("        // ensure that the underlying connection is also closed")
+s=s[:a]+s[b:]
+open(p,'w').write(s)
+p='main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java'
+s=open(p).read()
+s=s.replace("""        return this.protocol.get();
+    }""","""        var protocol = this.protocol.get();
+        if (protocol == null) {
+            throw new IllegalStateException("Connection has yet to select a protocol version");
+        }
+
+        return protocol;
+    }""",1)
+open(p,'w').write(s)
+p='test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java'
+s=open(p).read()
+s=s.replace("Assertions.assertThat(this.connection.protocol()).isNull();","""Assertions.assertThatThrownBy(this.connection::protocol)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Connection has yet to select a protocol version");""",1)
+open(p,'w').write(s)
+E
+grep -n "BoltProtocol" main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java | head -3
+grep -rn "protocol()" --include=*.java /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/enterprise 2>/dev/null | grep -i conn | head
+cd ../../..; mvn -o -q -pl community/bolt test -Dtest=AtomicSchedulingConnectionTest 2>&1 | tail -30
+  9 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection; grep -c "BoltProtocol" AtomicSchedulingConnection.java
+ 10 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j && sed -i '/^import org.neo4j.bolt.protocol.common.BoltProtocol;$/d' community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java && mvn -o -q -pl community/bolt test -Dtest='AtomicSchedulingConnectionTest,*StateTransitionTest' 2>&1 | grep -E "ERROR|FAIL|Tests run" | head

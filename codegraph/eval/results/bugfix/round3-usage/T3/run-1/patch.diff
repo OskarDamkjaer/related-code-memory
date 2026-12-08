@@ -1,0 +1,91 @@
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
+index 4e48cefd0b3..5a7c80991a2 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java
+@@ -19,12 +19,12 @@
+  */
+ package org.neo4j.internal.recordstorage;
+ 
+-import static org.neo4j.collection.trackable.HeapTrackingCollections.newLongObjectMap;
++import static org.neo4j.collection.trackable.HeapTrackingSortedLongObjectMap.newSortedLongObjectMap;
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+ 
+ import java.util.Collection;
+ import org.apache.commons.lang3.mutable.MutableInt;
+-import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
++import org.neo4j.collection.trackable.HeapTrackingSortedLongObjectMap;
+ import org.neo4j.io.pagecache.context.CursorContext;
+ import org.neo4j.kernel.impl.store.record.AbstractBaseRecord;
+ import org.neo4j.kernel.impl.store.record.RecordLoad;
+@@ -43,7 +43,7 @@ public class RecordChanges<RECORD extends AbstractBaseRecord, ADDITIONAL> implem
+     public static final long SHALLOW_SIZE =
+             shallowSizeOfInstance(RecordChanges.class) + shallowSizeOfInstance(LocalIntCounter.class);
+ 
+-    private final MutableLongObjectMap<RecordProxy<RECORD, ADDITIONAL>> recordChanges;
++    private final HeapTrackingSortedLongObjectMap<RecordProxy<RECORD, ADDITIONAL>> recordChanges;
+     private final Loader<RECORD, ADDITIONAL> loader;
+     private final MutableInt changeCounter;
+     private final MemoryTracker memoryTracker;
+@@ -67,7 +67,7 @@ public class RecordChanges<RECORD extends AbstractBaseRecord, ADDITIONAL> implem
+             LoadMonitor loadMonitor,
+             StoreCursors storeCursors) {
+         this.loader = loader;
+-        this.recordChanges = newLongObjectMap(memoryTracker);
++        this.recordChanges = newSortedLongObjectMap(memoryTracker);
+         this.changeCounter = new LocalIntCounter(globalCounter);
+         this.memoryTracker = memoryTracker;
+         this.loadMonitor = loadMonitor;
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+index 509ea1f3a6e..8d31db3365b 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+@@ -35,8 +35,7 @@ import java.util.EnumMap;
+ import java.util.List;
+ import java.util.function.Function;
+ import org.apache.commons.lang3.mutable.MutableLong;
+-import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
+-import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;
++import org.neo4j.collection.trackable.HeapTrackingSortedLongObjectMap;
+ import org.neo4j.internal.counts.DegreeUpdater;
+ import org.neo4j.internal.helpers.collection.Iterables;
+ import org.neo4j.internal.id.IdSequence;
+@@ -115,7 +114,7 @@ public class TransactionRecordState implements RecordState {
+     private final LogCommandSerialization commandSerialization;
+     private final DynamicAllocatorProvider dynamicAllocators;
+     private final IdSequenceProvider transactionIdSequenceProvider;
+-    private final DegreesUpdater groupDegreesUpdater = new DegreesUpdater();
++    private final DegreesUpdater groupDegreesUpdater;
+ 
+     private boolean prepared;
+     private final RelationshipGroupGetter.DirectGroupLookup directGroupLookup;
+@@ -151,6 +150,7 @@ public class TransactionRecordState implements RecordState {
+         this.cursorContext = cursorContext;
+         this.storeCursors = storeCursors;
+         this.memoryTracker = memoryTracker;
++        this.groupDegreesUpdater = new DegreesUpdater(memoryTracker);
+         this.commandSerialization = commandSerialization;
+         this.dynamicAllocators = dynamicAllocators;
+         this.transactionIdSequenceProvider = transactionIdSequenceProvider;
+@@ -638,14 +638,19 @@ public class TransactionRecordState implements RecordState {
+     }
+ 
+     private static class DegreesUpdater implements DegreeUpdater {
+-        private MutableLongObjectMap<MutableLong> degrees;
++        private final MemoryTracker memoryTracker;
++        private HeapTrackingSortedLongObjectMap<MutableLong> degrees;
++
++        DegreesUpdater(MemoryTracker memoryTracker) {
++            this.memoryTracker = memoryTracker;
++        }
+ 
+         @Override
+         public void increment(long groupId, RelationshipDirection direction, long delta) {
+             if (degrees == null) {
+-                degrees = LongObjectMaps.mutable.empty();
++                degrees = HeapTrackingSortedLongObjectMap.newSortedLongObjectMap(memoryTracker);
+             }
+-            degrees.getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), MutableLong::new)
++            degrees.getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), k -> new MutableLong())
+                     .add(delta);
+         }
+ 

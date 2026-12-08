@@ -1,0 +1,130 @@
+  1 [graph] codegraph --usage | head -30; git log --oneline | head -3; ls
+  2 [grep] grep -rln "implements WritableChannel\|class .*CommandWriter\|CommandWriter" --include=*.java community | head -20; grep -rn "Map" --include=Command*.java community/*/src/main -l | head -30
+  3 [grep] grep -rln "Command" --include=*.java community/*/src/main | xargs grep -ln "Map\b\|Map<\|MapIterable\|MutableMap" | grep -i "command\|serial\|record-storage\|log" | head -40
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage && grep -n "Map\|\.values()\|forEach\|Set<" TransactionRecordState.java | head -60; ls
+  5 [grep] sed -n 270,345p TransactionRecordState.java; sed -n 630,680p TransactionRecordState.java; grep -n "Map" RecordChanges.java RecordChangeSet.java RecordStorageCommandCreationContext.java | head -30
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community && sed -n 40,140p record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/RecordChanges.java; grep -n "LongObjectMap\|LongSet\|newLong" collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java; ls collections/src/main/java/org/neo4j/collection/trackable/
+  7 [bash] sed -n 195,270p record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java; cat collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java | sed -n 20,400p
+  8 [grep] grep -rn "getSchemaRuleChanges\|newLongObjectMap\|createLongObjectHashMap" --include=*.java . | grep -v "/test/" | head -30; sed -n 20,80p collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingSkipList.java; grep -n "Command.*COMMAND_COMPARATOR =" -A8 record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+  9 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage && sed -n 150,195p TransactionRecordState.java; grep -n "class CommandComparator" -A12 TransactionRecordState.java
+ 10 [grep] cd ~/.m2/repository/org/eclipse/collections/eclipse-collections/ && ls; J=$(ls */eclipse-collections-*[0-9].jar | tail -1); echo $J; javap -cp $J -p org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap | grep -v "static\|private" | head -120
+ 11 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community && head -19 collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java > /tmp/hdr.txt; sed -n 60,80p collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingCollections.java; grep -rn "degrees\b" record-storage-engine/src/main --include=*.java | grep -v "TransactionRecordState.java" | head
+ 12 [grep] F=collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingSortedLongObjectMap.java && { cat /tmp/hdr.txt; cat <<'EOF'
+package org.neo4j.collection.trackable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.function.LongFunction;
+import org.eclipse.collections.api.block.procedure.primitive.LongObjectProcedure;
+import org.neo4j.memory.MemoryTracker;
+
+/**
+ * A heap tracked long to object map whose iteration order is always ascending key order, regardless of the order
+ * in which entries were inserted or what was added and removed before. Lookups are hash based, iteration sorts the keys.
+ * This makes it suitable where iteration order ends up in persisted/replicated output, e.g. transaction commands.
+ */
+public class HeapTrackingSortedLongObjectMap<V> implements AutoCloseable {
+    private final HeapTrackingLongObjectHashMap<V> map;
+
+    public static <V> HeapTrackingSortedLongObjectMap<V> newSortedLongObjectMap(MemoryTracker memoryTracker) {
+        return new HeapTrackingSortedLongObjectMap<>(HeapTrackingLongObjectHashMap.createLongObjectHashMap(memoryTracker));
+    }
+
+    private HeapTrackingSortedLongObjectMap(HeapTrackingLongObjectHashMap<V> map) {
+        this.map = map;
+    }
+
+    public V get(long key) {
+        return map.get(key);
+    }
+
+    public V put(long key, V value) {
+        return map.put(key, value);
+    }
+
+    public V remove(long key) {
+        return map.remove(key);
+    }
+
+    public V getIfAbsentPut(long key, LongFunction<V> factory) {
+        V value = map.get(key);
+        if (value == null) {
+            value = factory.apply(key);
+            map.put(key, value);
+        }
+        return value;
+    }
+
+    public boolean containsKey(long key) {
+        return map.containsKey(key);
+    }
+
+    public int size() {
+        return map.size();
+    }
+
+    public boolean isEmpty() {
+        return map.isEmpty();
+    }
+
+    /** @return the keys in ascending order. */
+    public long[] sortedKeys() {
+        long[] keys = map.keySet().toArray();
+        Arrays.sort(keys);
+        return keys;
+    }
+
+    /** @return a snapshot of the values, ordered by ascending key. */
+    public Collection<V> values() {
+        long[] keys = sortedKeys();
+        List<V> values = new ArrayList<>(keys.length);
+        for (long key : keys) {
+            values.add(map.get(key));
+        }
+        return values;
+    }
+
+    public void forEachKeyValue(LongObjectProcedure<? super V> procedure) {
+        for (long key : sortedKeys()) {
+            procedure.value(key, map.get(key));
+        }
+    }
+
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder("{");
+        forEachKeyValue((k, v) -> sb.append(sb.length() > 1 ? ", " : "").append(k).append('=').append(v));
+        return sb.append('}').toString();
+    }
+
+    @Override
+    public void close() {
+        map.close();
+    }
+}
+EOF
+} > $F
+cd record-storage-engine/src/main/java/org/neo4j/internal/recordstorage
+sed -i 's/import static org.neo4j.collection.trackable.HeapTrackingCollections.newLongObjectMap;/import static org.neo4j.collection.trackable.HeapTrackingSortedLongObjectMap.newSortedLongObjectMap;/; s/MutableLongObjectMap<RecordProxy<RECORD, ADDITIONAL>> recordChanges/HeapTrackingSortedLongObjectMap<RecordProxy<RECORD, ADDITIONAL>> recordChanges/; s/recordChanges = newLongObjectMap(memoryTracker)/recordChanges = newSortedLongObjectMap(memoryTracker)/; s/^import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;/import org.neo4j.collection.trackable.HeapTrackingSortedLongObjectMap;/' RecordChanges.java
+sed -i 's/MutableLongObjectMap<MutableLong> degrees;/HeapTrackingSortedLongObjectMap<MutableLong> degrees;/; s/degrees = LongObjectMaps.mutable.empty();/degrees = HeapTrackingSortedLongObjectMap.newSortedLongObjectMap(memoryTracker);/; s/^import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;/import org.neo4j.collection.trackable.HeapTrackingSortedLongObjectMap;/; /LongObjectMaps;/d' TransactionRecordState.java
+grep -n "DegreesUpdater\|memoryTracker" TransactionRecordState.java | head -20; grep -n "recordChanges\." RecordChanges.java
+ 13 [mvn] python3 - <<'EOF'
+p='TransactionRecordState.java'
+s=open(p).read()
+s=s.replace("private final DegreesUpdater groupDegreesUpdater = new DegreesUpdater();","private final DegreesUpdater groupDegreesUpdater;")
+s=s.replace("        this.memoryTracker = memoryTracker;\n","        this.memoryTracker = memoryTracker;\n        this.groupDegreesUpdater = new DegreesUpdater(memoryTracker);\n",1)
+s=s.replace("""        private HeapTrackingSortedLongObjectMap<MutableLong> degrees;
+""","""        private final MemoryTracker memoryTracker;
+        private HeapTrackingSortedLongObjectMap<MutableLong> degrees;
+
+        DegreesUpdater(MemoryTracker memoryTracker) {
+            this.memoryTracker = memoryTracker;
+        }
+""")
+s=s.replace("getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), MutableLong::new)","getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), k -> new MutableLong())")
+open(p,'w').write(s)
+EOF
+cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j && (mvn -o -q -pl community/collections install -DskipTests 2>&1 | tail -15; mvn -o -q -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,RecordChangesTest' 2>&1 | tail -30)
+ 14 [mvn] mvn -o -q -pl community/collections spotless:apply 2>&1 | tail -5; mvn -o -q -pl community/record-storage-engine spotless:apply 2>&1 | tail -5; mvn -o -q -pl community/collections install -DskipTests 2>&1 | tail -15; mvn -o -q -pl community/record-storage-engine test -Dtest='TransactionRecordStateTest,RecordChangesTest' 2>&1 | tail -30; git status --short

@@ -54,7 +54,7 @@ Copied from `WORK` after each run. Each one is cited in FINDINGS.
 | `results/matrix/` | scores per model, with and without a shell |
 | `results/batch3/run1`, `run2` | two runs of batch 3 in four setups |
 | `results/cli-trial/` | `cli_trial.py`: 42 runs in seven arms (`table.md`), then the CLI arms again after two changes to the `usages` answer (`after-sections/`, `after-declaration/`), and with source lines shaped like `grep -n` output (`grep-lines/`) |
-| `results/bugfix/` | `bugfix_trial.py`: round 1 (issues that name the classes) and round 2 (symptoms only), per task `result.json`, `steps.txt`, `patch.diff`, transcript; `t3-query.txt`, the one query for T3 |
+| `results/bugfix/` | `bugfix_trial.py`: round 1 (issues that name the classes), round 2 (symptoms only) and `round3-usage` (the one-line instruction, two runs each, and `why.txt`), per task `result.json`, `steps.txt`, `patch.diff`, transcript; `t3-query.txt`, the one query for T3 |
 | `results/bytecode.json` | graph accuracy after round three |
 | `results/bytecode-before-fixes.json` | the same before round three (the "was ... before" numbers) |
 

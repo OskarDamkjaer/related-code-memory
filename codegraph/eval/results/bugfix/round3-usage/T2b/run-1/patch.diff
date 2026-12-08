@@ -1,0 +1,55 @@
+diff --git a/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java b/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
+index 6703258955d..a5b2b581e09 100644
+--- a/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
++++ b/community/values/src/main/java/org/neo4j/values/virtual/PathReference.java
+@@ -20,6 +20,8 @@
+ package org.neo4j.values.virtual;
+ 
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
++import static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;
++import static org.neo4j.memory.HeapEstimator.sizeOf;
+ import static org.neo4j.values.utils.ValueMath.HASH_CONSTANT;
+ 
+ import java.util.Arrays;
+@@ -55,7 +57,7 @@ public abstract class PathReference extends VirtualPathValue {
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return SHALLOW_SIZE;
++            return SHALLOW_SIZE + sizeOf(nodes) + sizeOf(relationships);
+         }
+ 
+         @Override
+@@ -181,8 +183,9 @@ public abstract class PathReference extends VirtualPathValue {
+     }
+ 
+     private static class PathReferenceReferences extends PathReference {
+-        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferencePrimitive.class);
++        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferenceReferences.class);
+ 
++        private long estimatedSize = -1;
+         private final List<VirtualNodeValue> nodes;
+         private final List<VirtualRelationshipValue> relationships;
+ 
+@@ -193,7 +196,20 @@ public abstract class PathReference extends VirtualPathValue {
+ 
+         @Override
+         public long estimatedHeapUsage() {
+-            return SHALLOW_SIZE;
++            long size = estimatedSize;
++            if (size < 0) {
++                size = SHALLOW_SIZE
++                        + shallowSizeOfObjectArray(nodes.size())
++                        + shallowSizeOfObjectArray(relationships.size());
++                for (int i = 0; i < nodes.size(); i++) {
++                    size += nodes.get(i).estimatedHeapUsage();
++                }
++                for (int i = 0; i < relationships.size(); i++) {
++                    size += relationships.get(i).estimatedHeapUsage();
++                }
++                estimatedSize = size;
++            }
++            return size;
+         }
+ 
+         @Override

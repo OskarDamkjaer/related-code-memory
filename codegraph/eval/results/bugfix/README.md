@@ -1,8 +1,8 @@
 # Bug-fix trial, 2026-12-08
 
 Traces of `../../bugfix_trial.py` on neo4j (2994b43b with three fixes
-reverted), Sonnet, `codegraph` on PATH with the `install --cli` section as
-system prompt. One run per task. Write-up: docs/FINDINGS.md, "Bug fixes
+reverted), Sonnet, `codegraph` on PATH with an instruction as system prompt: the
+`install --cli` section in rounds 1 and 2, the one line in round 3. One run per task. Write-up: docs/FINDINGS.md, "Bug fixes
 that need exploring".
 
 | Path | What |
@@ -10,6 +10,7 @@ that need exploring".
 | `round1/T1`, `T2`, `T3` | issues that name the classes |
 | `round2/T1b`, `T2b` | the same bugs, described as symptoms only |
 | `round2/T3` | T3 again |
+| `round3-usage/TASK/run-N` | the one line that points to `codegraph --usage`, two runs per task; `why.txt`: three agents asked afterwards why they did not use it |
 | `*/transcript.jsonl.gz` | the full `claude -p --output-format stream-json` trace: every message, tool call and tool result |
 | `*/steps.txt` | the tool calls in order, with the shell command; `bugfix_trial.py log DIR` rebuilds it from the transcript |
 | `*/patch.diff` | what the agent changed |

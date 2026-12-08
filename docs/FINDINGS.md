@@ -1562,6 +1562,34 @@ What the transcripts show:
   run turned the counts maps into `TreeMap`s. Tests passed; the cost on
   the commit path was not considered.
 
+Round 3, the same day: the one line `install --cli` writes since then
+("Prefer using `codegraph` to explore source code, as it knows what the
+compiler resolved ... Run `codegraph --usage` once for usage.") instead of
+the section, as `--append-system-prompt`; T1b, T2b and T3, two runs each
+(`results/bugfix/round3-usage/`):
+
+| task | runs | time | cost | graph calls | greps | tests |
+|---|---|---|---|---|---|---|
+| T1b | 2 | 69, 58 s | $0.14, $0.11 | 0, 0 | 9, 8 | pass, pass |
+| T2b | 2 | 60, 63 s | $0.16, $0.14 | 0, 0 | 11, 9 | pass, pass |
+| T3 | 2 | 120, 360 s | $0.30, $0.71 | 1, 1 | 10, 25 | both maps missed, both runs |
+
+The two graph calls are `codegraph --usage | head -30`, the first command
+of both T3 runs; neither ran another `codegraph` command after reading it.
+Asked afterwards (three sessions resumed with tools off, `why.txt`), each
+said it had seen the line and went to grep "out of habit", without
+deciding against it. That is the agent's account after the fact, not a
+measurement. The line, the help it points to and the section before it
+all fail the same way here: nothing in a bug report is the moment they
+name.
+
+Headless `claude -p` does load a CLAUDE.md in the working directory when
+it is not started from inside another Claude Code session (checked with a
+codeword, 2026-12-08). The trials so far gave the instruction as
+`--append-system-prompt`, at the end of a long system prompt, while in
+real use CLAUDE.md arrives next to the task in the first message. Not yet
+compared.
+
 ### Post-edit hook: off by default, 10x faster (2026-12-07)
 
 Why the steer arm was slower on QS1 in the trial above: after the agent's

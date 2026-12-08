@@ -1,0 +1,57 @@
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+index fe85834ccdc..4aa4b0281df 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AbstractConnection.java
+@@ -256,7 +256,12 @@ public abstract class AbstractConnection implements ConnectionHandle {
+ 
+     @Override
+     public BoltProtocol protocol() {
+-        return this.protocol.get();
++        var protocol = this.protocol.get();
++        if (protocol == null) {
++            throw new IllegalStateException("Connection has yet to select a protocol version");
++        }
++
++        return protocol;
+     }
+ 
+     @Override
+diff --git a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+index 2fe1406331c..2926ed99438 100644
+--- a/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
++++ b/community/bolt/src/main/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnection.java
+@@ -38,7 +38,6 @@ import org.neo4j.bolt.BoltServer;
+ import org.neo4j.bolt.fsm.StateMachineHandle;
+ import org.neo4j.bolt.fsm.error.BoltException;
+ import org.neo4j.bolt.fsm.error.StateMachineException;
+-import org.neo4j.bolt.protocol.common.BoltProtocol;
+ import org.neo4j.bolt.protocol.common.connection.Job;
+ import org.neo4j.bolt.protocol.common.connector.Connector;
+ import org.neo4j.bolt.protocol.common.connector.admissioncontrol.ConnectionAdmissionControlTracker;
+@@ -590,11 +589,6 @@ public class AtomicSchedulingConnection extends AbstractConnection {
+             log.warn("[" + this.id + "] Failed to terminate transaction", ex);
+         }
+ 
+-        BoltProtocol protocol;
+-        do {
+-            protocol = this.protocol.get();
+-        } while (!this.protocol.compareAndSet(protocol, null));
+-
+         // ensure that the underlying connection is also closed (the peer has likely already been notified of the
+         // reason)
+         this.channel.close().addListener(f -> {
+diff --git a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
+index 019d563ecde..a17bdd2dc2d 100644
+--- a/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
++++ b/community/bolt/src/test/java/org/neo4j/bolt/protocol/common/connector/connection/AtomicSchedulingConnectionTest.java
+@@ -706,7 +706,9 @@ class AtomicSchedulingConnectionTest {
+ 
+     @Test
+     void shouldIdentifyProtocol() {
+-        Assertions.assertThat(this.connection.protocol()).isNull();
++        Assertions.assertThatThrownBy(this.connection::protocol)
++                .isInstanceOf(IllegalStateException.class)
++                .hasMessage("Connection has yet to select a protocol version");
+ 
+         this.selectProtocol();
+ 
