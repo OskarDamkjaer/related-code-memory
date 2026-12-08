@@ -1386,12 +1386,19 @@ Read from the transcripts:
   and the same instructions, 10 of 12 runs loaded the tool through
   `ToolSearch` as their first call; 7 then called `usages` (after a
   `Grep` in the `when` runs) and 3 went on with grep alone.
-- The CLI call is a hedge. In all 12 runs it shared one Bash command with
-  a grep (`codegraph usages Options.getOption statement; grep -n
-  "getOption(String" ...`), and the edits that followed were `sed` or
-  `perl` patterns on receiver names, as in the baseline. Whether the agent
-  read the callers from the graph answer or from the grep cannot be told
-  from these runs.
+- In all 12 of those runs the call shared one Bash command with a grep,
+  but the grep was for two different things. In 6 it looked at the file
+  that declares the method (`grep -n "getOption(String" -B3 -A12
+  src/.../Options.java`): the agent has to see the declaration and its
+  Javadoc to edit them, and `usages` gives only the signature and the
+  line. In the other 6 it searched the sources for callers, next to the
+  graph: the four `isEmpty` runs, where the graph answer was a candidate
+  list (below), and one run each of `build` and `get`.
+- What the agent then edited from is mixed. One `build` run edited with
+  `sed` on the line numbers of the `usages` answer (`312s/...`,
+  `249s/...`). Most runs wrote `sed` or `perl` patterns on receiver names
+  (`options|opts|getOptions()`), as the baseline does; the names could
+  come from either source.
 - The one line that only says "prefer codegraph" does nothing for the CLI:
   the agent does not know what the command offers and did not run
   `codegraph help`. The sentence that names the moment and the command is

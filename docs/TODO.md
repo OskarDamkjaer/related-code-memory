@@ -43,14 +43,19 @@ commons-cli, three signature changes, two Sonnet runs per cell): with
 `codegraph` as a shell command and a sentence that says when to run
 `codegraph usages`, the agent called it first in 12 of 12 runs; through MCP
 in 7 of 12, because the tool has to be loaded first. In every CLI run the
-call shared one Bash command with a grep, and the edits were name patterns
-as in the baseline, so the answer may not have been used. Grep solves
+call shared one Bash command with a grep: in 6 to read the declaration
+that `usages` does not show, in 6 to search for callers as well (4 of
+those after an ambiguous name). Most edits were name patterns as in the
+baseline; one run edited by the line numbers of the answer. Grep solves
 these tasks, so nothing could show in the result. A sentence that names
 the moment and the command did as much as the whole install block; "prefer
 codegraph" alone did nothing.
 
 First steps, in this order:
 
+- `usages` on a method shows the source of the declaration too (its
+  Javadoc and signature lines), so that changing a signature needs no
+  second command. Then rerun `build` and `get` and count the greps.
 - Rerun `isEmpty` once `usages` answers for each of a few ambiguous
   candidates (the agent typed `Util.isEmpty`, two classes), and read
   whether the edit follows the answer.
