@@ -16,3 +16,6 @@ cli-*/
 *.swp
 .DS_Store
 private/
+
+# Worktrees of Claude Code subagents
+.claude/worktrees/
