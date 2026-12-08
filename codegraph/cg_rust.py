@@ -907,7 +907,7 @@ class Rust:
         by_path = defaultdict(list)
         for rows in (self.types, self.methods, self.fields):
             for nid, row in rows.items():
-                if row.get('impl'):
+                if row.get('impl') or '_enc' not in row:
                     continue
                 by_path[row['path']].append((row['_enc'][0], row['_enc'][1], nid))
         self.span = {}
@@ -1212,6 +1212,119 @@ class Rust:
                             self.edge('EXTENDS', nid, t, row['line'], origin='compiler')
                             self.stats['supertraits'] += 1
 
+    # ---- files rust-analyzer did not read
+    SRC_KINDS = {'Struct': ('type', K_STRUCT), 'Class': ('type', K_STRUCT),
+                 'Enum': ('type', K_ENUM), 'Interface': ('type', K_TRAIT),
+                 'Trait': ('type', K_TRAIT), 'Type': ('type', K_TYPE_ALIAS),
+                 'Union': ('type', K_UNION), 'Method': ('method', K_METHOD),
+                 'Function': ('method', K_FUNCTION), 'Macro': ('method', K_MACRO),
+                 'Field': ('field', K_FIELD), 'Variable': ('field', K_STATIC)}
+    TRUSTED = ('qualified_suffix', 'import_map')
+
+    def module_from_path(self, path):
+        fi = self.ex.files.get(path)
+        d = fi.artifact if fi is not None and fi.artifact is not None else ''
+        crate = (self.ex.artifacts.get(d, ('', ''))[0] or os.path.basename(d) or 'crate')
+        parts = os.path.splitext(path[len(d) + 1:] if d else path)[0].split('/')
+        t = self.target_of(path)
+        if t:
+            parts = [t[0], t[1]] + parts[2 + (parts[0] == 'src'):]
+        elif parts[:1] == ['src']:
+            parts = parts[1:]
+        if parts and parts[-1] in ('mod', 'lib', 'main'):
+            parts = parts[:-1]
+        return '.'.join([crate.replace('-', '_')] + [x.replace('-', '_') for x in parts])
+
+    def source_only(self):
+        """A .rs file without a SCIP document (behind a cfg that is off, a crate outside
+        the workspaces read): its declarations and its type-resolved calls as the indexer
+        parsed them."""
+        ex = self.ex
+        N = ex.nodes
+        files = {p for p, fi in ex.files.items() if fi.ext == '.rs' and p not in self.covered}
+        self.source_only_files = sorted(files)
+        if not files:
+            return
+        st = self.stats
+        idx = {}
+        qn_of = {}
+        for nid, (label, name, qn, path, sl, el, p) in N.items():
+            if path not in files or label not in self.SRC_KINDS:
+                continue
+            k, kind = self.SRC_KINDS[label]
+            fi = ex.files[path]
+            module = self.module_from_path(path)
+            rest = qn[len(fi.modqn) + 1:] if qn.startswith(fi.modqn + '.') else name
+            rid = self.nid()
+            idx[nid] = rid
+            qn_of[qn] = rid
+            self.kind_of[rid] = k
+            row = {'id': rid, 'name': name, 'path': path, 'line': sl or 1, 'start': sl or 1,
+                   'end': el or sl or 1, 'sig': p.get('signature') or '',
+                   'doc': p.get('docstring') or '',
+                   'test': bool(p.get('is_test') or RE_TEST_PATH.search(path)), 'kind': kind,
+                   'sym': '', 'module': module, 'crate': module.split('.')[0], 'col': 0,
+                   'fqn': module + '.' + rest.replace('::', '.'), 'source_only': True,
+                   '_owner_any': None, '_blk': None, '_qn': qn}
+            (self.types if k == 'type' else self.methods if k == 'method' else self.fields)[rid] = row
+            st['source_only_' + k + 's'] += 1
+        for rows in (self.methods, self.fields, self.types):
+            for rid, row in rows.items():
+                if not row.get('source_only'):
+                    continue
+                o = qn_of.get(row['_qn'].rsplit('.', 1)[0])
+                fi = ex.files[row['path']]
+                if o is not None and o != rid and self.kind_of[o] == 'type':
+                    row['_owner_any'] = o
+                    self.owner[rid] = o
+                    ex.add_rel('DECLARES', o, rid)
+                else:
+                    ex.add_rel('DECLARES', fi.id, rid)
+        # a target in a file rust-analyzer did read: the node declared at that place
+        by_place = defaultdict(list)
+        for rows in (self.methods, self.types, self.fields):
+            for rid, row in rows.items():
+                if not row.get('source_only') and not row.get('derived'):
+                    by_place[(row['path'], row['name'])].append((row['line'], rid))
+
+        def target(t):
+            r = idx.get(t)
+            if r is not None:
+                return r
+            label, name, qn, path, sl, el, p = N[t]
+            for line, rid in by_place.get((path, name), ()):
+                if (sl or 0) <= line <= (el or 10 ** 9):
+                    return rid
+            return None
+        ids = list(idx)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ','.join('?' * len(chunk))
+            for s_, t_, typ, props in ex.db.execute(
+                    f'select source_id,target_id,type,properties from edges where source_id in ({q}) '
+                    "and type in ('CALLS','IMPLEMENTS','INHERITS')", chunk):
+                if t_ not in N:
+                    continue
+                t = target(t_)
+                if t is None:
+                    continue
+                s = idx[s_]
+                if typ == 'CALLS':
+                    try:
+                        p = __import__('json').loads(props) if props else {}
+                    except ValueError:
+                        p = {}
+                    stg = p.get('strategy') or ''
+                    if not (stg.startswith('lsp_') or stg in self.TRUSTED):
+                        st['source_only_name_guesses_left_out'] += 1
+                        continue
+                    if self.kind_of.get(t) != 'method':
+                        continue
+                    self.edge('INVOKES', s, t, p.get('line'), confidence=0.9, strategy=stg)
+                    st['source_only_calls'] += 1
+                elif self.kind_of.get(s) == 'type' and self.kind_of.get(t) == 'type':
+                    self.edge('IMPLEMENTS', s, t, self.types[s]['line'])
+
     def run(self):
         t0 = time.time()
         ex = self.ex
@@ -1233,6 +1346,7 @@ class Rust:
         self.build_spans()
         self.references()
         self.supertraits()
+        self.source_only()
         for typ, d in self.edges.items():
             for (s, t), p in d.items():
                 ls = sorted(p.pop('_lines'))
@@ -1261,6 +1375,10 @@ class Rust:
         st['types'], st['methods'], st['fields'] = len(self.types), len(self.methods), \
             len(self.fields)
         st['library_types'], st['library_methods'] = len(self.ext_types), len(self.ext_methods)
+        if self.source_only_files:
+            log(f'rust: {len(self.source_only_files)} .rs files are not in what rust-analyzer '
+                'read (behind a cfg, another target, or a crate outside the workspace): '
+                'their declarations and calls come from source parsing only')
         log(f'rust: {st["files"]} files from rust-analyzer: {st["types"]} types, '
             f'{st["methods"]} functions and methods, {st["fields"]} fields, '
             f'{st["edges_INVOKES"]} calls, {st["impls_of_traits"]} trait impls '
@@ -1274,8 +1392,7 @@ def build(ex, scip_paths):
     r = Rust(ex, scip_paths).run()
     ex.rust = r
     # the indexer's own nodes of the covered files are replaced by these
-    all_rs = sorted(p for p, fi in ex.files.items() if fi.ext == '.rs')
-    ex.rust_uncovered_files = [p for p in all_rs if p not in r.covered]
+    ex.rust_uncovered_files = r.source_only_files
     return r
 
 
@@ -1306,7 +1423,8 @@ def write_nodes(ex, w):
         wr.writerow([nid, labels, row['name'], row['fqn'], row['path'], row['line'], row['end'],
                      row['module'], crate_art.get(row['crate'], row['crate']), 'Rust',
                      'true' if row['test'] else 'false', _clean(row['doc'], 400),
-                     _clean(', '.join(supers.get(nid, ())), 400), 'true',
+                     _clean(', '.join(supers.get(nid, ())), 400),
+                     '' if row.get('source_only') else 'true',
                      _clean(row['sig'], 400)])
     f.close()
     ex.node_files.append(('Type', path))
@@ -1341,7 +1459,7 @@ def write_nodes(ex, w):
                 '(' + ', '.join(sig_params(r.methods[x]['sig'])[0] or ()) + ')' for x in same)
         # as for JVM methods: from the parameter list on
         m = re.search(r'\bfn\s+\w+\s*', row['sig'])
-        short = row['sig'][m.end():] if m else ''
+        short = row['sig'][m.end():] if m else (row['sig'] if row.get('source_only') else '')
         wr.writerow([nid, ';'.join(labels), row['name'], row['fqn'], _clean(short, 600),
                      _clean(ret, 200), row['path'], row['line'], row['end'],
                      row['end'] - row['start'] + 1, cx.get((row['path'], row['line']), 0),
@@ -1359,7 +1477,7 @@ def write_nodes(ex, w):
         k = _top_colon(sig)
         typ = sig[k + 1:].split('=')[0].strip() if k >= 0 and row['kind'] != K_VARIANT else ''
         wr.writerow([nid, lab, row['name'], row['fqn'], _clean(typ, 200), row['path'],
-                     row['line'], 'true'])
+                     row['line'], '' if row.get('source_only') else 'true'])
     f.close()
     ex.node_files.append(('Field', path))
     f, wr, path = w('rust_ext_types.csv', [':ID', ':LABEL', 'name', 'fqn', 'package',

@@ -75,6 +75,14 @@ def source_only_note(meta, mentioned):
     come from source only. '' unless the answer uses one of them."""
     if not mentioned:
         return ''
+    rust = [f for f in mentioned if f.endswith('.rs')]
+    if rust:
+        note = ('[source only] ' + ', '.join(rust[:12]) + ' is not in what rust-analyzer '
+                'read at index time (code behind a cfg or feature that is off, another '
+                'target, or a crate outside the cargo workspace), so its declarations and '
+                'calls come from source parsing only: verify them the way you normally would.')
+        rest = [f for f in mentioned if not f.endswith('.rs')]
+        return note + ('\n\n' + source_only_note(meta, rest) if rest else '')
     return ('[source only] ' + ', '.join(mentioned[:12]) + ' had no current class files at '
             'index time (changed after the last build, or not built), so calls there come '
             'from source parsing only: verify them the way you normally would. '

@@ -345,6 +345,13 @@ def coverage_lines(meta):
                    + '); their calls come from source parsing only')
     if out:
         out.append('For compiled edges: build, then codegraph refresh')
+    ru = meta.get('rust_uncovered_files') or []
+    if ru:
+        mods = sorted({f.split('/src/')[0] if '/src/' in f else os.path.dirname(f) for f in ru})
+        out.append(f'{len(ru)} Rust file(s) are not in what rust-analyzer read (a cfg or '
+                   'feature that is off, another target, a crate outside the workspace: '
+                   + ', '.join(mods[:8]) + (', ...' if len(mods) > 8 else '')
+                   + '); they come from source parsing only')
     return out
 
 

@@ -951,7 +951,8 @@ class Tools:
             return ''
         src_only = cg_stale.source_only_note(
             self.meta(), [f for f in ((self.meta().get('bytecode_stale_files') or [])
-                                      + (self.meta().get('bytecode_uncompiled_files') or []))
+                                      + (self.meta().get('bytecode_uncompiled_files') or [])
+                                      + (self.meta().get('rust_uncovered_files') or []))
                           if f in text])
         failed = ''
         try:
