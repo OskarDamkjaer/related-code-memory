@@ -168,12 +168,12 @@ def hidden_tests(repo, task, hidden, changed):
     out = {}
     if changed:
         # install the modules the agent changed, so that the test module sees them
-        r = sh('mvn -o -q -B install -DskipTests -pl ' + ','.join(sorted(changed)), repo)
+        r = sh('mvn -o -q -B install -DskipTests -Dspotless.check.skip=true -pl ' + ','.join(sorted(changed)), repo)
         if r.returncode:
             return {'build_failed': (r.stdout + r.stderr)[-1500:]}
     for t in tk['tests']:
         mod = tk['module'] or tk['modules'][t]
-        r = sh(f'mvn -o -q -B test -pl {mod} -Dtest={t} -Dsurefire.failIfNoSpecifiedTests=false',
+        r = sh(f'mvn -o -q -B test -Dspotless.check.skip=true -pl {mod} -Dtest={t} -Dsurefire.failIfNoSpecifiedTests=false',
                repo)
         out[t] = r.returncode == 0 or (r.stdout + r.stderr)[-1500:]
     return out
@@ -268,7 +268,7 @@ def run(repo, out, task, arm, model, hidden, n=None):
     os.remove(tr)
     reset(repo)
     if changed:     # put the unchanged build of those modules back, for the next task
-        sh('mvn -o -q -B install -DskipTests -pl ' + ','.join(sorted(changed)), repo)
+        sh('mvn -o -q -B install -DskipTests -Dspotless.check.skip=true -pl ' + ','.join(sorted(changed)), repo)
     print(json.dumps(res))
     return res
 

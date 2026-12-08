@@ -1,0 +1,49 @@
+  1 [graph,grep] codegraph --usage | head -30; cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; grep -rl "class PathValue" --include=*.java . | head
+  2 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/values/src/main/java/org/neo4j/values/virtual; cat PathValue.java; grep -n "estimatedHeapUsage\|SHALLOW\|class \|HeapEstimator" VirtualValues.java | head -60; grep -rn "extends PathValue\|new PathValue" /tmp/claude-0/s/435988024475/scratchpad/w/neo4j --include=*.java --include=*.scala | head
+  3 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 195,235p values/src/main/java/org/neo4j/values/virtual/VirtualValues.java; sed -n 30,200p kernel/src/main/java/org/neo4j/kernel/impl/util/PathWrappingPathValue.java; grep -n "estimatedHeap\|SHALLOW\|payload\|VirtualValues.path\|DirectPath" cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 200,260p kernel/src/main/java/org/neo4j/kernel/impl/util/PathWrappingPathValue.java; grep -rn "estimatedHeapUsage" values/src/main/java/org/neo4j/values/virtual/*Path*.java; grep -rn "VirtualValues.path(\|[^.a-zA-Z]path(.*[Ss]ize" --include=*.java --include=*.scala . | grep -v /test/ | head -20; cat cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java | sed -n 20,60p
+  5 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 20,260p values/src/main/java/org/neo4j/values/virtual/PathReference.java; grep -n "pathReference" -B3 -A25 values/src/main/java/org/neo4j/values/virtual/VirtualValues.java | head -80
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; grep -n "public static" memory/src/main/java/org/neo4j/memory/HeapEstimator.java; sed -n 260,330p values/src/main/java/org/neo4j/values/virtual/PathReference.java | grep -n "estimated"; grep -n "estimatedHeapUsage" -B2 -A6 values/src/main/java/org/neo4j/values/virtual/NodeReference.java | head -20; grep -n "payloadSize" -B8 cypher/runtime-util/src/main/java/org/neo4j/cypher/internal/runtime/ValuePopulation.java | sed -n 1,30p
+  7 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; f=$(find . -name HeapEstimator.java); echo $f; grep -n "public static" $f; grep -rn "estimatedHeapUsage" -A3 values/src/main/java/org/neo4j/values/virtual/VirtualNodeValue.java values/src/main/java/org/neo4j/values/virtual/Node*Reference*.java 2>/dev/null| head -20; sed -n 255,275p values/src/main/java/org/neo4j/values/virtual/PathReference.java
+  8 [mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community/values/src/main/java/org/neo4j/values/virtual; python3 - <<'E'
+p='PathReference.java'
+s=open(p).read()
+s=s.replace("import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;","import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;\nimport static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;\nimport static org.neo4j.memory.HeapEstimator.sizeOf;",1)
+s=s.replace("""        public long estimatedHeapUsage() {
+            return SHALLOW_SIZE;
+        }""","""        public long estimatedHeapUsage() {
+            return SHALLOW_SIZE + sizeOf(nodes) + sizeOf(relationships);
+        }""",1)
+s=s.replace("""SHALLOW_SIZE = shallowSizeOfInstance(PathReferencePrimitive.class);
+
+        private final List<""","""SHALLOW_SIZE = shallowSizeOfInstance(PathReferenceReferences.class);
+        private static final long LIST_SHALLOW_SIZE = shallowSizeOfInstance(java.util.ArrayList.class);
+
+        private final List<""",1)
+i=s.index("class PathReferenceReferences")
+t=s[i:].replace("""        public long estimatedHeapUsage() {
+            return SHALLOW_SIZE;
+        }""","""        public long estimatedHeapUsage() {
+            // The backing lists are not known precisely, assume ArrayList-like with one slot per element
+            int nodeCount = nodes.size();
+            int relCount = relationships.size();
+            long size = SHALLOW_SIZE
+                    + 2 * LIST_SHALLOW_SIZE
+                    + shallowSizeOfObjectArray(nodeCount)
+                    + shallowSizeOfObjectArray(relCount);
+            for (int i = 0; i < nodeCount; i++) {
+                size += nodes.get(i).estimatedHeapUsage();
+            }
+            for (int i = 0; i < relCount; i++) {
+                size += relationships.get(i).estimatedHeapUsage();
+            }
+            return size;
+        }""",1)
+open(p,'w').write(s[:i]+t)
+p='PathValue.java'
+s=open(p).read()
+s=s.replace("import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;","import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;\nimport static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;",1)
+s=s.replace("return DIRECT_PATH_SHALLOW_SIZE + payloadSize;","return DIRECT_PATH_SHALLOW_SIZE\n                    + shallowSizeOfObjectArray(nodes.length)\n                    + shallowSizeOfObjectArray(edges.length)\n                    + payloadSize;")
+open(p,'w').write(s)
+E
+cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; mvn -o -q -pl community/values test -Dtest='*Path*,*Heap*,*Virtual*' -Dsurefire.failIfNoSpecifiedTests=false 2>&1 | tail -30

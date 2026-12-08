@@ -119,18 +119,19 @@ Next steps, in this order:
   too short on commons-cli.
 - If the CLI holds up: the personal line in ONBOARDING.md becomes the
   `when` sentence, and `install` may default to `--cli`.
-- Belief 8: a hook on the agent's grep that answers a grep for a name with the
+- Belief 8 (set aside for now, 2026-12-08): a hook on the agent's grep that answers a grep for a name with the
   `codegraph` command for it. Read whether the first grep becomes a graph
   call, and whether T3 finds the leases.
-- `find` answers seen in round 4 of the bug-fix trial (FINDINGS, "Bug
-  fixes that need exploring"): a name several types share prints the
-  first match first, there a Scala trait in a testing module, so a
-  `| head -30` keeps little of the one wanted. And `Type.member` for a
-  member that does not exist falls back to full-text search, 20
-  unrelated matches. First step: order matches by how close they are to
-  what was asked (exact, Java main code, then the rest), and for a
-  missing member say "Type has no member m; members with a similar name:
-  ...", from the type's members only.
+- Ambiguous names outside `find`: `hierarchy Connection` on neo4j says
+  "ambiguous (4 matches)" and lists a Scala test type first (round 5 of the
+  bug-fix trial, FINDINGS). `find` now ranks main code and the most used
+  first; `hierarchy`, `usages` and `path` do not. First step: use the same
+  ranking, and when one match is clearly the main-code one, answer for it
+  and name the others on an `[also]` line, as `find` does.
+- After round 5 the usage text is not what holds agents back: all runs
+  read it, one of six asked the graph anything after. Not yet tried: an
+  example in the task text of a question the graph answers and grep does
+  not, or a task that can only be done with a graph question.
 - The line in the task text is read; in the system prompt or CLAUDE.md
   its place is not tested. Next: the same line in CLAUDE.md, written by
   `codegraph install`, to see whether it is read there as in the task.

@@ -2,7 +2,7 @@
 
 Traces of `../../bugfix_trial.py` on neo4j (2994b43b with three fixes
 reverted), Sonnet, `codegraph` on PATH with an instruction as system prompt: the
-`install --cli` section in rounds 1 and 2, the one line in round 3. One run per task. Write-up: docs/FINDINGS.md, "Bug fixes
+`install --cli` section in rounds 1 and 2, the one line in round 3, in the task text in rounds 4 and 5. One run per task in rounds 1 and 2, two in rounds 3 to 5. Write-up: docs/FINDINGS.md, "Bug fixes
 that need exploring".
 
 | Path | What |
@@ -11,6 +11,7 @@ that need exploring".
 | `round2/T1b`, `T2b` | the same bugs, described as symptoms only |
 | `round2/T3` | T3 again |
 | `round4-usage-in-task/TASK/run-N` | the same line as the last paragraph of the task text, two runs per task |
+| `round5-find-fix/TASK/run-N` | as round 4, after the `find` fix and the new `--usage` text; T3 run 1 rescored with spotless skipped |
 | `round3-usage/TASK/run-N` | the one line that points to `codegraph --usage`, two runs per task; `why.txt`: three agents asked afterwards why they did not use it |
 | `*/transcript.jsonl.gz` | the full `claude -p --output-format stream-json` trace: every message, tool call and tool result |
 | `*/steps.txt` | the tool calls in order, with the shell command; `bugfix_trial.py log DIR` rebuilds it from the transcript |

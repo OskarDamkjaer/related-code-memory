@@ -1620,6 +1620,36 @@ item 2). One run each per setup before this, two here: a direction, not a
 rate. In the task text the line is read; in the system prompt it was
 mostly not.
 
+Round 5, the same day, after the `find` fix (ranking, missing members) and
+a new `--usage` with the lock/unlock query as an example and a line on
+`[stale graph]` (`results/bugfix/round5-find-fix/`). Same arm as round 4:
+the line in the task text.
+
+| task | runs | time | cost | graph calls | greps | tests |
+|---|---|---|---|---|---|---|
+| T1b | 2 | 89, 66 s | $0.16, $0.12 | 2, 1 | 9, 10 | pass, pass |
+| T2b | 2 | 63, 45 s | $0.16, $0.15 | 1, 1 | 8, 7 | pass, pass |
+| T3 | 2 | 224, 286 s | $0.33, $0.46 | 1, 1 | 15, 24 | run 1: schema map missed; run 2: schema map fixed; leases missed in both |
+
+- All six ran `codegraph --usage`. Only one asked anything after it
+  (round 4: four of six). T1b run 1: `codegraph find Connection.protocol`
+  gave the one match with its source, as intended; `codegraph hierarchy
+  Connection` in the same command answered "ambiguous (4 matches)" with
+  the Scala test type listed first. The ranking added to `find` is not
+  used by `hierarchy`, `usages` or `path`. A grep in the same command
+  answered.
+- Nobody used the lock/unlock example or `query`.
+- T3 run 1 first scored as `build_failed`: the scorer's `mvn install`
+  ran the spotless format check on the agent's code. The scorer now skips
+  it, and the run was scored again: SchemaStoreMapificationTest fails,
+  PropertyShardLeasesTest passes, but that test passes without the fix
+  too, so it says nothing about the leases.
+
+Two runs per cell, so a direction only: the better `find` and the new
+example did not bring more graph calls. Reading `--usage` is not the
+bottleneck; whatever makes an agent choose grep for its next question is
+untouched by what the usage text says.
+
 ### Post-edit hook: off by default, 10x faster (2026-12-07)
 
 Why the steer arm was slower on QS1 in the trial above: after the agent's

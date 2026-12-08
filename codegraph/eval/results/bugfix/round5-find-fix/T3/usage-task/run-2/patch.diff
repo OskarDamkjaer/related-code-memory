@@ -1,0 +1,96 @@
+diff --git a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+index 552f4fe26a8..977115bf6f6 100644
+--- a/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
++++ b/community/collections/src/main/java/org/neo4j/collection/trackable/HeapTrackingLongObjectHashMap.java
+@@ -25,12 +25,12 @@ import static org.neo4j.memory.HeapEstimator.OBJECT_REFERENCE_BYTES;
+ import static org.neo4j.memory.HeapEstimator.alignObjectSize;
+ import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;
+ 
+-import org.eclipse.collections.impl.map.mutable.primitive.LongObjectHashMap;
++import org.neo4j.collection.SortedLongObjectHashMap;
+ import org.neo4j.memory.MemoryTracker;
+ import org.neo4j.util.VisibleForTesting;
+ 
+ @SuppressWarnings("ExternalizableWithoutPublicNoArgConstructor")
+-public class HeapTrackingLongObjectHashMap<V> extends LongObjectHashMap<V> implements AutoCloseable {
++public class HeapTrackingLongObjectHashMap<V> extends SortedLongObjectHashMap<V> implements AutoCloseable {
+     private static final long SHALLOW_SIZE = shallowSizeOfInstance(HeapTrackingLongObjectHashMap.class);
+     protected static final int DEFAULT_INITIAL_CAPACITY = 16;
+ 
+diff --git a/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java b/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
+index b8aff3fd312..e3bc581c03c 100644
+--- a/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
++++ b/community/kernel-api/src/main/java/org/neo4j/storageengine/api/CountsDelta.java
+@@ -22,18 +22,24 @@ package org.neo4j.storageengine.api;
+ import static org.neo4j.token.api.TokenConstants.ANY_LABEL;
+ import static org.neo4j.token.api.TokenConstants.ANY_RELATIONSHIP_TYPE;
+ 
++import java.util.Comparator;
+ import org.apache.commons.lang3.mutable.MutableLong;
+-import org.eclipse.collections.api.map.MutableMap;
+-import org.eclipse.collections.impl.map.mutable.UnifiedMap;
+-import org.eclipse.collections.impl.map.mutable.primitive.IntLongHashMap;
++import org.eclipse.collections.api.map.sorted.MutableSortedMap;
++import org.eclipse.collections.impl.map.sorted.mutable.TreeSortedMap;
++import org.neo4j.collection.SortedIntLongHashMap;
+ 
+ /**
+  * An in-memory single-threaded counts holder useful for modifying and reading counts transaction state.
+  */
+ public class CountsDelta {
+     private static final long DEFAULT_COUNT = 0;
+-    protected final IntLongHashMap nodeCounts = new IntLongHashMap();
+-    protected final MutableMap<RelationshipKey, MutableLong> relationshipCounts = UnifiedMap.newMap();
++    private static final Comparator<RelationshipKey> RELATIONSHIP_KEY_ORDER = Comparator.comparingInt(
++                    RelationshipKey::startLabelId)
++            .thenComparingInt(RelationshipKey::typeId)
++            .thenComparingInt(RelationshipKey::endLabelId);
++    protected final SortedIntLongHashMap nodeCounts = new SortedIntLongHashMap();
++    protected final MutableSortedMap<RelationshipKey, MutableLong> relationshipCounts =
++            new TreeSortedMap<>(RELATIONSHIP_KEY_ORDER);
+ 
+     public long nodeCount(int labelId) {
+         return nodeCounts.getIfAbsent(labelId, DEFAULT_COUNT);
+diff --git a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+index 509ea1f3a6e..eb39eae0769 100644
+--- a/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
++++ b/community/record-storage-engine/src/main/java/org/neo4j/internal/recordstorage/TransactionRecordState.java
+@@ -36,7 +36,7 @@ import java.util.List;
+ import java.util.function.Function;
+ import org.apache.commons.lang3.mutable.MutableLong;
+ import org.eclipse.collections.api.map.primitive.MutableLongObjectMap;
+-import org.eclipse.collections.impl.factory.primitive.LongObjectMaps;
++import org.neo4j.collection.SortedLongObjectHashMap;
+ import org.neo4j.internal.counts.DegreeUpdater;
+ import org.neo4j.internal.helpers.collection.Iterables;
+ import org.neo4j.internal.id.IdSequence;
+@@ -643,7 +643,7 @@ public class TransactionRecordState implements RecordState {
+         @Override
+         public void increment(long groupId, RelationshipDirection direction, long delta) {
+             if (degrees == null) {
+-                degrees = LongObjectMaps.mutable.empty();
++                degrees = new SortedLongObjectHashMap<>();
+             }
+             degrees.getIfAbsentPut(combinedKeyOnGroupAndDirection(groupId, direction), MutableLong::new)
+                     .add(delta);
+diff --git a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+index 8e944ca8306..31e46f922a5 100644
+--- a/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
++++ b/community/storage-engine-util/src/main/java/org/neo4j/internal/schema/SchemaRuleMapifier.java
+@@ -27,6 +27,7 @@ import java.util.Map;
+ import java.util.Map.Entry;
+ import java.util.Optional;
+ import java.util.OptionalLong;
++import java.util.TreeMap;
+ import org.neo4j.common.EntityType;
+ import org.neo4j.internal.kernel.api.exceptions.schema.MalformedSchemaRuleException;
+ import org.neo4j.internal.schema.constraints.ConstrainableType;
+@@ -103,7 +104,7 @@ public class SchemaRuleMapifier {
+      * @see #unmapifySchemaRule(long, Map)
+      */
+     public static Map<String, Value> mapifySchemaRule(SchemaRule rule) {
+-        Map<String, Value> map = new HashMap<>();
++        Map<String, Value> map = new TreeMap<>();
+         putStringProperty(map, PROP_SCHEMA_RULE_NAME, rule.getName());
+ 
+         // Schema

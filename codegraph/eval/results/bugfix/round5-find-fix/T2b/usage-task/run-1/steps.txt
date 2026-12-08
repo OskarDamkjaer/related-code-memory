@@ -1,0 +1,49 @@
+  1 [graph,grep] codegraph --usage | head -40; cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j; grep -rl "class PathValue" --include=*.java . | head
+  2 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; cat values/src/main/java/org/neo4j/values/virtual/PathValue.java; grep -rn "PathValue\b" --include=*.java values/src/main | grep -v "^values/src/main/java/org/neo4j/values/virtual/PathValue.java" | grep -i "extends\|new \|estimat"
+  3 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; sed -n 195,240p values/src/main/java/org/neo4j/values/virtual/VirtualValues.java; grep -rn "DirectPathValue\|VirtualValues.path(\|\.path(" --include=*.java --include=*.scala . | grep -v "/test/" | grep -v "^./values/src/main/java/org/neo4j/values/virtual/PathValue" | head -30
+  4 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; grep -rn "payloadSize\|[Pp]athValueBuilder\|VirtualValues.path\|\bpath(" --include=*.java --include=*.scala cypher values/src/main fabric 2>/dev/null| grep -v "/test/\|Test" | grep -i "payload\|VirtualValues\|PathValueBuilder" | head -40
+  5 [bash] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; cat values/src/main/java/org/neo4j/values/virtual/PathReference.java | sed -n 20,400p; sed -n 60,200p cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java
+  6 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; grep -n "public static" memory/src/main/java/org/neo4j/memory/HeapEstimator.java | head -30; grep -n "pathReference" -B2 -A8 values/src/main/java/org/neo4j/values/virtual/VirtualValues.java | head -40; sed -n 40,60p cypher/runtime-util/src/main/java/org/neo4j/cypher/operations/PathValueBuilder.java
+  7 [grep] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; f=$(find . -name HeapEstimator.java); echo $f; grep -n "public static" $f | head -30; grep -n "estimatedHeapUsage" -B2 -A6 values/src/main/java/org/neo4j/values/virtual/ListValue*.java | grep -n "ArrayList\|sizeOf" | head
+  8 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; python3 - <<'E'
+p='values/src/main/java/org/neo4j/values/virtual/PathReference.java'
+s=open(p).read()
+s=s.replace("import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;","import static org.neo4j.memory.HeapEstimator.shallowSizeOfInstance;\nimport static org.neo4j.memory.HeapEstimator.shallowSizeOfObjectArray;\nimport static org.neo4j.memory.HeapEstimator.sizeOf;\nimport java.util.ArrayList;",1)
+s=s.replace("""        public long estimatedHeapUsage() {
+            return SHALLOW_SIZE;
+        }""","""        public long estimatedHeapUsage() {
+            return SHALLOW_SIZE + sizeOf(nodes) + sizeOf(relationships);
+        }""",1)
+s=s.replace("""        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferencePrimitive.class);
+
+        private final List<VirtualNodeValue>""","""        private static final long SHALLOW_SIZE = shallowSizeOfInstance(PathReferenceReferences.class);
+        private static final long LIST_SHALLOW_SIZE = shallowSizeOfInstance(ArrayList.class);
+
+        private final List<VirtualNodeValue>""",1)
+s=s.replace("""        public long estimatedHeapUsage() {
+            return SHALLOW_SIZE;
+        }""","""        public long estimatedHeapUsage() {
+            int nodeCount = nodes.size();
+            int relCount = relationships.size();
+            long size = SHALLOW_SIZE
+                    + 2 * LIST_SHALLOW_SIZE
+                    + shallowSizeOfObjectArray(nodeCount)
+                    + shallowSizeOfObjectArray(relCount);
+            for (int i = 0; i < nodeCount; i++) {
+                size += nodes.get(i).estimatedHeapUsage();
+            }
+            for (int i = 0; i < relCount; i++) {
+                size += relationships.get(i).estimatedHeapUsage();
+            }
+            return size;
+        }""",1)
+open(p,'w').write(s)
+E
+grep -n "^import" values/src/main/java/org/neo4j/values/virtual/PathReference.java; mvn -o -q spotless:apply -pl values 2>&1 | tail -3; mvn -o -q -pl values test -Dtest='*Path*' 2>&1 | tail -20
+  9 [grep,mvn] cd /tmp/claude-0/s/435988024475/scratchpad/w/neo4j/community; python3 - <<'E'
+p='values/src/main/java/org/neo4j/values/virtual/PathReference.java'
+s=open(p).read()
+s=s.replace("import java.util.ArrayList;\n","",1).replace("import java.util.Arrays;","import java.util.ArrayList;\nimport java.util.Arrays;",1)
+open(p,'w').write(s)
+E
+mvn -o -q -pl values test 2>&1 | grep -v "^Picked" | tail -15
