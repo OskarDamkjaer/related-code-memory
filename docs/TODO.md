@@ -99,6 +99,14 @@ Next steps, in this order:
   one without callers (seen on `cli.Util.isEmpty(Object[])`), and it comes
   before the callers. In a cut answer that is what the agent reads first.
   Look at where the TESTS edges come from; put callers first.
+- Git worktrees answer `[no index]`: the store is in the main checkout.
+  Agents that work in worktrees get nothing (ONBOARDING says so). First
+  step: when the directory is a linked worktree without a store, answer
+  from the main checkout's graph with the worktree as the source tree, so
+  the stale note covers what differs; no rebuild from there.
+- A sandboxed agent shell (no network, no background processes) cannot
+  reach the graph server. Not tried. ONBOARDING points to `install --mcp`
+  for that case.
 - The cold-start note on a neo4j-sized graph: not seen yet, the start is
   too short on commons-cli.
 - If the CLI holds up: the personal line in ONBOARDING.md becomes the

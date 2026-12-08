@@ -262,8 +262,19 @@ them. Leave `index`, `refresh` and `install` to ask: they write.
 If their agent runs shell commands in a sandbox without network or
 without leave to start background processes, the commands cannot reach
 the graph server, which listens on 127.0.0.1 and is started by the first
-call. Try one command the way a session would run it; if it fails there
-and works in a plain terminal, write it down as a problem and tell them.
+call. Try one command the way a session would run it. If it fails there
+and works in a plain terminal, the MCP server is the option: `codegraph
+install --mcp` writes `.mcp.json`, the agent starts the server outside the
+sandbox and calls its tools (`usages`, `find` and the others) instead of
+shell commands. It needs a restart of the agent, and the note in step 7
+then names the `usages` tool instead of the command. Write down which of
+the two they ended up with.
+
+**Git worktrees are not supported at the moment.** The graph is in
+`.codegraph/` of the checkout that was indexed. In a worktree of the same
+repository the commands answer `[no index]`. Tell them, since some agents
+do their work in worktrees: codegraph then only answers in the main
+checkout.
 
 Nothing is written into their repository by this step. The instruction
 that makes the agent use the commands is step 7.
@@ -460,6 +471,8 @@ from the tool calls the two runs reported.
   `codegraph refresh` rebuilds now. `codegraph stats` summarises the call
   log: calls, errors, stale answers and time per tool. The log holds tool
   names, times and sizes only, no arguments and no answers.
+- It answers in the checkout that was indexed, not in git worktrees of
+  it.
 - To remove it from a repository: delete `.codegraph/`, and the "Code
   graph" section in CLAUDE.md if `codegraph install` wrote one.
 
