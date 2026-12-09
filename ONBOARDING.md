@@ -7,6 +7,19 @@ Written for a coding agent. A person starts it with:
 
 > Read ONBOARDING.md in the codegraph checkout and take me through it.
 
+If you came here from a link, get the checkout first, somewhere it can
+stay (the agent builds a binary in it and links to it):
+
+```bash
+git clone -b claude/rust-support https://github.com/OskarDamkjaer/related-code-memory.git ~/codegraph
+```
+
+Then open your coding agent in the repository you want to try it on, and
+say: "Read ~/codegraph/ONBOARDING.md and take me through it." It works for
+Rust (cargo workspaces) and JVM repositories (Java, Kotlin, Scala). Rust
+support is the newest part: tried on Relate's own source and ripgrep, on
+Linux only.
+
 ## For the agent
 
 Six steps, in order. Rules for the whole run:
@@ -36,30 +49,37 @@ Six steps, in order. Rules for the whole run:
 
 Say this much, in your own words, and no more:
 
-- codegraph turns a JVM repository into a graph of types, methods, calls,
-  inheritance and git history. The agent asks it from the shell
+- codegraph turns a JVM or Rust repository into a graph of types, methods,
+  calls, inheritance and git history. The agent asks it from the shell
   (`codegraph usages`, `find`, `hierarchy`, `path`, `impact`, `query`);
   `codegraph --usage` is the short version an agent reads once.
 - It is for questions that take grep several steps: callers through
   overrides, implementations, can A reach B. Where one grep does it, it
   does not help.
-- It needs compiled class files, and it is a snapshot: after changes the
-  answers say `[stale graph]` and a refresh is the build plus a full
-  re-index. Calls through reflection or injection are best effort.
+- For JVM code it needs compiled class files. For Rust it runs
+  rust-analyzer itself and needs no build; a debug build adds the
+  compiler's own calls if they want them. It is a snapshot: after changes
+  the answers say `[stale graph]` until a refresh. Calls through
+  reflection or injection (JVM) and code under a `cfg` that is off (Rust)
+  are best effort.
 
 Then check the current directory:
 
 ```bash
 git rev-parse --show-toplevel && git status --short | head -5
-git ls-files '*.java' '*.kt' '*.scala' | sed 's/.*\.//' | sort | uniq -c
-ls pom.xml build.gradle build.gradle.kts gradlew build.sbt 2>/dev/null
+git ls-files '*.java' '*.kt' '*.scala' '*.rs' | sed 's/.*\.//' | sort | uniq -c
+ls pom.xml build.gradle build.gradle.kts gradlew build.sbt Cargo.toml 2>/dev/null
 ```
 
 Report the counts and the build tool in one line. Warn only if there is no
-JVM code, or if it is mostly Kotlin or Scala (less tested). Size is not a
-reason to warn.
+JVM or Rust code, or if it is mostly Kotlin or Scala (less tested). Size
+is not a reason to warn.
 
-Ask, in one question: is this the repository, and which command compiles
+**A Rust repository** (`.rs` files and a `Cargo.toml`) needs no build
+command: ask only whether this is the repository, and go to step 2. If it
+has JVM code as well, ask for the JVM build command as below.
+
+For JVM code, ask, in one question: is this the repository, and which command compiles
 main and test code without running tests? Offer one default:
 `mvn -q -DskipTests test-compile` for Maven (`./mvnw` if it is there),
 `./gradlew classes testClasses -q` for Gradle. If the repository documents
@@ -77,8 +97,17 @@ python3 --version; git --version; cc --version | head -1; c++ --version | head -
 relate --version || ~/.local/bin/relate --version
 ```
 
-Needs python3 3.9 or later, a C and a C++ compiler, make, a JDK, and Relate
-1.5.0 or later. Missing compiler: `xcode-select --install` on macOS,
+Needs python3 3.9 or later, a C and a C++ compiler, make, a JDK (for JVM
+code), and Relate 1.5.0 or later. For Rust, in the repository (so the
+toolchain it pins is the one checked):
+
+```bash
+rust-analyzer --version; c++filt --version | head -1
+```
+
+Missing rust-analyzer: `rustup component add rust-analyzer rust-src`.
+`c++filt` comes with binutils (with the C compiler on Linux, with Xcode's
+tools on macOS); it is only needed for the optional compiler step. Missing compiler: `xcode-select --install` on macOS,
 `sudo apt-get install -y build-essential` on Debian or Ubuntu. Missing or
 old Relate:
 
@@ -87,8 +116,8 @@ curl -sSfL https://relatedb.ai/install.sh | bash
 ```
 
 **The indexer** is built in the codegraph checkout, which must stay where it
-is afterwards. If you read this file from somewhere else, ask where to
-clone it. In the checkout root, in the background (several minutes):
+is afterwards. If there is no checkout yet, ask where to clone it, with
+`git clone -b claude/rust-support https://github.com/OskarDamkjaer/related-code-memory.git`. In the checkout root, in the background (several minutes):
 
 ```bash
 make -f Makefile.cbm cbm -j"$(getconf _NPROCESSORS_ONLN)"
@@ -117,8 +146,21 @@ In their repository, in the background:
 codegraph index
 ```
 
-`codegraph` does not run the build: it reads the class files the build left
-and stops when there are none. Indexing takes seconds on a small
+`codegraph` does not run the JVM build: it reads the class files the
+build left and stops when there are none. For Rust leave out the build
+command: `index` runs rust-analyzer over each cargo workspace, which takes
+minutes and a few gigabytes of memory on a large workspace, and keeps its
+output for the next run. Read the `rust:` lines it prints: how many files
+rust-analyzer read and how many are source-only (behind a `cfg` that is
+off; a few is normal).
+
+Then, for Rust, ask once whether to add the compiler's own calls:
+`codegraph index --rust-build` runs a debug build of each workspace with
+LLVM IR output into `.codegraph/rust-ir` (its own target directory, so
+their normal build is untouched). On a large workspace it takes minutes
+and tens of gigabytes of disk. Without it the graph has most of the
+compiler's calls; with it, all the direct ones. Default: skip it on a
+first trial. Indexing takes seconds on a small
 repository, minutes on a very large one. If the build fails, show the end
 of the output and ask. Do not fall back to `--no-bytecode` without asking.
 
@@ -133,12 +175,13 @@ codegraph usages <one of those types>
 
 From the long JSON of `status` read only `nodes`, `relationships`, `stale`
 and the lengths of `bytecode_stale_files` and `bytecode_uncompiled_files`
-(source files without current class files; zero is best). The type count
+(source files without current class files; zero is best), for Rust
+`rust_uncovered_files` instead. The type count
 should be at least the number of source files. Open one file that `usages`
 names and check that the line is there.
 
 Report in three lines: time taken, nodes and relationships, files without
-class files. What can go wrong:
+class files (Rust: source-only files). What can go wrong:
 
 - `[no index]`: you are not in the indexed checkout. Git worktrees of it
   count as another checkout and are not supported yet. Tell them if their
@@ -159,7 +202,10 @@ whether the graph changes anything.
 fix the callers) is also possible, but each run then needs their build, so
 on a large repository prefer a question. If they have none, propose two.
 Good ones are where grep is noisy: a method name that many unrelated types
-declare, or one overridden in a hierarchy. Candidates:
+declare, one overridden in a hierarchy, or (Rust) a trait method with a
+common name, or where a `?` or `.into()` converts one error type into
+another. "Everything that can end up calling X" is answered in one
+`codegraph impact X --all`. Candidates:
 
 ```
 MATCH (m:Method) WHERE NOT m:External
@@ -182,6 +228,8 @@ the task word for word, plus the note from step 5:
 > classes, and is faster for exploring it. When working in these languages,
 > start by running `codegraph --usage` once to learn how to use the tool.
 
+For a Rust repository use the Rust note from step 5 instead.
+
 **Run B, without.** A second subagent, same task text, plus:
 
 > Do not use the `codegraph` command.
@@ -193,7 +241,7 @@ For a change instead of a question: run A on a branch
 `codegraph-trial/graph` in the main checkout, run B in a `git worktree`
 outside the repository on `codegraph-trial/baseline` from the same base
 (codegraph answers `[no index]` there). Each run commits on its branch.
-Compile each with their build command, then put the main checkout back on
+Compile each with their build command (Rust: `cargo check --all-targets`), then put the main checkout back on
 the base and run `codegraph refresh`. Leave the branches and give the
 command to remove them. A headless run needs a permission mode that lets
 it edit and build: ask which one they accept.
@@ -240,7 +288,17 @@ When working in these languages, start by running `codegraph --usage` once to le
 how to use the tool.
 ```
 
-If they want it shared with the team instead, `codegraph install` writes
+For a Rust repository:
+
+```
+In Rust code, grep misses calls through traits and generics, conversions behind `?`
+and `.into()`, and mixes up methods of the same name on different types. `codegraph`
+has an index of the code built from rust-analyzer's analysis, and is faster for
+exploring it. When working in Rust, start by running `codegraph --usage` once to
+learn how to use the tool.
+```
+
+A repository with both gets both. If they want it shared with the team instead, `codegraph install` writes
 a section into the repository's CLAUDE.md. If step 3 ended with the
 MCP server, the note names the MCP tools instead of the command.
 
@@ -267,8 +325,10 @@ One last message, in this order:
 - every problem from the state file, with its step,
 - how it stays current: after a pull or commit the graph rebuilds in the
   background at the next codegraph call, and answers say `[stale graph]`
-  until then. It does not run the build: after larger changes, build, then
-  `codegraph refresh`. `codegraph status` shows what is indexed. To remove
+  until then. It does not run the JVM build: after larger changes, build,
+  then `codegraph refresh`. For Rust, `refresh` keeps rust-analyzer's output
+  and takes edited files from source; `codegraph index` runs rust-analyzer
+  again. `codegraph status` shows what is indexed. To remove
   it: delete `.codegraph/`.
 - that the tool is theirs to change: they have the source, the tools and
   their descriptions are plain Python and text in the checkout, and

@@ -14,7 +14,8 @@ graph from its shell (`codegraph usages Type.member`), and a person can
 query the same graph with Cypher.
 
 A Rust repository works the same way, with rust-analyzer in the place of
-the class files; see [docs/REFERENCE.md](docs/REFERENCE.md), "Rust".
+the class files; see [docs/REFERENCE.md](docs/REFERENCE.md), "Rust". To
+try it, have your coding agent follow [ONBOARDING.md](ONBOARDING.md).
 
 It is for questions that take grep several steps: call chains through
 overrides, type hierarchies, what reaches a JDK method, what a diff
